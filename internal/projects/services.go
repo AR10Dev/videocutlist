@@ -9,6 +9,7 @@ import (
 
 	"videocutlist/internal/db"
 	exporter "videocutlist/internal/export"
+	jobmodel "videocutlist/internal/jobs/model"
 	librarymedia "videocutlist/internal/library/media"
 	"videocutlist/internal/library/media/index"
 	"videocutlist/internal/projects/model"
@@ -28,6 +29,10 @@ type ProjectRepository interface {
 }
 type ProjectListRepository interface {
 	List(context.Context, string, int) ([]ProjectSummary, *string, error)
+}
+type ProjectCommandRepository interface {
+	LookupCommand(context.Context, jobmodel.CommandAdmission) (Project, bool, error)
+	SaveCommand(context.Context, string, int64, model.Document, jobmodel.CommandAdmission) (Project, bool, error)
 }
 
 type ProjectItemError struct {
@@ -166,6 +171,29 @@ func (p ProjectUseCase) Save(ctx context.Context, id string, input ProjectInput)
 		return Project{}, err
 	}
 	return Project{ID: id, Document: record.Document, Revision: record.Revision, UpdatedAt: record.UpdatedAt}, nil
+}
+
+func (p ProjectUseCase) LookupCommand(ctx context.Context, command jobmodel.CommandAdmission) (Project, bool, error) {
+	repository, ok := p.Repository.(ProjectCommandRepository)
+	if !ok {
+		return Project{}, false, errors.New("project command repository is not configured")
+	}
+	return repository.LookupCommand(ctx, command)
+}
+
+func (p ProjectUseCase) SaveCommand(ctx context.Context, id string, input ProjectInput, command jobmodel.CommandAdmission) (Project, bool, error) {
+	if p.Media == nil {
+		return Project{}, false, errors.New("project media catalog is required")
+	}
+	repository, ok := p.Repository.(ProjectCommandRepository)
+	if !ok {
+		return Project{}, false, errors.New("project command repository is not configured")
+	}
+	document, err := prepareProjectDocument(ctx, input, p.Media)
+	if err != nil {
+		return Project{}, false, err
+	}
+	return repository.SaveCommand(ctx, id, input.Revision, document, command)
 }
 
 type projectMediaReader interface {

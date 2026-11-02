@@ -348,6 +348,8 @@ func resultJobID(result ToolResult) string {
 }
 func toolErrorCode(err error) string {
 	switch {
+	case errors.Is(err, jobqueue.ErrAdmissionConflict):
+		return "idempotency_conflict"
 	case errors.Is(err, ErrInvalidInput):
 		return "invalid_input"
 	case errors.Is(err, ErrResourceDenied), errors.Is(err, ErrPermissionDenied), errors.Is(err, ErrCredentialUnauthorized), errors.Is(err, ErrProposalNotFound):
@@ -368,6 +370,6 @@ func toolErrorCode(err error) string {
 }
 func toolError(err error) ToolResult {
 	code := toolErrorCode(err)
-	message := map[string]string{"invalid_input": "Tool input is invalid.", "access_denied": "Resource is unavailable or unauthorized.", "stale_or_changed_source": "Source or revision changed; request a new proposal.", "incompatibility": "Export is incompatible with the requested options.", "missing_approval": "App approval is required before starting this export.", "expiry": "The proposal expired; request a new proposal.", "capacity": "Server capacity is exhausted; retry later.", "internal_error": "Tool failed."}[code]
+	message := map[string]string{"invalid_input": "Tool input is invalid.", "idempotency_conflict": "Command key was already used for a different command.", "access_denied": "Resource is unavailable or unauthorized.", "stale_or_changed_source": "Source or revision changed; request a new proposal.", "incompatibility": "Export is incompatible with the requested options.", "missing_approval": "App approval is required before starting this export.", "expiry": "The proposal expired; request a new proposal.", "capacity": "Server capacity is exhausted; retry later.", "internal_error": "Tool failed."}[code]
 	return ToolResult{Content: []ToolContent{{Type: "text", Text: "Tool failed."}}, StructuredContent: map[string]any{"error": map[string]any{"code": code, "message": message}}, IsError: true}
 }

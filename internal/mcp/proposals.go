@@ -76,6 +76,7 @@ type ProposalRepository interface {
 	InsertProposal(context.Context, store.MCPProposalRecord) error
 	GetProposal(context.Context, string) (store.MCPProposalRecord, error)
 	ListPendingProposals(context.Context, string, string, string, int) ([]store.MCPProposalPageEntry, error)
+	ListPendingProposalsForCredential(context.Context, string, string, string, string, int) ([]store.MCPProposalPageEntry, error)
 	ApproveProposal(context.Context, string, string) (store.MCPProposalRecord, bool, error)
 }
 
@@ -301,6 +302,46 @@ func (s *ProposalService) ListPending(ctx context.Context, cursor string, limit 
 	return proposals, next, nil
 }
 
+// ListPendingForCredential pages only this credential's unapproved, unexpired proposals.
+func (s *ProposalService) ListPendingForCredential(ctx context.Context, credentialID, cursor string, limit int) ([]ExportProposal, *string, error) {
+	if !validCredentialID(credentialID) || limit < 1 || limit > proposalPageLimit {
+		return nil, nil, ErrInvalidInput
+	}
+	position, err := decodeRecoveryCursor(cursor, credentialID, "ep_")
+	if err != nil {
+		return nil, nil, err
+	}
+	var cursorCreatedAt, cursorID string
+	if cursor != "" {
+		cursorCreatedAt, cursorID = position.createdAt, position.id
+	}
+	rowsList, err := s.repository.ListPendingProposalsForCredential(ctx, credentialID, formatTime(s.currentTime()), cursorCreatedAt, cursorID, limit+1)
+	if err != nil {
+		return nil, nil, err
+	}
+	var next *string
+	if len(rowsList) > limit {
+		cursor := encodeRecoveryCursor(credentialID, rowsList[limit-1].CreatedAt, rowsList[limit-1].ID)
+		next = new(cursor)
+		rowsList = rowsList[:limit]
+	}
+	proposals := make([]ExportProposal, 0, len(rowsList))
+	for _, row := range rowsList {
+		proposal, err := s.Get(ctx, row.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if proposal.CredentialID != credentialID {
+			return nil, nil, ErrResourceDenied
+		}
+		if !proposal.ExpiresAt.After(s.currentTime()) {
+			return nil, nil, ErrProposalExpired
+		}
+		proposals = append(proposals, proposal)
+	}
+	return proposals, next, nil
+}
+
 type proposalCursor struct {
 	createdAt string
 	id        string
@@ -450,15 +491,37 @@ func (s *ProposalService) ResourceForProposal(ctx context.Context, id string) (R
 	return s.resourceForProposal(ctx, proposal)
 }
 
-func (s *ProposalService) resourceForProposal(ctx context.Context, proposal ExportProposal) (Resource, error) {
+// recoveryResourceForProposal resolves a proposal against current library scope.
+func (s *ProposalService) recoveryResourceForProposal(ctx context.Context, proposal ExportProposal) (Resource, error) {
+	var resource Resource
 	if proposal.ProjectID != "" {
-		return s.ResourceForProject(ctx, proposal.ProjectID)
+		var err error
+		resource, err = s.ResourceForProject(ctx, proposal.ProjectID)
+		if err != nil {
+			return Resource{}, err
+		}
 	}
-	media := make([]MediaResource, 0, len(proposal.Snapshots))
+	if len(proposal.Snapshots) == 0 {
+		return Resource{}, ErrProposalData
+	}
 	for _, snapshot := range proposal.Snapshots {
-		media = append(media, MediaResource{ID: snapshot.Source.MediaID, RootID: snapshot.Source.RootID})
+		current, err := s.Media.Get(ctx, snapshot.Source.MediaID)
+		if errors.Is(err, store.ErrMediaNotFound) {
+			return Resource{}, ErrResourceDenied
+		}
+		if err != nil {
+			return Resource{}, err
+		}
+		if current.ID != snapshot.Source.MediaID || current.RootID == "" {
+			return Resource{}, ErrResourceDenied
+		}
+		resource.ProjectMedia = append(resource.ProjectMedia, MediaResource{ID: current.ID, RootID: current.RootID})
 	}
-	return Resource{ProjectMedia: media}, nil
+	return resource, nil
+}
+
+func (s *ProposalService) resourceForProposal(ctx context.Context, proposal ExportProposal) (Resource, error) {
+	return s.recoveryResourceForProposal(ctx, proposal)
 }
 
 func (s *ProposalService) resolveProject(ctx context.Context, project projects.Project, selectedIDs []string) ([]model.ProjectItem, []librarymedia.Media, Resource, error) {

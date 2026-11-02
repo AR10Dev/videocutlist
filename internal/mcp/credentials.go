@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 	store "videocutlist/internal/db"
+	jobmodel "videocutlist/internal/jobs/model"
 )
 
 const (
@@ -350,6 +351,45 @@ func (s *CredentialStore) GrantProject(ctx context.Context, credentialID, projec
 		return Credential{}, err
 	}
 	return cloneCredential(credential.Credential), nil
+}
+
+type credentialCommandRepository interface {
+	CreateProjectAndGrantCommand(context.Context, store.ProjectRecord, string, string, jobmodel.CommandAdmission, func(store.MCPCredentialRecord) (store.MCPProjectScopeUpdate, error)) (store.ProjectRecord, store.MCPCredentialRecord, bool, error)
+}
+
+func (s *CredentialStore) CreateProjectAndGrantCommand(ctx context.Context, project store.ProjectRecord, credentialID string, command jobmodel.CommandAdmission) (store.ProjectRecord, Credential, bool, error) {
+	if !validCredentialID(credentialID) || !validSafeIdentifier(project.ID) || command.Target != credentialID || command.Scope != "mcp:"+credentialID+":create_project" || command.Kind != "create_project" {
+		return store.ProjectRecord{}, Credential{}, false, ErrCredentialNotFound
+	}
+	repository, ok := s.repository.(credentialCommandRepository)
+	if !ok {
+		return store.ProjectRecord{}, Credential{}, false, errors.New("mcp command repository is required")
+	}
+	now := s.currentTime()
+	projectID := project.ID
+	projectRecord, credentialRecord, replayed, err := repository.CreateProjectAndGrantCommand(ctx, project, credentialID, formatTime(now), command, func(storageRecord store.MCPCredentialRecord) (store.MCPProjectScopeUpdate, error) {
+		return s.projectGrant(storageRecord, projectID, now)
+	})
+	if errors.Is(err, store.ErrMCPCredentialNotFound) {
+		return store.ProjectRecord{}, Credential{}, false, ErrCredentialNotFound
+	}
+	if errors.Is(err, store.ErrMCPCredentialInactive) {
+		return store.ProjectRecord{}, Credential{}, false, ErrCredentialUnauthorized
+	}
+	if err != nil {
+		return store.ProjectRecord{}, Credential{}, false, err
+	}
+	credential, err := credentialFromStorageRecord(credentialRecord)
+	if err != nil {
+		return store.ProjectRecord{}, Credential{}, false, err
+	}
+	if err := credential.activeAt(now); err != nil {
+		return store.ProjectRecord{}, Credential{}, false, ErrCredentialUnauthorized
+	}
+	if replayed && !credential.ProjectScope.allows(projectRecord.ID) {
+		return store.ProjectRecord{}, Credential{}, false, ErrResourceDenied
+	}
+	return projectRecord, cloneCredential(credential.Credential), replayed, nil
 }
 
 func (s *CredentialStore) CreateProjectAndGrant(ctx context.Context, project store.ProjectRecord, credentialID string) (store.ProjectRecord, Credential, error) {
