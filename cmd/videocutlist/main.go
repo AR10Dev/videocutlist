@@ -21,6 +21,7 @@ import (
 	detection "videocutlist/internal/detection"
 	exporter "videocutlist/internal/export"
 	"videocutlist/internal/httpapi"
+	"videocutlist/internal/installation"
 	jobqueue "videocutlist/internal/jobs"
 	"videocutlist/internal/jobs/model"
 	"videocutlist/internal/jobs/view"
@@ -38,6 +39,7 @@ import (
 	"videocutlist/internal/runtime"
 	"videocutlist/internal/settings"
 	settingsmodel "videocutlist/internal/settings/model"
+	"videocutlist/internal/texttracks"
 	"videocutlist/internal/web/webassets"
 )
 
@@ -71,6 +73,17 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 			runErr = errors.Join(runErr, fmt.Errorf("close database: %w", closeErr))
 		}
 	}()
+	identityStore, err := store.NewInstallationStore(db)
+	if err != nil {
+		return err
+	}
+	identity, err := installation.NewService(identityStore)
+	if err != nil {
+		return err
+	}
+	if _, err := identity.ID(ctx); err != nil {
+		return err
+	}
 	mcpStorage, err := store.NewMCPStorage(db)
 	if err != nil {
 		return err
@@ -147,6 +160,10 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 		return err
 	}
 	previewService := preview.PreviewUseCase{Catalog: mediaCatalog, Manager: previewManager}
+	trackService, err := texttracks.NewService(scanner, mediaStore, cfg.FFmpegPath, limiter)
+	if err != nil {
+		return err
+	}
 	assetService := &assets.Service{Scanner: scanner, Media: mediaStore, FFmpegPath: cfg.FFmpegPath, CacheDir: cfg.CacheDir, MaxBytes: timelineCacheBytes, Capacity: limiter}
 	projectService := projects.ProjectUseCase{Repository: projects.StoreRepository{Store: projectStore}, Media: mediaCatalog}
 	artifacts := exporter.NewArtifactStore()
@@ -238,9 +255,29 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 		return err
 	}
 
+	previewGrantLookup, err := mcp.NewPreviewMediaGrantLookup(mediaCatalog, cacheStore, validator)
+	if err != nil {
+		return err
+	}
+	mediaGrantService, err := mcp.NewMediaGrantService(mcp.MediaGrantDependencies{
+		Repository: mcpStorage, Credentials: mcpCredentials,
+		Media: mediaCatalog, Preview: previewService, PreviewArtifacts: previewGrantLookup,
+		Proposals: proposalService, Jobs: scheduler, Exports: exportExecutor,
+		PublicBaseURL: cfg.PublicBaseURL,
+	})
+	if err != nil {
+		return err
+	}
 	mcpTools := append(mcp.MediaTools(mediaService), mcp.ExportTools(proposalService, scheduler, exportExecutor)...)
 	mcpTools = append(mcpTools, mcp.ProjectTools(projectService, mediaService, mcpCredentials)...)
 	mcpTools = append(mcpTools, mcp.PreviewDetectionTools(mediaService, previewService, detectionService, projectService)...)
+	mcpTools = append(mcpTools, mcp.MediaGrantTools(mediaGrantService)...)
+	mcpTools = append(mcpTools, mcp.RecoveryTools(proposalService, mcpStorage)...)
+	mcpTools = append(mcpTools, mcp.TextTrackTools(mediaService, trackService)...)
+	mcpTools = append(mcpTools, mcp.InstallationTools(identity, mcp.InstallationToolInfo{
+		URL: cfg.PublicBaseURL, FFmpegPath: cfg.FFmpegPath, FFprobePath: cfg.FFprobePath,
+		CacheDir: cfg.CacheDir, ExportDir: cfg.ExportDir,
+	})...)
 	mcpTransportConfig := mcp.TransportConfig{
 		Enabled: cfg.MCPEnabled, EnabledFunc: func() bool { return runtimeState.Snapshot().MCPEnabled }, Credentials: mcpCredentials, Tools: mcpTools, AllowedOrigins: cfg.AllowedOrigins,
 		// MCP and preview workloads intentionally share the configured concurrency cap.
@@ -260,7 +297,12 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 	if err != nil {
 		return err
 	}
+	mcpMedia, err := mcp.MediaGrantHandler(mcpTransportConfig, mediaGrantService)
+	if err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
+	mux.Handle("/mcp/media/", httpapi.MCPCORS(cfg.AllowedOrigins, mcpMedia))
 	mux.Handle("/mcp/download/", httpapi.MCPCORS(cfg.AllowedOrigins, mcpDownloads))
 	mux.Handle("/mcp", httpapi.MCPCORS(cfg.AllowedOrigins, mcpTransport))
 	mux.Handle("/api", apiServer)

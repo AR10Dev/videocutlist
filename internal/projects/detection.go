@@ -27,22 +27,41 @@ func NewDetectionUseCase(d detection.Detector) *DetectionUseCase {
 	return &DetectionUseCase{Detector: d}
 }
 func (e *DetectionUseCase) Submit(ctx context.Context, projectID, idempotencyKey string, request detection.Request) (detection.Job, error) {
-	if e.Scheduler == nil || e.UnifiedJobs == nil || e.Projects == nil || e.Catalog == nil || !jobqueue.ValidCommandKey(idempotencyKey) {
+	request.CredentialID = ""
+	return e.submit(ctx, projectID, idempotencyKey, "detection-submit", "detection-submit", false, request)
+}
+
+// SubmitMCP admits an MCP detection command in a credential-owned namespace.
+func (e *DetectionUseCase) SubmitMCP(ctx context.Context, credentialID, projectID, commandKey string, request detection.Request) (detection.Job, error) {
+	if credentialID == "" {
+		return detection.Job{}, errors.New("mcp credential is required")
+	}
+	request.CredentialID = credentialID
+	return e.submit(ctx, projectID, commandKey, "mcp:"+credentialID+":start_detection", "start_detection", true, request)
+}
+
+func (e *DetectionUseCase) submit(ctx context.Context, projectID, commandKey, scope, kind string, authorizeBeforeReplay bool, request detection.Request) (detection.Job, error) {
+	if e.Scheduler == nil || e.UnifiedJobs == nil || e.Projects == nil || e.Catalog == nil || !jobqueue.ValidCommandKey(commandKey) {
 		return detection.Job{}, errors.New("detection command dependencies and valid idempotency key are required")
 	}
 	if err := validateDetectionSubmission(request); err != nil {
 		return detection.Job{}, err
 	}
-	admission, err := detectionAdmission(idempotencyKey, projectID, request)
+	admission, err := detectionAdmission(commandKey, scope, kind, projectID, request)
 	if err != nil {
 		return detection.Job{}, err
 	}
-	if replay, found, err := e.Scheduler.LookupCommand(ctx, admission); err != nil {
-		return detection.Job{}, err
-	} else if found {
-		return detection.AdmissionJobResult(replay.Jobs[0]), nil
+	if !authorizeBeforeReplay {
+		if replay, found, err := e.Scheduler.LookupCommand(ctx, admission); err != nil {
+			return detection.Job{}, err
+		} else if found {
+			return detection.AdmissionJobResult(replay.Jobs[0]), nil
+		}
 	}
 	replayOnFailure := func(failure error) (detection.Job, error) {
+		if authorizeBeforeReplay {
+			return detection.Job{}, failure
+		}
 		result, found, lookupErr := e.Scheduler.LookupCommand(ctx, admission)
 		if lookupErr != nil {
 			return detection.Job{}, lookupErr
@@ -56,7 +75,7 @@ func (e *DetectionUseCase) Submit(ctx context.Context, projectID, idempotencyKey
 	if err != nil {
 		return replayOnFailure(err)
 	}
-	if project.Revision != request.ProjectRevision || !detectionProjectContains(project.Document, request.ProjectItemID, request.MediaID) {
+	if !detectionProjectContains(project.Document, request.ProjectItemID, request.MediaID) || (!authorizeBeforeReplay && project.Revision != request.ProjectRevision) {
 		return replayOnFailure(store.ErrRevisionConflict)
 	}
 	media, err := e.Catalog.Get(ctx, request.MediaID)
@@ -66,8 +85,17 @@ func (e *DetectionUseCase) Submit(ctx context.Context, projectID, idempotencyKey
 	if request.SourceFingerprint != "" && request.SourceFingerprint != media.ETag {
 		return replayOnFailure(jobs.ErrSourceChanged)
 	}
+	if authorizeBeforeReplay {
+		if replay, found, err := e.Scheduler.LookupCommand(ctx, admission); err != nil {
+			return detection.Job{}, err
+		} else if found {
+			return detection.AdmissionJobResult(replay.Jobs[0]), nil
+		}
+		if project.Revision != request.ProjectRevision {
+			return detection.Job{}, store.ErrRevisionConflict
+		}
+	}
 	request.ProjectID = projectID
-	request.CredentialID = ""
 	request.SourceFingerprint = media.ETag
 	data, err := json.Marshal(request)
 	if err != nil {
@@ -81,7 +109,7 @@ func (e *DetectionUseCase) Submit(ctx context.Context, projectID, idempotencyKey
 	if err != nil {
 		return detection.Job{}, err
 	}
-	created, err := e.Scheduler.SubmitCommand(ctx, admission, []jobqueue.Job{{ID: id, BatchID: batchID, Kind: jobqueue.JobDetect, ProjectID: projectID, ProjectItemID: request.ProjectItemID, RequestJSON: string(data)}})
+	created, err := e.Scheduler.SubmitCommand(ctx, admission, []jobqueue.Job{{ID: id, BatchID: batchID, Kind: jobqueue.JobDetect, ProjectID: projectID, ProjectItemID: request.ProjectItemID, CredentialID: request.CredentialID, RequestJSON: string(data)}})
 	if err != nil {
 		if replay, found, lookupErr := e.Scheduler.LookupCommand(ctx, admission); lookupErr == nil && found {
 			return detection.AdmissionJobResult(replay.Jobs[0]), nil
@@ -98,7 +126,7 @@ func validateDetectionSubmission(request detection.Request) error {
 	return detection.ValidateRequest(request)
 }
 
-func detectionAdmission(key, projectID string, request detection.Request) (jobqueue.CommandAdmission, error) {
+func detectionAdmission(key, scope, kind, projectID string, request detection.Request) (jobqueue.CommandAdmission, error) {
 	noiseDB := request.NoiseDB
 	if noiseDB == 0 {
 		noiseDB = 0
@@ -121,7 +149,7 @@ func detectionAdmission(key, projectID string, request detection.Request) (jobqu
 		return jobqueue.CommandAdmission{}, err
 	}
 	digest := sha256.Sum256(payload)
-	return jobqueue.CommandAdmission{Key: key, Scope: "detection-submit", Kind: "detection-submit", Target: projectID, Digest: hex.EncodeToString(digest[:])}, nil
+	return jobqueue.CommandAdmission{Key: key, Scope: scope, Kind: kind, Target: projectID, Digest: hex.EncodeToString(digest[:])}, nil
 }
 
 func detectionProjectContains(document model.Document, itemID, mediaID string) bool {

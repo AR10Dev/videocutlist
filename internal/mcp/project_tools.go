@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	store "videocutlist/internal/db"
+	jobmodel "videocutlist/internal/jobs/model"
 	librarymedia "videocutlist/internal/library/media"
 	"videocutlist/internal/projects"
 	"videocutlist/internal/projects/model"
@@ -70,7 +71,9 @@ func ProjectTools(projects ProjectToolService, media MediaReader, credentials *C
 				}
 				return projectResourceByID(ctx, projects, media, args.ProjectID)
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) { return updateCutlist(ctx, projects, raw) },
+			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+				return updateCutlist(ctx, projects, media, raw)
+			},
 		},
 	}
 }
@@ -212,15 +215,49 @@ func createProject(ctx Context, service ProjectToolService, media MediaReader, c
 	if err != nil {
 		return ToolResult{}, err
 	}
-	created, _, err := credentials.CreateProjectAndGrant(ctx.Request.Context(), store.ProjectRecord{ID: prepared.Project.ID, DocumentJSON: prepared.DocumentJSON}, ctx.Credential.ID)
+	projectRecord := store.ProjectRecord{ID: prepared.Project.ID, DocumentJSON: prepared.DocumentJSON}
+	var created store.ProjectRecord
+	var replayed bool
+	if args.CommandKey == "" {
+		created, _, err = credentials.CreateProjectAndGrant(ctx.Request.Context(), projectRecord, ctx.Credential.ID)
+	} else {
+		command, commandErr := mcpCommandAdmission(args.CommandKey, ctx.Credential.ID, "create_project", ctx.Credential.ID, struct {
+			Name     string   `json:"name"`
+			MediaIDs []string `json:"mediaIds"`
+		}{args.Name, args.MediaIDs})
+		if commandErr != nil {
+			return ToolResult{}, commandErr
+		}
+		created, _, replayed, err = credentials.CreateProjectAndGrantCommand(ctx.Request.Context(), projectRecord, ctx.Credential.ID, command)
+	}
 	if err != nil {
 		return ToolResult{}, err
 	}
-	prepared.Project.Revision, prepared.Project.UpdatedAt = created.Revision, created.UpdatedAt
+	if replayed {
+		project, err := service.Get(ctx.Request.Context(), created.ID)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		resources, err := projectMedia(ctx.Request.Context(), project, media)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		if _, err := credentials.AuthorizeCredential(ctx.Request.Context(), ctx.Credential.ID, PermissionProjectsRead, Resource{ProjectID: project.ID, ProjectMedia: resources}); err != nil {
+			return ToolResult{}, err
+		}
+		prepared.Project = project
+	} else {
+		prepared.Project.Revision, prepared.Project.UpdatedAt = created.Revision, created.UpdatedAt
+	}
 	return ToolResult{Content: []ToolContent{{Type: "text", Text: "Project created."}}, StructuredContent: projectResult(prepared.Project)}, nil
 }
 
-func updateCutlist(ctx Context, service projects.ProjectService, raw json.RawMessage) (ToolResult, error) {
+type projectCommandToolService interface {
+	LookupCommand(context.Context, jobmodel.CommandAdmission) (projects.Project, bool, error)
+	SaveCommand(context.Context, string, projects.ProjectInput, jobmodel.CommandAdmission) (projects.Project, bool, error)
+}
+
+func updateCutlist(ctx Context, service projects.ProjectService, media MediaReader, raw json.RawMessage) (ToolResult, error) {
 	args, err := decodeCutlistArgs(raw)
 	if err != nil {
 		return ToolResult{}, err
@@ -228,6 +265,33 @@ func updateCutlist(ctx Context, service projects.ProjectService, raw json.RawMes
 	project, err := service.Get(ctx.Request.Context(), args.ProjectID)
 	if err != nil {
 		return ToolResult{}, err
+	}
+	resources, err := projectMedia(ctx.Request.Context(), project, media)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if !ctx.Credential.Allows(PermissionProjectsWrite, Resource{ProjectID: project.ID, ProjectMedia: resources}) {
+		return ToolResult{}, ErrResourceDenied
+	}
+	var command jobmodel.CommandAdmission
+	if args.CommandKey != "" {
+		command, err = mcpCommandAdmission(args.CommandKey, ctx.Credential.ID, "update_cutlist", args.ProjectID, struct {
+			ProjectID        string             `json:"projectId"`
+			ExpectedRevision int64              `json:"expectedRevision"`
+			Operations       []cutlistOperation `json:"operations"`
+		}{args.ProjectID, args.ExpectedRevision, args.Operations})
+		if err != nil {
+			return ToolResult{}, err
+		}
+		commandService, ok := service.(projectCommandToolService)
+		if !ok {
+			return ToolResult{}, errors.New("project command service is required")
+		}
+		if replay, found, lookupErr := commandService.LookupCommand(ctx.Request.Context(), command); lookupErr != nil {
+			return ToolResult{}, lookupErr
+		} else if found {
+			return ToolResult{Content: []ToolContent{{Type: "text", Text: "Cutlist updated."}}, StructuredContent: projectResult(replay)}, nil
+		}
 	}
 	if project.Revision != args.ExpectedRevision {
 		return staleRevisionResult(), nil
@@ -237,7 +301,13 @@ func updateCutlist(ctx Context, service projects.ProjectService, raw json.RawMes
 			return ToolResult{}, err
 		}
 	}
-	saved, err := service.Save(ctx.Request.Context(), project.ID, projects.ProjectInput{Revision: args.ExpectedRevision, Document: project.Document})
+	var saved projects.Project
+	if args.CommandKey == "" {
+		saved, err = service.Save(ctx.Request.Context(), project.ID, projects.ProjectInput{Revision: args.ExpectedRevision, Document: project.Document})
+	} else {
+		commandService := service.(projectCommandToolService)
+		saved, _, err = commandService.SaveCommand(ctx.Request.Context(), project.ID, projects.ProjectInput{Revision: args.ExpectedRevision, Document: project.Document}, command)
+	}
 	if errors.Is(err, store.ErrRevisionConflict) {
 		return staleRevisionResult(), nil
 	}
@@ -252,13 +322,14 @@ func staleRevisionResult() ToolResult {
 }
 
 type createProjectArgs struct {
-	Name     string   `json:"name"`
-	MediaIDs []string `json:"mediaIds"`
+	Name       string   `json:"name"`
+	MediaIDs   []string `json:"mediaIds"`
+	CommandKey string   `json:"commandKey"`
 }
 
 func decodeCreateProjectArgs(raw json.RawMessage) (createProjectArgs, error) {
 	var args createProjectArgs
-	if err := decodeToolArguments(raw, &args); err != nil || !validProjectName(args.Name) || len(args.MediaIDs) == 0 || len(args.MediaIDs) > projectMediaLimit {
+	if err := decodeToolArguments(raw, &args); err != nil || !validProjectName(args.Name) || len(args.MediaIDs) == 0 || len(args.MediaIDs) > projectMediaLimit || !validOptionalCommandKey(args.CommandKey) {
 		return createProjectArgs{}, ErrInvalidInput
 	}
 	seen := make(map[string]struct{}, len(args.MediaIDs))
@@ -278,6 +349,7 @@ type cutlistArgs struct {
 	ProjectID        string             `json:"projectId"`
 	ExpectedRevision int64              `json:"expectedRevision"`
 	Operations       []cutlistOperation `json:"operations"`
+	CommandKey       string             `json:"commandKey"`
 }
 
 type cutlistOperation struct {
@@ -291,7 +363,7 @@ type cutlistOperation struct {
 
 func decodeCutlistArgs(raw json.RawMessage) (cutlistArgs, error) {
 	var args cutlistArgs
-	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || args.ExpectedRevision < 1 || len(args.Operations) == 0 || len(args.Operations) > cutlistOpLimit {
+	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || args.ExpectedRevision < 1 || len(args.Operations) == 0 || len(args.Operations) > cutlistOpLimit || !validOptionalCommandKey(args.CommandKey) {
 		return cutlistArgs{}, ErrInvalidInput
 	}
 	for _, operation := range args.Operations {
@@ -427,11 +499,11 @@ func projectGetSchema() map[string]any {
 }
 
 func projectCreateSchema() map[string]any {
-	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "mediaIds"}, "properties": map[string]any{"name": map[string]any{"type": "string", "maxLength": 200}, "mediaIds": map[string]any{"type": "array", "minItems": 1, "maxItems": projectMediaLimit, "items": map[string]any{"type": "string"}}}}
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "mediaIds"}, "properties": map[string]any{"name": map[string]any{"type": "string", "maxLength": 200}, "mediaIds": map[string]any{"type": "array", "minItems": 1, "maxItems": projectMediaLimit, "items": map[string]any{"type": "string"}}, "commandKey": map[string]any{"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_-]{1,128}$"}}}
 }
 
 func cutlistUpdateSchema() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"projectId", "expectedRevision", "operations"}, "properties": map[string]any{
-		"projectId": map[string]any{"type": "string"}, "expectedRevision": map[string]any{"type": "integer", "minimum": 1}, "operations": map[string]any{"type": "array", "minItems": 1, "maxItems": cutlistOpLimit, "items": map[string]any{"type": "object"}},
+		"projectId": map[string]any{"type": "string"}, "expectedRevision": map[string]any{"type": "integer", "minimum": 1}, "operations": map[string]any{"type": "array", "minItems": 1, "maxItems": cutlistOpLimit, "items": map[string]any{"type": "object"}}, "commandKey": map[string]any{"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_-]{1,128}$"},
 	}}
 }

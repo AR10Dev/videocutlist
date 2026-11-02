@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	store "videocutlist/internal/db"
+	jobmodel "videocutlist/internal/jobs/model"
 	"videocutlist/internal/projects/model"
 )
 
@@ -39,6 +40,34 @@ func (p StoreRepository) Save(ctx context.Context, id string, revision int64, do
 		return ProjectRecord{}, err
 	}
 	return decodeProjectRecord(record)
+}
+
+func (p StoreRepository) LookupCommand(ctx context.Context, command jobmodel.CommandAdmission) (Project, bool, error) {
+	record, found, err := p.Store.LookupCommand(ctx, command)
+	if err != nil || !found {
+		return Project{}, found, err
+	}
+	decoded, err := decodeProjectRecord(record)
+	if err != nil {
+		return Project{}, false, err
+	}
+	return Project{ID: record.ID, Document: decoded.Document, Revision: decoded.Revision, UpdatedAt: decoded.UpdatedAt}, true, nil
+}
+
+func (p StoreRepository) SaveCommand(ctx context.Context, id string, revision int64, document model.Document, command jobmodel.CommandAdmission) (Project, bool, error) {
+	documentJSON, err := encodeProjectDocument(document)
+	if err != nil {
+		return Project{}, false, err
+	}
+	record, replayed, err := p.Store.SaveCommand(ctx, id, revision, documentJSON, command)
+	if err != nil {
+		return Project{}, false, err
+	}
+	decoded, err := decodeProjectRecord(record)
+	if err != nil {
+		return Project{}, false, err
+	}
+	return Project{ID: record.ID, Document: decoded.Document, Revision: decoded.Revision, UpdatedAt: decoded.UpdatedAt}, replayed, nil
 }
 
 func encodeProjectDocument(document model.Document) (string, error) {

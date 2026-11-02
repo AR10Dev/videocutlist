@@ -16,7 +16,7 @@ build:
 	$(PNPM) --dir web run build
 	rm -rf internal/web/webassets/dist
 	cp -a web/dist internal/web/webassets/dist
-	$(GO) build -tags embed_frontend $(GO_PACKAGES)
+	$(GO) build -tags embed_frontend -o videocutlist ./cmd/videocutlist
 
 # Remove reproducible output only; preserve dependencies and application data.
 clean:

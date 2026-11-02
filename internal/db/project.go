@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"videocutlist/internal/jobs/model"
 )
 
 var (
@@ -165,6 +167,66 @@ WHERE id = ? AND revision = ?`, documentJSON, now, id, expectedRevision)
 		}
 	}
 	return s.getTx(tx, id)
+}
+
+// LookupCommand returns a previously committed project command receipt.
+func (s *ProjectStore) LookupCommand(ctx context.Context, command model.CommandAdmission) (ProjectRecord, bool, error) {
+	receipt, found, err := lookupCommandReceipt(ctx, s.db, command)
+	if err != nil || !found {
+		return ProjectRecord{}, found, err
+	}
+	if len(receipt.ResourceIDs) != 1 || receipt.ResourceIDs[0] != command.Target {
+		return ProjectRecord{}, false, errors.New("invalid stored project command receipt")
+	}
+	record, err := s.Get(ctx, receipt.ResourceIDs[0])
+	return record, true, err
+}
+
+// SaveCommand atomically saves a project revision and its durable command receipt.
+func (s *ProjectStore) SaveCommand(ctx context.Context, id string, expectedRevision int64, documentJSON string, command model.CommandAdmission) (record ProjectRecord, replayed bool, err error) {
+	if id == "" || command.Target != id {
+		return ProjectRecord{}, false, errors.New("project command target must match project ID")
+	}
+	if err := model.ValidateCommandAdmission(command); err != nil {
+		return ProjectRecord{}, false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, fmt.Errorf("rollback project command: %w", rollbackErr))
+		}
+	}()
+	receipt, found, err := lookupCommandReceipt(ctx, tx, command)
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	if found {
+		if len(receipt.ResourceIDs) != 1 || receipt.ResourceIDs[0] != id {
+			return ProjectRecord{}, false, errors.New("invalid stored project command receipt")
+		}
+		record, err = s.getTx(tx, id)
+		if err != nil {
+			return ProjectRecord{}, false, err
+		}
+		if err := tx.Commit(); err != nil {
+			return ProjectRecord{}, false, err
+		}
+		return record, true, nil
+	}
+	record, err = s.SaveTx(ctx, tx, id, expectedRevision, documentJSON)
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	if err := insertCommandReceipt(ctx, tx, command, []string{id}); err != nil {
+		return ProjectRecord{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ProjectRecord{}, false, err
+	}
+	return record, false, nil
 }
 
 func (s *ProjectStore) getTx(tx *sql.Tx, id string) (ProjectRecord, error) {

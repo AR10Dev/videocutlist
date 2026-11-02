@@ -74,10 +74,20 @@ func PreviewDetectionTools(media MediaReader, preview interface {
 				return ToolResult{}, err
 			}
 			owned, err := project.Get(ctx.Request.Context(), args.ProjectID)
-			if err != nil || owned.Revision != args.ProjectRevision || !projectContainsMedia(owned, args.ProjectItemID, args.MediaID) {
+			if err != nil || (args.CommandKey == "" && owned.Revision != args.ProjectRevision) || !projectContainsMedia(owned, args.ProjectItemID, args.MediaID) {
 				return ToolResult{}, errors.New("stale project")
 			}
-			job, err := detection.Create(ctx.Request.Context(), args.ProjectID, detectiondomain.Request{MediaID: args.MediaID, ProjectItemID: args.ProjectItemID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold, CredentialID: ctx.Credential.ID})
+			request := detectiondomain.Request{MediaID: args.MediaID, ProjectItemID: args.ProjectItemID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold, CredentialID: ctx.Credential.ID}
+			var job detectiondomain.Job
+			if args.CommandKey == "" {
+				job, err = detection.Create(ctx.Request.Context(), args.ProjectID, request)
+			} else if submitter, ok := detection.(interface {
+				SubmitMCP(context.Context, string, string, string, detectiondomain.Request) (detectiondomain.Job, error)
+			}); ok {
+				job, err = submitter.SubmitMCP(ctx.Request.Context(), ctx.Credential.ID, args.ProjectID, args.CommandKey, request)
+			} else {
+				return ToolResult{}, errors.New("mcp detection command service is required")
+			}
 			if err != nil {
 				return ToolResult{}, err
 			}
@@ -130,11 +140,12 @@ type detectionArgs struct {
 	NoiseDB         float64             `json:"noiseDb"`
 	MinDurationMS   int64               `json:"minDurationMs"`
 	SceneThreshold  float64             `json:"sceneThreshold"`
+	CommandKey      string              `json:"commandKey"`
 }
 
 func detectionArguments(raw json.RawMessage) (detectionArgs, error) {
 	var args detectionArgs
-	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || !validSafeIdentifier(args.ProjectItemID) || args.MediaID == "" || !validMediaCursor(args.MediaID) || args.ProjectRevision < 1 || detectiondomain.ValidateRequest(detectiondomain.Request{MediaID: args.MediaID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold}) != nil {
+	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || !validSafeIdentifier(args.ProjectItemID) || args.MediaID == "" || !validMediaCursor(args.MediaID) || args.ProjectRevision < 1 || !validOptionalCommandKey(args.CommandKey) || detectiondomain.ValidateRequest(detectiondomain.Request{MediaID: args.MediaID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold}) != nil {
 		return detectionArgs{}, ErrInvalidInput
 	}
 	return args, nil
@@ -154,5 +165,5 @@ func previewSchema() map[string]any {
 }
 
 func detectionSchema() map[string]any {
-	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"projectId", "projectItemId", "mediaId", "projectRevision", "kind"}, "properties": map[string]any{"projectId": map[string]any{"type": "string"}, "projectItemId": map[string]any{"type": "string"}, "mediaId": map[string]any{"type": "string"}, "projectRevision": map[string]any{"type": "integer", "minimum": 1}, "kind": map[string]any{"type": "string", "enum": []string{"silence", "black", "scene"}}, "noiseDb": map[string]any{"type": "number", "minimum": -100, "maximum": 0}, "minDurationMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 86400000}, "sceneThreshold": map[string]any{"type": "number", "minimum": 0, "maximum": 1}}}
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"projectId", "projectItemId", "mediaId", "projectRevision", "kind"}, "properties": map[string]any{"projectId": map[string]any{"type": "string"}, "projectItemId": map[string]any{"type": "string"}, "mediaId": map[string]any{"type": "string"}, "projectRevision": map[string]any{"type": "integer", "minimum": 1}, "kind": map[string]any{"type": "string", "enum": []string{"silence", "black", "scene"}}, "noiseDb": map[string]any{"type": "number", "minimum": -100, "maximum": 0}, "minDurationMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 86400000}, "sceneThreshold": map[string]any{"type": "number", "minimum": 0, "maximum": 1}, "commandKey": map[string]any{"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_-]{1,128}$"}}}
 }

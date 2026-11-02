@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"videocutlist/internal/jobs/model"
 )
 
 var (
@@ -228,6 +230,70 @@ func (s *MCPStorage) CreateProjectAndGrant(ctx context.Context, project ProjectR
 		return ProjectRecord{}, MCPCredentialRecord{}, fmt.Errorf("commit mcp project creation and grant: %w", err)
 	}
 	return created, credential, nil
+}
+
+// CreateProjectAndGrantCommand atomically creates a project, grants it to the
+// creating credential, and records the MCP command receipt.
+func (s *MCPStorage) CreateProjectAndGrantCommand(ctx context.Context, project ProjectRecord, credentialID, now string, command model.CommandAdmission, decide func(MCPCredentialRecord) (MCPProjectScopeUpdate, error)) (created ProjectRecord, credential MCPCredentialRecord, replayed bool, err error) {
+	if project.ID == "" || project.Revision != 0 || command.Target != credentialID || command.Scope != "mcp:"+credentialID+":create_project" || command.Kind != "create_project" {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, errors.New("new project ID, zero revision, and create-project command are required")
+	}
+	if err := model.ValidateCommandAdmission(command); err != nil {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, fmt.Errorf("begin mcp project command: %w", err)
+	}
+	defer rollbackMCP(tx, "rollback mcp project command", &err)
+	receipt, found, err := lookupCommandReceipt(ctx, tx, command)
+	if err != nil {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, err
+	}
+	if found {
+		if len(receipt.ResourceIDs) != 1 {
+			return ProjectRecord{}, MCPCredentialRecord{}, false, errors.New("invalid stored project command receipt")
+		}
+		created, err = s.projects.getTx(tx, receipt.ResourceIDs[0])
+		if err != nil {
+			return ProjectRecord{}, MCPCredentialRecord{}, false, err
+		}
+		credential, err = getMCPCredentialTx(ctx, tx, credentialID)
+		if err != nil {
+			return ProjectRecord{}, MCPCredentialRecord{}, false, err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE mcp_credentials SET updated_at = updated_at
+WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, credentialID, now)
+		if err != nil {
+			return ProjectRecord{}, MCPCredentialRecord{}, false, fmt.Errorf("check mcp command credential status: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return ProjectRecord{}, MCPCredentialRecord{}, false, err
+		}
+		if affected != 1 {
+			return ProjectRecord{}, MCPCredentialRecord{}, false, ErrMCPCredentialInactive
+		}
+		if err := tx.Commit(); err != nil {
+			return ProjectRecord{}, MCPCredentialRecord{}, false, fmt.Errorf("commit mcp project command replay: %w", err)
+		}
+		return created, credential, true, nil
+	}
+	created, err = s.projects.SaveTx(ctx, tx, project.ID, 0, project.DocumentJSON)
+	if err != nil {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, err
+	}
+	credential, err = updateProjectScopeTx(ctx, tx, credentialID, now, decide)
+	if err != nil {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, err
+	}
+	if err := insertCommandReceipt(ctx, tx, command, []string{created.ID}); err != nil {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ProjectRecord{}, MCPCredentialRecord{}, false, fmt.Errorf("commit mcp project command: %w", err)
+	}
+	return created, credential, false, nil
 }
 
 func (s *MCPStorage) AppendAudit(ctx context.Context, entry MCPAuditRecord, maximum int) (resultRecord MCPAuditRecord, err error) {
