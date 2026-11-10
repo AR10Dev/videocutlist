@@ -38,16 +38,6 @@ func mapProjectSummaries(items []projects.ProjectSummary) []transport.ProjectSum
 	return mapped
 }
 
-type projectItemResponse struct {
-	transport.ProjectItem
-	ExportOptions *transport.ProjectExportOptions `json:"exportOptions,omitzero"`
-}
-
-type projectResponse struct {
-	transport.Project
-	Items []projectItemResponse `json:"items"`
-}
-
 func writeProjectJSON(writer http.ResponseWriter, status int, requestID string, project projects.Project) {
 	mapped, ok := projectToTransport(project)
 	if !ok {
@@ -57,29 +47,27 @@ func writeProjectJSON(writer http.ResponseWriter, status int, requestID string, 
 	httpx.WriteJSON(writer, status, mapped)
 }
 
-func projectToTransport(project projects.Project) (projectResponse, bool) {
+func projectToTransport(project projects.Project) (transport.Project, bool) {
 	revision, ok := projectRevisionToTransport(project.Revision)
 	if !ok {
-		return projectResponse{}, false
+		return transport.Project{}, false
 	}
 	items, ok := projectItemsToTransport(project.Items)
 	if !ok {
-		return projectResponse{}, false
+		return transport.Project{}, false
 	}
-	return projectResponse{
-		Project: transport.Project{
-			Id: project.ID, Name: project.Name, Revision: revision,
-			SchemaVersion: transport.ProjectSchemaVersion(project.SchemaVersion), UpdatedAt: project.UpdatedAt,
-		},
+	return transport.Project{
+		Id: project.ID, Name: project.Name, Revision: revision,
+		SchemaVersion: transport.ProjectSchemaVersion(project.SchemaVersion), UpdatedAt: project.UpdatedAt,
 		Items: items,
 	}, true
 }
 
-func projectItemsToTransport(items []model.ProjectItem) ([]projectItemResponse, bool) {
+func projectItemsToTransport(items []model.ProjectItem) ([]transport.ProjectItem, bool) {
 	if items == nil {
 		return nil, true
 	}
-	mapped := make([]projectItemResponse, len(items))
+	mapped := make([]transport.ProjectItem, len(items))
 	for i, item := range items {
 		mappedItem, ok := projectItemToTransport(item)
 		if !ok {
@@ -90,21 +78,21 @@ func projectItemsToTransport(items []model.ProjectItem) ([]projectItemResponse, 
 	return mapped, true
 }
 
-func projectItemToTransport(item model.ProjectItem) (projectItemResponse, bool) {
+func projectItemToTransport(item model.ProjectItem) (transport.ProjectItem, bool) {
 	segments, ok := projectSegmentsToTransport(item.Segments)
 	if !ok {
-		return projectItemResponse{}, false
+		return transport.ProjectItem{}, false
 	}
-	mapped := projectItemResponse{ProjectItem: transport.ProjectItem{Id: item.ID, MediaId: item.MediaID, Segments: segments}}
+	mapped := transport.ProjectItem{
+		Id: item.ID, MediaId: item.MediaID, Segments: segments,
+		ExportOptions: *projectExportOptionsToTransport(item.ExportOptions),
+	}
 	if item.EditorState != nil {
 		playhead, ok := projectRevisionToTransport(item.EditorState.PlayheadMS)
 		if !ok {
-			return projectItemResponse{}, false
+			return transport.ProjectItem{}, false
 		}
 		mapped.EditorState = &transport.UIState{PlayheadMs: playhead, Zoom: item.EditorState.Zoom, Muted: item.EditorState.Muted}
-	}
-	if options := item.ExportOptions; !emptyProjectExportOptions(options) {
-		mapped.ExportOptions = projectExportOptionsToTransport(options)
 	}
 	return mapped, true
 }

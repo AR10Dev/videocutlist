@@ -138,6 +138,57 @@ func recoveryTool(t *testing.T, tools []Tool, name string) Tool {
 	return Tool{}
 }
 
+func TestRecoveryProposalListTransportAuthorization(t *testing.T) {
+	fixture := newRecoveryFixture(t)
+	transport, err := NewTransport(TransportConfig{
+		Enabled: true, Credentials: fixture.credentials, Tools: RecoveryTools(fixture.proposals, fixture.storage),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest("POST", "/mcp", nil).WithContext(t.Context())
+	arguments := jsontext.Value(`{"name":"list_export_proposals","arguments":{}}`)
+	list := func(wantCount int) {
+		t.Helper()
+		result, rpcErr := transport.callTool(request, arguments, fixture.credential)
+		if rpcErr != nil || result.IsError {
+			t.Fatalf("listing failed: result=%#v error=%v", result, rpcErr)
+		}
+		items, ok := result.StructuredContent["items"].([]map[string]any)
+		if !ok || len(items) != wantCount {
+			t.Fatalf("items = %#v, want %d proposals", result.StructuredContent["items"], wantCount)
+		}
+		for _, item := range items {
+			if item["id"] != "ep_000000000001" {
+				t.Fatalf("unexpected proposal: %#v", item)
+			}
+		}
+	}
+	list(0)
+	fixture.addProposal(t, "ep_000000000001", fixture.credential.ID, "m_000000000001", "r_000000000001", fixture.now.Add(time.Hour))
+	fixture.addProposal(t, "ep_000000000002", fixture.other.ID, "m_000000000002", "r_000000000002", fixture.now.Add(time.Hour))
+	list(1)
+
+	withoutPermission := fixture.credential
+	withoutPermission.Permissions = []Permission{PermissionMediaRead}
+	if _, rpcErr := transport.callTool(request, arguments, withoutPermission); rpcErr == nil || rpcErr.Code != -32602 {
+		t.Fatalf("missing permission error = %v, want unauthorized tool", rpcErr)
+	}
+	fixture.addProposal(t, "ep_000000000003", fixture.credential.ID, "m_000000000002", "r_000000000002", fixture.now.Add(time.Hour))
+	result, rpcErr := transport.callTool(request, arguments, fixture.credential)
+	failure, _ := result.StructuredContent["error"].(map[string]any)
+	if rpcErr != nil || !result.IsError || failure["code"] != "access_denied" {
+		t.Fatalf("scope loss result=%#v error=%v, want access denied", result, rpcErr)
+	}
+	for _, permission := range []Permission{PermissionExportsPrepare, PermissionExportsRun, PermissionExportsDownload} {
+		credential := fixture.credential
+		credential.Permissions = []Permission{permission}
+		if credential.Allows(permission, Resource{}) {
+			t.Fatalf("%s allowed an empty export resource", permission)
+		}
+	}
+}
+
 func TestRecoveryToolsListOwnedJobsWithBoundedSafePages(t *testing.T) {
 	fixture := newRecoveryFixture(t)
 	proposalID := "ep_000000000001"

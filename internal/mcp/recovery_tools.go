@@ -46,7 +46,8 @@ func RecoveryTools(proposals *ProposalService, jobs RecoveryJobRepository) []Too
 			InputSchema: recoveryListSchema(),
 			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				_, err := recoveryListArguments(raw, ctx.Credential.ID, "ep_")
-				return Resource{}, err
+				// Each returned proposal is checked against its owner and current resource scope.
+				return Resource{ExportProposalList: true}, err
 			},
 			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				args, err := recoveryListArguments(raw, ctx.Credential.ID, "ep_")

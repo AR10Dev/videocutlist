@@ -109,10 +109,7 @@ func projectImportToTransport(result projects.ProjectImportResult) (transport.Pr
 		if !ok {
 			return transport.ProjectImportResult{}, false
 		}
-		items[i] = mapped.ProjectItem
-		if mapped.ExportOptions != nil {
-			items[i].ExportOptions = *mapped.ExportOptions
-		}
+		items[i] = mapped
 	}
 	document := transport.ProjectInput{
 		Revision:      0,

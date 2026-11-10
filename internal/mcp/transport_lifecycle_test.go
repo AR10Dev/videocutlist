@@ -83,7 +83,7 @@ func newLifecycleTransport(t *testing.T, maxSessions int, tool *lifecycleTool, o
 	return fixture, transport
 }
 
-func lifecycleRequest(t *testing.T, transport *Transport, credential, method, body, sessionID string, ctx context.Context) *httptest.ResponseRecorder {
+func lifecycleRequest(ctx context.Context, t *testing.T, transport *Transport, credential, method, body, sessionID string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(method, "http://127.0.0.1/mcp", strings.NewReader(body))
 	if ctx != nil {
@@ -107,8 +107,8 @@ func lifecycleRequest(t *testing.T, transport *Transport, credential, method, bo
 
 func initializeLifecycleSession(t *testing.T, transport *Transport, secret string) string {
 	t.Helper()
-	response := lifecycleRequest(t, transport, secret, http.MethodPost,
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"lifecycle-test","version":"1"}}}`, "", t.Context())
+	response := lifecycleRequest(t.Context(), t, transport, secret, http.MethodPost,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"lifecycle-test","version":"1"}}}`, "")
 	if response.Code != http.StatusOK {
 		t.Fatalf("initialize status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -116,8 +116,8 @@ func initializeLifecycleSession(t *testing.T, transport *Transport, secret strin
 	if sessionID == "" {
 		t.Fatal("initialize response did not include an MCP session ID")
 	}
-	response = lifecycleRequest(t, transport, secret, http.MethodPost,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`, sessionID, t.Context())
+	response = lifecycleRequest(t.Context(), t, transport, secret, http.MethodPost,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`, sessionID)
 	if response.Code < http.StatusOK || response.Code >= http.StatusMultipleChoices {
 		t.Fatalf("initialized notification status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -126,8 +126,8 @@ func initializeLifecycleSession(t *testing.T, transport *Transport, secret strin
 
 func callLifecycleTool(t *testing.T, transport *Transport, secret, sessionID string) *httptest.ResponseRecorder {
 	t.Helper()
-	return lifecycleRequest(t, transport, secret, http.MethodPost,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hold","arguments":{}}}`, sessionID, t.Context())
+	return lifecycleRequest(t.Context(), t, transport, secret, http.MethodPost,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hold","arguments":{}}}`, sessionID)
 }
 
 func waitLifecycle(t *testing.T, signal <-chan struct{}, name string) {
@@ -150,8 +150,8 @@ func TestTransportShutdownCancelsAndWaitsForToolExit(t *testing.T) {
 	shutdownDone := make(chan error, 1)
 	go func() { shutdownDone <- transport.Shutdown(t.Context()) }()
 	waitLifecycle(t, tool.canceled, "tool cancellation")
-	response := lifecycleRequest(t, transport, fixture.secret, http.MethodPost,
-		`{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"new-client","version":"1"}}}`, "", t.Context())
+	response := lifecycleRequest(t.Context(), t, transport, fixture.secret, http.MethodPost,
+		`{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"new-client","version":"1"}}}`, "")
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("new request during shutdown status=%d body=%s, want 503", response.Code, response.Body.String())
 	}
@@ -183,8 +183,8 @@ func TestTransportShutdownCancelsAndWaitsForToolExit(t *testing.T) {
 	case <-time.After(lifecycleWait):
 		t.Fatal("Shutdown did not finish after tool exit")
 	}
-	response = lifecycleRequest(t, transport, fixture.secret, http.MethodPost,
-		`{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"late-client","version":"1"}}}`, "", t.Context())
+	response = lifecycleRequest(t.Context(), t, transport, fixture.secret, http.MethodPost,
+		`{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"late-client","version":"1"}}}`, "")
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("request after permanent shutdown status=%d body=%s, want 503", response.Code, response.Body.String())
 	}
@@ -209,8 +209,8 @@ func TestTransportShutdownDeadlineRetainsAdmissionSealUntilDrain(t *testing.T) {
 	case <-time.After(lifecycleWait):
 		t.Fatal("Shutdown deadline did not cancel the tool")
 	}
-	response := lifecycleRequest(t, transport, fixture.secret, http.MethodPost,
-		`{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"during-timeout","version":"1"}}}`, "", t.Context())
+	response := lifecycleRequest(t.Context(), t, transport, fixture.secret, http.MethodPost,
+		`{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"during-timeout","version":"1"}}}`, "")
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("new request after timed-out Shutdown status=%d body=%s, want 503", response.Code, response.Body.String())
 	}
@@ -240,8 +240,8 @@ func TestTransportShutdownDeadlineRetainsAdmissionSealUntilDrain(t *testing.T) {
 	if err := transport.Shutdown(drainContext); err != nil {
 		t.Fatalf("later Shutdown did not drain released tool: %v", err)
 	}
-	response = lifecycleRequest(t, transport, fixture.secret, http.MethodPost,
-		`{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"after-drain","version":"1"}}}`, "", t.Context())
+	response = lifecycleRequest(t.Context(), t, transport, fixture.secret, http.MethodPost,
+		`{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"after-drain","version":"1"}}}`, "")
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("request after completed Shutdown status=%d body=%s, want 503", response.Code, response.Body.String())
 	}
@@ -267,7 +267,7 @@ func TestTransportDeleteDrainsThenRetryRestoresSessionCapacity(t *testing.T) {
 	defer cancel()
 	firstDelete := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		firstDelete <- lifecycleRequest(t, transport, fixture.secret, http.MethodDelete, "", sessionID, deleteContext)
+		firstDelete <- lifecycleRequest(deleteContext, t, transport, fixture.secret, http.MethodDelete, "", sessionID)
 	}()
 	waitLifecycle(t, deleteStarted, "first DELETE entering transport")
 	waitLifecycle(t, tool.canceled, "DELETE cancellation")
@@ -283,15 +283,15 @@ func TestTransportDeleteDrainsThenRetryRestoresSessionCapacity(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "MCP session is still draining") {
 		t.Fatalf("first DELETE status=%d body=%q, want draining HTTP 503", response.Code, response.Body.String())
 	}
-	response = lifecycleRequest(t, transport, fixture.secret, http.MethodPost,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}`, sessionID, t.Context())
+	response = lifecycleRequest(t.Context(), t, transport, fixture.secret, http.MethodPost,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}`, sessionID)
 	if response.Code != http.StatusTooManyRequests {
 		t.Fatalf("request while cancelled tool still runs status=%d body=%s, want 429", response.Code, response.Body.String())
 	}
 
 	retryDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		retryDone <- lifecycleRequest(t, transport, fixture.secret, http.MethodDelete, "", sessionID, t.Context())
+		retryDone <- lifecycleRequest(t.Context(), t, transport, fixture.secret, http.MethodDelete, "", sessionID)
 	}()
 	waitLifecycle(t, deleteStarted, "retry DELETE entering transport")
 	select {

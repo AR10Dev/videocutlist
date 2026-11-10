@@ -13,7 +13,7 @@ export type App = Awaited<ReturnType<typeof startApp>>;
 export async function connectContext(context: BrowserContext, app: App) {
   await context.addInitScript(
     ({ token }) => {
-      window.VIDEOCUTLIST_CONFIG = {
+      window.VIDEOCUTLIST_CONFIG ??= {
         serverBaseUrl: window.location.origin,
         authentication: { type: "bearer", token },
       };

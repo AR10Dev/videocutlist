@@ -1,6 +1,7 @@
 import type * as EffectApiTypes from "../src/generated/effect-api";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { createServer, request as proxyRequest } from "node:http";
 import { promisify } from "node:util";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./fixtures";
@@ -118,6 +119,143 @@ async function downloadBatch(page: Page, batch: Locator, testInfo: TestInfo) {
   expect(entries).toHaveLength(4);
   expect(expectedNames).toHaveLength(4);
   expect([...entries].sort()).toEqual([...expectedNames].sort());
+}
+
+test("downloads with independent frontend and backend path prefixes", async ({
+  page,
+  context,
+  app,
+}, testInfo) => {
+  const paths: string[] = [];
+  const proxy = createServer((request, response) => {
+    paths.push(request.url ?? "/");
+    const path = (request.url ?? "/").replace(/^\/backend\//, "/");
+    const upstream = proxyRequest(
+      new URL(path, app.baseURL),
+      {
+        method: request.method,
+        headers: request.headers,
+      },
+      (incoming) => {
+        response.writeHead(incoming.statusCode ?? 502, incoming.headers);
+        incoming.pipe(response);
+        response.on("close", () => incoming.destroy());
+      },
+    );
+    upstream.on("error", () => {
+      response.writeHead(502);
+      response.end();
+    });
+    request.pipe(upstream);
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = proxy.address();
+    if (!address || typeof address === "string") throw new Error("Proxy did not bind a port");
+    const frontend = `http://127.0.0.1:${address.port}`;
+    await context.addInitScript(
+      ({ frontend, token }) => {
+        window.VIDEOCUTLIST_CONFIG = {
+          serverBaseUrl: `${frontend}/backend`,
+          authentication: { type: "bearer", token },
+        };
+      },
+      { frontend, token: app.token },
+    );
+    await page.goto(frontend);
+    await addMediaWithSegments(page, "sintel-trailer.mp4");
+    await saveProject(page);
+    await openExport(page);
+    await page.getByLabel("Output arrangement").selectOption("merge");
+    await page.getByLabel("Output container").selectOption("mp4");
+    await page.getByLabel("Processing").selectOption("precise_reencode");
+    const batch = await createClips(page, 1);
+    await downloadAndProbe(
+      page,
+      batch.getByRole("button", { name: "Download output 1" }).first(),
+      testInfo,
+      "prefixed-download.mp4",
+      {
+        format: /mp4/,
+        durationSeconds: 4,
+        toleranceSeconds: 1.5,
+        audio: true,
+      },
+    );
+    expect(paths.some((path) => path.startsWith("/download-sw.js?"))).toBe(true);
+    expect(paths.some((path) => /^\/backend\/media\/v2\/jobs\/[^/]+\/outputs\/0$/.test(path))).toBe(
+      true,
+    );
+    expect(paths.some((path) => path.startsWith("/backend/download-sw.js"))).toBe(false);
+  } finally {
+    proxy.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      proxy.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
+
+for (const target of ["batch", "job"] as const) {
+  test(`interrupted ${target} cancellation restores running exports`, async ({ page }) => {
+    const now = new Date().toISOString();
+    const batch = {
+      batchId: "b_regression123456",
+      state: "running",
+      progress: 0.25,
+      jobs: [
+        {
+          id: "j_regression123456",
+          type: "export",
+          state: "running",
+          revision: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    };
+    await page.route("**/api/v2/batches?*", (route) =>
+      route.fulfill({ json: { items: [batch], nextCursor: null } }),
+    );
+    await page.route("**/api/v2/batches/*/events", (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: snapshot\ndata: ${JSON.stringify(batch)}\n\n`,
+      }),
+    );
+    let releaseCancellation = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseCancellation = resolve;
+    });
+    let cancellationRequests = 0;
+    await page.route(`**/api/v2/${target === "batch" ? "batches" : "jobs"}/*`, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      cancellationRequests += 1;
+      await held;
+      await route.abort();
+    });
+    try {
+      await page.goto("/");
+      await addMediaWithSegments(page, "sintel-trailer.mp4");
+      await page.locator(".queue-footer > summary").click();
+      const card = page.getByRole("article", { name: "Export batch 1", exact: true });
+      await card.locator(":scope > details > summary").click();
+      const cancel = card.getByRole("button", { name: `Cancel ${target}`, exact: true });
+      await expect(cancel).toBeVisible();
+      await cancel.click();
+      await expect.poll(() => cancellationRequests).toBe(1);
+      await expect(card.getByText("cancelled", { exact: true })).not.toHaveCount(0);
+      await page.getByLabel("Timeline playhead").fill("2000");
+      await page.getByRole("button", { name: "Set in", exact: true }).click();
+      await expect(cancel).toBeVisible();
+      await expect(card.getByText("cancelled", { exact: true })).toHaveCount(0);
+      await expect(card.getByText("running", { exact: true })).toHaveCount(2);
+      batch.progress = 0.5;
+      batch.jobs[0].revision = 2;
+      await expect(card.getByLabel("Export batch 1 progress")).toContainText("50%");
+    } finally {
+      releaseCancellation();
+    }
+  });
 }
 
 test("creates, downloads, and verifies selected real-media export scenarios", async ({
