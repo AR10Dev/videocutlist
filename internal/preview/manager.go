@@ -57,8 +57,6 @@ func NewPreviewManager(store PreviewCache, runner PreviewRunner, validator func(
 	return &PreviewManager{cache: store, runner: runner, validator: validator, limits: limiter}, nil
 }
 
-// Preview streams a cache hit directly. A miss starts exactly one FFmpeg
-// process for this request; cancellation or a closed reader discards output.
 func (m *PreviewManager) Preview(ctx context.Context, spec TranscodeSpec) (io.ReadCloser, Result, error) {
 	key := PreviewKey(spec)
 	if hit, err := m.cache.Open(ctx, key, m.validator); err == nil {
@@ -117,7 +115,7 @@ func streamPreview(ctx context.Context, cancel context.CancelFunc, running *Runn
 		}
 	}
 	if streamErr != nil {
-		// Stop the process before waiting: stdout is no longer being drained.
+
 		_ = writer.CloseWithError(streamErr)
 		cancel()
 	}

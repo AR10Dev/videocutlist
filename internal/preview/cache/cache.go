@@ -1,4 +1,3 @@
-// Package cache stores only complete, validated preview files.
 package cache
 
 import (
@@ -20,8 +19,6 @@ var (
 	ErrDiskLimit = errors.New("preview cache disk limit exceeded")
 )
 
-// Validator is normally backed by FFprobe. It is deliberately supplied by the
-// preview pipeline so cache ownership does not duplicate subprocess code.
 type Validator = func(context.Context, *os.File) error
 
 type Store struct {
@@ -44,7 +41,6 @@ func New(root string, maxBytes int64) (*Store, error) {
 	return &Store{root: root, max: maxBytes, open: make(map[string]int), partial: make(map[string]struct{}), paths: make(map[string]*sync.Mutex)}, nil
 }
 
-// SetMaxBytes applies the cache policy to writes started after this call.
 func (s *Store) SetMaxBytes(maxBytes int64) error {
 	if maxBytes < 1 {
 		return errors.New("cache limit must be positive")
@@ -73,7 +69,6 @@ func (s *Store) path(key string) (string, error) {
 	return filepath.Join(s.root, rel), nil
 }
 
-// Open returns a leased descriptor; an eviction will not remove a leased file.
 func (s *Store) Open(ctx context.Context, key string, validator Validator) (io.ReadCloser, error) {
 	if validator == nil {
 		return nil, errors.New("cache validator is required")
@@ -102,7 +97,7 @@ func (s *Store) Open(ctx context.Context, key string, validator Validator) (io.R
 	}
 	f, err := os.OpenInRoot(s.root, rel)
 	if err != nil {
-		// An escaping symlink swapped into place is a miss, not a preview error.
+
 		after, statErr := os.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(statErr, fs.ErrNotExist) ||
 			statErr == nil && (!after.Mode().IsRegular() || !os.SameFile(info, after)) {
@@ -124,7 +119,7 @@ func (s *Store) Open(ctx context.Context, key string, validator Validator) (io.R
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
-		// Remove only the rejected inode; a validator may have replaced the path.
+
 		RemoveFileIfOwned(path, opened)
 		return nil, ErrMiss
 	}
@@ -161,7 +156,7 @@ func (s *Store) Open(ctx context.Context, key string, validator Validator) (io.R
 		_ = f.Close()
 		return nil, err
 	}
-	// Recency is best-effort metadata; a read-only cache can still serve a hit.
+
 	_ = TouchFile(f)
 	s.open[path]++
 	return &leasedFile{File: f, done: func() { s.release(path) }}, nil
@@ -244,8 +239,6 @@ func (p *Partial) Discard() error {
 	return err
 }
 
-// Commit publishes only the validated partial inode, without replacing another
-// writer's complete entry. Failed publication removes only files it still owns.
 func (p *Partial) Commit(ctx context.Context, validator Validator) error {
 	if validator == nil {
 		return errors.New("cache validator is required")
@@ -278,8 +271,7 @@ func (p *Partial) Commit(ctx context.Context, validator Validator) error {
 			result = err
 			return
 		}
-		// Validators may not observe cancellation (for example, a completed
-		// ffprobe); never publish after the request has been cancelled.
+
 		if err := ctx.Err(); err != nil {
 			result = err
 			return
@@ -294,8 +286,7 @@ func (p *Partial) Commit(ctx context.Context, validator Validator) error {
 		defer pathMu.Unlock()
 		p.store.mu.Lock()
 		defer p.store.mu.Unlock()
-		// Re-check cancellation while holding both publication locks: cancellation
-		// during lock acquisition must not turn into a cache hit.
+
 		if err := ctx.Err(); err != nil {
 			result = err
 			return
@@ -305,7 +296,7 @@ func (p *Partial) Commit(ctx context.Context, validator Validator) error {
 			result = errors.New("preview partial changed before publication")
 			return
 		}
-		// Atomic rename publishes only after validation and preserves a winner.
+
 		if err := renameCachePartial(p.path, final); err != nil {
 			if !errors.Is(err, fs.ErrExist) {
 				result = err
@@ -334,8 +325,6 @@ func (p *Partial) Commit(ctx context.Context, validator Validator) error {
 	return result
 }
 
-// RemoveFileIfOwned checks a cache entry's identity before best-effort removal.
-// Callers must serialize their own cache writes.
 func RemoveFileIfOwned(path string, owner fs.FileInfo) {
 	current, err := os.Lstat(path)
 	if err == nil && os.SameFile(owner, current) {
@@ -343,8 +332,6 @@ func RemoveFileIfOwned(path string, owner fs.FileInfo) {
 	}
 }
 
-// CleanupPartials removes incomplete files left by a prior process. Active
-// partial files in this process are protected by the store lock.
 func (s *Store) CleanupPartials() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

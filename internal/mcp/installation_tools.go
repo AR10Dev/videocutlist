@@ -3,7 +3,7 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"net/url"
@@ -17,14 +17,12 @@ import (
 
 const installationDiagnosticTimeout = 2 * time.Second
 
-// InstallationToolInfo contains safe metadata and private paths used only for diagnostics.
 type InstallationToolInfo struct {
 	Version, DisplayName, URL string
 	FFmpegPath, FFprobePath   string
 	CacheDir, ExportDir       string
 }
 
-// InstallationTools exposes the stable installation identity and bounded local diagnostics.
 func InstallationTools(identity *installation.Service, info InstallationToolInfo) []Tool {
 	if identity == nil {
 		return nil
@@ -32,13 +30,13 @@ func InstallationTools(identity *installation.Service, info InstallationToolInfo
 	return []Tool{{
 		Name: "get_installation", Description: "Get this installation's opaque identity, safe capabilities, and read-only local diagnostics.",
 		Permission: PermissionProjectsRead, InputSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}},
-		Resource: func(_ Context, raw json.RawMessage) (Resource, error) {
+		Resource: func(_ Context, raw jsontext.Value) (Resource, error) {
 			if err := decodeToolArguments(raw, &struct{}{}); err != nil {
 				return Resource{}, err
 			}
 			return Resource{ProjectSummary: true}, nil
 		},
-		Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			if err := decodeToolArguments(raw, &struct{}{}); err != nil {
 				return ToolResult{}, err
 			}

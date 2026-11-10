@@ -5,7 +5,6 @@ import type * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 import { Error as ApiErrorSchema } from "./generated/effect-api";
 
-/** Decode only the public error envelope; malformed/proxy errors retain a safe fallback. */
 export async function readApiError(
   response: Response,
   fallback = "Request could not be completed.",
@@ -13,9 +12,7 @@ export async function readApiError(
   const body: unknown = await response.json().catch(() => undefined);
   try {
     return Schema.decodeUnknownSync(ApiErrorSchema)(body).error;
-  } catch {
-    // Malformed/proxy errors retain a safe fallback.
-  }
+  } catch {}
   return {
     code: "http_error",
     message: fallback,
@@ -23,7 +20,6 @@ export async function readApiError(
   };
 }
 
-/** Unknown generated envelopes contain no trustworthy HTTP status. */
 export function apiErrorCode(error: unknown, seen = new Set<object>()): string | undefined {
   if (!error || typeof error !== "object" || seen.has(error)) return;
   seen.add(error);
@@ -39,7 +35,6 @@ export function apiErrorCode(error: unknown, seen = new Set<object>()): string |
   }
 }
 
-/** Validate a nested public error envelope without trusting arbitrary error-shaped values. */
 export function apiErrorEnvelope(error: unknown): EffectApiTypes.Error["error"] | undefined {
   if (!error || typeof error !== "object" || !("error" in error)) return;
   try {
@@ -289,7 +284,6 @@ export function createApiClient(
   return { url, mediaUrl, request, mediaRequest, assetRequest, reportUnauthorized };
 }
 
-/** FetchHttpClient policy for generated JSON and native HTTP requests. */
 export function createNativeHttpClientLayer(
   configuration: ClientConfiguration,
   fetchImplementation: Fetch = fetch,
@@ -359,7 +353,6 @@ export function createNativeHttpClientLayer(
   );
 }
 
-/** Public server failures retain their stable code and correlation ID. */
 export class ApiFailure extends Error {
   readonly _tag = "ApiFailure";
   readonly code: string;
@@ -376,7 +369,6 @@ export class ApiFailure extends Error {
   }
 }
 
-/** The fiber's lifetime reaches fetch, including callers' explicit cancellation. */
 export function apiRequest(
   api: ApiClient,
   path: string,

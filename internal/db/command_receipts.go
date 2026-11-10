@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -11,7 +11,6 @@ import (
 	"videocutlist/internal/jobs/model"
 )
 
-// CommandReceiptResult stores opaque resource IDs for a durable non-job command.
 type CommandReceiptResult struct {
 	ResourceIDs []string
 }

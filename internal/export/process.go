@@ -34,7 +34,7 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 	args = slices.Clone(args)
 	extraFiles := make([]*os.File, 0, 3)
 	if source != nil {
-		extraFiles = append(extraFiles, source) // Child descriptor 3; no original pathname is passed.
+		extraFiles = append(extraFiles, source)
 	}
 	if output != nil {
 		extraFiles = append(extraFiles, output)
@@ -58,8 +58,7 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 	}
 	cmd := exec.Command(path, args...)
 	if directory != nil {
-		// Cmd.Dir is resolved before ExtraFiles are installed in the child;
-		// use the already-open parent descriptor, not its child slot.
+
 		cmd.Dir = fdinput.Directory(directory)
 	}
 	cmd.ExtraFiles = extraFiles
@@ -103,9 +102,6 @@ func runCommand(ctx context.Context, cmd *exec.Cmd) error {
 	}
 }
 
-// sourceArgument names the inherited source descriptor for FFmpeg input. The
-// Linux and Darwin paths are seekable so input-side -ss works; other platforms
-// fall back to FFmpeg pipe syntax, where only output-side seeks work.
 func sourceArgument() string {
 	return fdinput.Path(3)
 }

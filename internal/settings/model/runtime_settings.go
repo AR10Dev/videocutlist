@@ -1,4 +1,3 @@
-// Package model owns the dependency-light runtime settings contract and policy.
 package model
 
 import (
@@ -9,7 +8,6 @@ import (
 	"time"
 )
 
-// RuntimeDestination describes a deployment-owned export destination.
 type RuntimeDestination struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
@@ -20,8 +18,6 @@ type RuntimeDestination struct {
 	MediaRoot   string `json:"mediaRoot,omitempty"`
 }
 
-// RuntimeSettings is the persisted server runtime configuration. It excludes
-// deployment bootstrap values and credentials.
 type RuntimeSettings struct {
 	MediaRoots         map[string]string    `json:"mediaRoots"`
 	Destinations       []RuntimeDestination `json:"destinations"`
@@ -44,8 +40,6 @@ type RuntimeSettingsRecord struct {
 	UpdatedAt     time.Time
 }
 
-// Export workers and media processes have separate safety ceilings even though
-// both currently share the same numeric limit.
 const (
 	MaxExportWorkers  = 64
 	MaxMediaProcesses = 64
@@ -53,8 +47,6 @@ const (
 
 var ErrRuntimeSettingsRevisionConflict = errors.New("runtime settings revision conflict")
 
-// RuntimeSettingsState publishes complete snapshots to work started after an update.
-// A caller must retain its captured value for the lifetime of a job.
 type RuntimeSettingsState struct {
 	mu       sync.RWMutex
 	settings RuntimeSettings
@@ -86,7 +78,6 @@ func cloneRuntimeSettings(settings RuntimeSettings) RuntimeSettings {
 	return settings
 }
 
-// ValidDestinationID applies the safety policy used for persisted destinations.
 func ValidDestinationID(value string) bool {
 	if strings.TrimSpace(value) == "" || len(value) > 64 || strings.ContainsAny(value, "/\\") {
 		return false
@@ -99,7 +90,6 @@ func ValidDestinationID(value string) bool {
 	return true
 }
 
-// ValidateRuntimeSettings checks the complete effective document.
 func ValidateRuntimeSettings(settings RuntimeSettings) error {
 	if settings.MediaRoots == nil {
 		return errors.New("media roots are required")

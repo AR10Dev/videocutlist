@@ -1,8 +1,7 @@
-// Package httpapi implements HTTP transport handlers.
 package httpapi
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net"
 	"net/http"
@@ -59,17 +58,12 @@ func (s *Server) automation(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	var requestBody transport.AutomationCommand
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&requestBody); err != nil || requestBody.Action == "" {
+
+	if err := json.Unmarshal(body, &requestBody, json.RejectUnknownMembers(true)); err != nil || requestBody.Action == "" {
 		httpx.Error(w, http.StatusBadRequest, "invalid_command", "Command is invalid.", id)
 		return
 	}
-	var extra any
-	if decoder.Decode(&extra) != io.EOF {
-		httpx.Error(w, http.StatusBadRequest, "invalid_command", "Command is invalid.", id)
-		return
-	}
+
 	command := automationCommandFromTransport(requestBody)
 	switch command.Action {
 	case "project.import":
@@ -77,7 +71,7 @@ func (s *Server) automation(w http.ResponseWriter, r *http.Request, id string) {
 			httpx.Error(w, http.StatusBadRequest, "invalid_command", "Command is invalid.", id)
 			return
 		}
-		// Reuse the canonical HTTP interchange path and return only its opaque project ID.
+
 		project, err := s.config.Projects.Get(r.Context(), command.ProjectID)
 		if err != nil {
 			resourceError(w, id, err)

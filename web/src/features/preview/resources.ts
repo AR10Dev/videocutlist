@@ -96,7 +96,7 @@ function readPreviewAsset(
             const response = await api.assetRequest(mediaId, kind, params, {
               signal: AbortSignal.any([signal, controller.signal]),
             });
-            // A native transport may ignore abort and deliver headers after disposal.
+
             if (controller.signal.aborted || signal.aborted) {
               await response.body?.cancel().catch(() => undefined);
               throw onError();
@@ -274,7 +274,7 @@ export function createPreviewAssets(
   const view = Atom.make((get) => {
     const thumbnails = get(thumbnail);
     const waves = get(waveform);
-    // Native SWR retains old values while waiting; old-context URLs must not be rendered.
+
     const t = thumbnails.waiting ? undefined : Option.getOrUndefined(AsyncResult.value(thumbnails));
     const w = waves.waiting ? undefined : Option.getOrUndefined(AsyncResult.value(waves));
     const thumbnailFailed = AsyncResult.isFailure(thumbnails) || t?.failed;

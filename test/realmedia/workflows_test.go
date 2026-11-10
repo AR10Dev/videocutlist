@@ -3,15 +3,23 @@
 package realmedia
 
 import (
-	"encoding/json"
+	"context"
+	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 func TestProductionSettingsAndAutomationWorkflows(t *testing.T) {
@@ -61,7 +69,7 @@ func TestProductionSettingsAndAutomationWorkflows(t *testing.T) {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
-	if deployment.StatusCode != http.StatusBadRequest || json.NewDecoder(deployment.Body).Decode(&deploymentError) != nil || deploymentError.Error.Code != "deployment_settings_read_only" {
+	if deployment.StatusCode != http.StatusBadRequest || json.UnmarshalRead(deployment.Body, &deploymentError) != nil || deploymentError.Error.Code != "deployment_settings_read_only" {
 		deployment.Body.Close()
 		t.Fatalf("deployment settings status=%d code=%q", deployment.StatusCode, deploymentError.Error.Code)
 	}
@@ -106,7 +114,7 @@ func TestProductionMCPAdministrationUsesRealProcess(t *testing.T) {
 		Endpoint            string `json:"endpoint"`
 		ClientCompatibility string `json:"clientCompatibility"`
 	}
-	if settings.StatusCode != http.StatusOK || json.NewDecoder(settings.Body).Decode(&view) != nil || !view.Enabled || view.Endpoint != "/mcp" || !strings.Contains(view.ClientCompatibility, "2025-06-18") {
+	if settings.StatusCode != http.StatusOK || json.UnmarshalRead(settings.Body, &view) != nil || !view.Enabled || view.Endpoint != "/mcp" || !strings.Contains(view.ClientCompatibility, "2025-06-18") {
 		settings.Body.Close()
 		t.Fatalf("MCP settings status=%d value=%+v", settings.StatusCode, view)
 	}
@@ -120,7 +128,7 @@ func TestProductionMCPAdministrationUsesRealProcess(t *testing.T) {
 		ID     string `json:"id"`
 		Secret string `json:"secret"`
 	}
-	if created.StatusCode != http.StatusCreated || json.NewDecoder(created.Body).Decode(&credential) != nil || credential.ID == "" || credential.Secret == "" {
+	if created.StatusCode != http.StatusCreated || json.UnmarshalRead(created.Body, &credential) != nil || credential.ID == "" || credential.Secret == "" {
 		created.Body.Close()
 		t.Fatalf("MCP credential status=%d credential=%+v", created.StatusCode, credential)
 	}
@@ -179,7 +187,7 @@ func TestProductionSymlinkAndSourceChange(t *testing.T) {
 	var refreshJob struct {
 		ID string `json:"id"`
 	}
-	if refresh.StatusCode != http.StatusAccepted || json.NewDecoder(refresh.Body).Decode(&refreshJob) != nil || refreshJob.ID == "" {
+	if refresh.StatusCode != http.StatusAccepted || json.UnmarshalRead(refresh.Body, &refreshJob) != nil || refreshJob.ID == "" {
 		refresh.Body.Close()
 		t.Fatalf("refresh status=%d job=%+v", refresh.StatusCode, refreshJob)
 	}
@@ -190,7 +198,7 @@ func TestProductionSymlinkAndSourceChange(t *testing.T) {
 		var job struct {
 			State string `json:"state"`
 		}
-		if err := json.NewDecoder(response.Body).Decode(&job); err != nil {
+		if err := json.UnmarshalRead(response.Body, &job); err != nil {
 			t.Fatalf("refresh status: %v", err)
 		}
 		if job.State == "failed" || job.State == "cancelled" {
@@ -229,7 +237,7 @@ func TestProductionSymlinkAndSourceChange(t *testing.T) {
 			ID string `json:"id"`
 		} `json:"jobs"`
 	}
-	if export.StatusCode != http.StatusAccepted || json.NewDecoder(export.Body).Decode(&submitted) != nil {
+	if export.StatusCode != http.StatusAccepted || json.UnmarshalRead(export.Body, &submitted) != nil {
 		export.Body.Close()
 		t.Fatalf("export status=%d", export.StatusCode)
 	}
@@ -243,7 +251,7 @@ func TestProductionSymlinkAndSourceChange(t *testing.T) {
 		var job struct {
 			State string `json:"state"`
 		}
-		if json.NewDecoder(response.Body).Decode(&job) != nil {
+		if json.UnmarshalRead(response.Body, &job) != nil {
 			return false
 		}
 		return job.State == "failed"
@@ -252,7 +260,7 @@ func TestProductionSymlinkAndSourceChange(t *testing.T) {
 	var retried struct {
 		BatchID string `json:"batchId"`
 	}
-	if retry.StatusCode != http.StatusAccepted || json.NewDecoder(retry.Body).Decode(&retried) != nil || retried.BatchID == "" {
+	if retry.StatusCode != http.StatusAccepted || json.UnmarshalRead(retry.Body, &retried) != nil || retried.BatchID == "" {
 		retry.Body.Close()
 		t.Fatalf("failed export retry status=%d", retry.StatusCode)
 	}
@@ -286,7 +294,7 @@ func TestProductionBatchCancellationLifecycle(t *testing.T) {
 				ID string `json:"id"`
 			} `json:"jobs"`
 		}
-		if response.StatusCode != http.StatusAccepted || json.NewDecoder(response.Body).Decode(&value) != nil {
+		if response.StatusCode != http.StatusAccepted || json.UnmarshalRead(response.Body, &value) != nil {
 			t.Fatalf("cancel export status=%d", response.StatusCode)
 		}
 		if len(value.Jobs) != 1 {
@@ -301,7 +309,7 @@ func TestProductionBatchCancellationLifecycle(t *testing.T) {
 		var job struct {
 			State string `json:"state"`
 		}
-		return json.NewDecoder(response.Body).Decode(&job) == nil && job.State == "running"
+		return json.UnmarshalRead(response.Body, &job) == nil && job.State == "running"
 	})
 	ffmpegPID := ffmpegDescendant(t, p)
 	resumedFFmpeg := false
@@ -319,7 +327,7 @@ func TestProductionBatchCancellationLifecycle(t *testing.T) {
 		var job struct {
 			State string `json:"state"`
 		}
-		return json.NewDecoder(response.Body).Decode(&job) == nil && job.State == "queued"
+		return json.UnmarshalRead(response.Body, &job) == nil && job.State == "queued"
 	})
 	queuedCancel := p.request(t, http.MethodDelete, "/api/v2/batches/"+second)
 	if queuedCancel.StatusCode != http.StatusNoContent {
@@ -333,7 +341,7 @@ func TestProductionBatchCancellationLifecycle(t *testing.T) {
 		var value struct {
 			State string `json:"state"`
 		}
-		if json.NewDecoder(response.Body).Decode(&value) != nil {
+		if json.UnmarshalRead(response.Body, &value) != nil {
 			return false
 		}
 		return value.State == "cancelled"
@@ -362,8 +370,16 @@ func TestProductionBatchCancellationLifecycle(t *testing.T) {
 		var value struct {
 			State string `json:"state"`
 		}
-		return json.NewDecoder(response.Body).Decode(&value) == nil && value.State == "cancelled"
+		return json.UnmarshalRead(response.Body, &value) == nil && value.State == "cancelled"
 	})
+	var cancelledJob struct {
+		State  string `json:"state"`
+		Result any    `json:"result"`
+	}
+	getJSON(t, p, "/api/v2/jobs/"+firstJob, &cancelledJob)
+	if cancelledJob.State != "cancelled" || cancelledJob.Result != nil {
+		t.Fatalf("running cancellation job state=%q result=%#v", cancelledJob.State, cancelledJob.Result)
+	}
 	runningOutput := p.request(t, http.MethodGet, "/media/v2/jobs/"+firstJob+"/outputs/0")
 	if runningOutput.StatusCode != http.StatusNotFound {
 		runningOutput.Body.Close()
@@ -402,7 +418,7 @@ func TestProductionRestartReconcilesExport(t *testing.T) {
 				ID string `json:"id"`
 			} `json:"jobs"`
 		}
-		if export.StatusCode != http.StatusAccepted || json.NewDecoder(export.Body).Decode(&submitted) != nil || len(submitted.Jobs) != 1 {
+		if export.StatusCode != http.StatusAccepted || json.UnmarshalRead(export.Body, &submitted) != nil || len(submitted.Jobs) != 1 {
 			t.Fatalf("restart export submission status=%d", export.StatusCode)
 		}
 		return submitted.Jobs[0].ID
@@ -414,7 +430,7 @@ func TestProductionRestartReconcilesExport(t *testing.T) {
 		var job struct {
 			State string `json:"state"`
 		}
-		return json.NewDecoder(response.Body).Decode(&job) == nil && job.State == "running"
+		return json.UnmarshalRead(response.Body, &job) == nil && job.State == "running"
 	})
 	ffmpegPID := ffmpegDescendant(t, p)
 	queuedID := submit()
@@ -424,7 +440,7 @@ func TestProductionRestartReconcilesExport(t *testing.T) {
 		var job struct {
 			State string `json:"state"`
 		}
-		return json.NewDecoder(response.Body).Decode(&job) == nil && job.State == "queued"
+		return json.UnmarshalRead(response.Body, &job) == nil && job.State == "queued"
 	})
 	p.stop()
 	_ = syscall.Kill(ffmpegPID, syscall.SIGCONT)
@@ -445,8 +461,20 @@ func TestProductionRestartReconcilesExport(t *testing.T) {
 		var job struct {
 			State string `json:"state"`
 		}
-		return json.NewDecoder(response.Body).Decode(&job) == nil && job.State == "succeeded"
+		return json.UnmarshalRead(response.Body, &job) == nil && job.State == "succeeded"
 	})
+	var completedJob struct {
+		State  string `json:"state"`
+		Result *struct {
+			OutputName  string   `json:"outputName"`
+			OutputNames []string `json:"outputNames"`
+			SizeBytes   int64    `json:"sizeBytes"`
+		} `json:"result"`
+	}
+	getJSON(t, p, "/api/v2/jobs/"+queuedID, &completedJob)
+	if completedJob.State != "succeeded" || completedJob.Result == nil || completedJob.Result.SizeBytes <= 0 || completedJob.Result.OutputName == "" && len(completedJob.Result.OutputNames) == 0 {
+		t.Fatalf("successful restart job has no persisted result: state=%q result=%+v", completedJob.State, completedJob.Result)
+	}
 	output := p.request(t, http.MethodGet, "/media/v2/jobs/"+queuedID+"/outputs/0")
 	data, err := io.ReadAll(output.Body)
 	output.Body.Close()
@@ -465,9 +493,9 @@ func TestProductionAuthNoneLoopback(t *testing.T) {
 		t.Fatalf("auth-none application resource=%d", media.StatusCode)
 	}
 	var page struct {
-		Items []json.RawMessage `json:"items"`
+		Items []jsontext.Value `json:"items"`
 	}
-	if err := json.NewDecoder(media.Body).Decode(&page); err != nil || len(page.Items) == 0 {
+	if err := json.UnmarshalRead(media.Body, &page); err != nil || len(page.Items) == 0 {
 		media.Body.Close()
 		t.Fatalf("unauthenticated media response items=%d err=%v", len(page.Items), err)
 	}
@@ -479,4 +507,506 @@ func TestProductionAuthNoneLoopback(t *testing.T) {
 	}
 	resp.Body.Close()
 	startProcessWithEnv(t, t.TempDir(), map[string]string{"VIDEOCUTLIST_AUTH_MODE": "none", "VIDEOCUTLIST_LISTEN_ADDRESS": "0.0.0.0", "VIDEOCUTLIST_EXPECT_STARTUP_FAILURE": "1"})
+}
+
+type publishedArtifact struct {
+	manifest string
+	output   string
+}
+
+type recordedJob struct {
+	State     string `json:"state"`
+	Result    any    `json:"result"`
+	ErrorCode string `json:"errorCode"`
+}
+
+func recordingFFmpeg(t *testing.T, root string) (map[string]string, string) {
+	t.Helper()
+	realFFmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatalf("real FFmpeg is required: %v", err)
+	}
+	wrapper := filepath.Join(root, "ffmpeg-recording-wrapper")
+	record := filepath.Join(root, "ffmpeg-invocations.log")
+	const script = `#!/bin/sh
+for arg do
+  case "$arg" in
+    -muxers|-encoders) exec "$VCL_REAL_FFMPEG" "$@" ;;
+  esac
+done
+printf 'started\n' >> "$VCL_FFMPEG_RECORD"
+"$VCL_REAL_FFMPEG" "$@"
+status=$?
+printf 'finished:%s\n' "$status" >> "$VCL_FFMPEG_RECORD"
+exit "$status"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{
+		"VIDEOCUTLIST_FFMPEG_PATH": wrapper,
+		"VCL_REAL_FFMPEG":          realFFmpeg,
+		"VCL_FFMPEG_RECORD":        record,
+	}, record
+}
+
+func assertFFmpegInvocations(t *testing.T, record string, want int) {
+	t.Helper()
+	data, err := os.ReadFile(record)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	started, finished := 0, 0
+	for _, line := range strings.Fields(string(data)) {
+		switch {
+		case line == "started":
+			started++
+		case strings.HasPrefix(line, "finished:"):
+			finished++
+			if line != "finished:0" {
+				t.Fatalf("real FFmpeg invocation failed: %q", line)
+			}
+		}
+	}
+	if started != want || finished != want {
+		t.Fatalf("real FFmpeg export invocations started=%d finished=%d, want %d", started, finished, want)
+	}
+}
+
+func submitPausedExport(t *testing.T, p *process, root, projectID string) (string, int, *sql.Conn) {
+	t.Helper()
+	var media struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	getJSON(t, p, "/api/v2/media", &media)
+	if len(media.Items) != 1 {
+		t.Fatalf("real-media setup expected one item, got %d", len(media.Items))
+	}
+	itemID := "i_abcdefghijklmnopqrstuvwx"
+	project := map[string]any{
+		"revision": 0, "schemaVersion": 2, "name": "terminal persistence fault",
+		"items": []any{map[string]any{
+			"id": itemID, "mediaId": media.Items[0].ID,
+			"segments": []any{map[string]any{"startMs": 0, "endMs": 52000}},
+			"exportOptions": map[string]any{
+				"mode": "merge", "selection": "segments", "cutStrategy": "precise_reencode",
+				"container": "mkv", "destinationId": "download",
+			},
+		}},
+	}
+	var saved struct {
+		Revision int64 `json:"revision"`
+	}
+	p.json(t, http.MethodPut, "/api/v2/projects/"+projectID, project, http.StatusOK, &saved)
+	response := p.requestCommand(t, http.MethodPost, "/api/v2/projects/"+projectID+"/exports", map[string]any{
+		"itemIds": []string{itemID}, "projectRevision": saved.Revision,
+	})
+	var submitted struct {
+		Jobs []struct {
+			ID string `json:"id"`
+		} `json:"jobs"`
+	}
+	if response.StatusCode != http.StatusAccepted || json.UnmarshalRead(response.Body, &submitted) != nil || len(submitted.Jobs) != 1 {
+		response.Body.Close()
+		t.Fatalf("fault export submission status=%d jobs=%+v", response.StatusCode, submitted.Jobs)
+	}
+	response.Body.Close()
+	jobID := submitted.Jobs[0].ID
+	waitForJobState(t, p, jobID, "running")
+	ffmpegPID := ffmpegDescendant(t, p)
+	return jobID, ffmpegPID, beginSQLiteWriteLock(t, root)
+}
+
+func beginSQLiteWriteLock(t *testing.T, root string) *sql.Conn {
+	t.Helper()
+	databasePath := filepath.Join(root, "videocutlist.db")
+	dsn := (&url.URL{Scheme: "file", Path: databasePath, RawQuery: "_busy_timeout=5000&_journal_mode=wal"}).String()
+	database, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	database.SetMaxOpenConns(1)
+	connection, err := database.Conn(t.Context())
+	if err != nil {
+		database.Close()
+		t.Fatal(err)
+	}
+	if _, err := connection.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		connection.Close()
+		database.Close()
+		t.Fatalf("begin external SQLite write transaction: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = connection.ExecContext(context.Background(), "ROLLBACK")
+		_ = connection.Close()
+		_ = database.Close()
+	})
+	return connection
+}
+
+func cancelJobInSQLiteTransaction(t *testing.T, connection *sql.Conn, jobID string) {
+	t.Helper()
+	result, err := connection.ExecContext(t.Context(), `UPDATE jobs
+		SET state='cancelled', result_json=NULL, error_code=NULL, updated_at=?, revision=revision+1
+		WHERE id=? AND state='running'`, time.Now().UTC().Format(time.RFC3339Nano), jobID)
+	if err != nil {
+		t.Fatalf("synthetic durable cancellation update: %v", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil || updated != 1 {
+		t.Fatalf("synthetic durable cancellation rows=%d err=%v", updated, err)
+	}
+	if _, err := connection.ExecContext(t.Context(), "COMMIT"); err != nil {
+		t.Fatalf("commit synthetic durable cancellation: %v", err)
+	}
+}
+
+func releaseSQLiteWriteLock(t *testing.T, connection *sql.Conn) {
+	t.Helper()
+	if _, err := connection.ExecContext(t.Context(), "COMMIT"); err != nil {
+		t.Fatalf("release external SQLite write transaction: %v", err)
+	}
+}
+
+func resumeAndWaitPublished(t *testing.T, p *process, ffmpegPID int, root, jobID, record string) publishedArtifact {
+	t.Helper()
+	if err := syscall.Kill(ffmpegPID, syscall.SIGCONT); err != nil {
+		t.Fatalf("resume real FFmpeg: %v", err)
+	}
+	var artifact publishedArtifact
+	waitFor(t, 45*time.Second, func() bool {
+		manifestPath := filepath.Join(root, "exports", ".videocutlist-export-"+jobID+".json")
+		data, err := os.ReadFile(manifestPath)
+		if err != nil {
+			return false
+		}
+		var manifest struct {
+			OutputNames []string `json:"outputNames"`
+		}
+		if json.Unmarshal(data, &manifest) != nil || len(manifest.OutputNames) == 0 {
+			return false
+		}
+		for _, name := range manifest.OutputNames {
+			if filepath.Base(name) != name {
+				continue
+			}
+			outputPath := filepath.Join(root, "exports", name)
+			info, err := os.Stat(outputPath)
+			if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				artifact = publishedArtifact{manifest: manifestPath, output: outputPath}
+				return true
+			}
+		}
+		return false
+	})
+	waitFor(t, 45*time.Second, func() bool {
+		data, err := os.ReadFile(record)
+		return err == nil && strings.Contains(string(data), "finished:0")
+	})
+	assertFFmpegInvocations(t, record, 1)
+	return artifact
+}
+
+func waitForJobState(t *testing.T, p *process, jobID, want string) recordedJob {
+	t.Helper()
+	var actual recordedJob
+	waitFor(t, 30*time.Second, func() bool {
+		getJSON(t, p, "/api/v2/jobs/"+jobID, &actual)
+		return actual.State == want
+	})
+	return actual
+}
+
+func waitForCleanupLog(t *testing.T, p *process, jobID string) string {
+	t.Helper()
+	var log string
+	waitFor(t, 10*time.Second, func() bool {
+		log = p.log.Snapshot()
+		return strings.Contains(log, "job "+jobID+" cancellation cleanup failed:")
+	})
+	return log
+}
+
+func makeExportDirectoryReadOnly(t *testing.T, directory string) {
+	t.Helper()
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := info.Mode().Perm()
+	probe := filepath.Join(directory, ".permission-probe")
+	if err := os.WriteFile(probe, []byte("probe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(directory, mode)
+		_ = os.Remove(probe)
+	})
+	readOnly := mode &^ 0o222
+	if err := os.Chmod(directory, readOnly); err != nil {
+		t.Fatalf("make output directory read-only: %v", err)
+	}
+	removeErr := os.Remove(probe)
+	if err := os.Chmod(directory, mode); err != nil {
+		t.Fatalf("restore output permissions after probe: %v", err)
+	}
+	if removeErr == nil {
+		_ = os.Remove(probe)
+		t.Skip("filesystem permissions do not deny directory removal for this test process")
+	}
+	if !os.IsPermission(removeErr) {
+		t.Fatalf("read-only directory removal failed unexpectedly: %v", removeErr)
+	}
+	if err := os.Chmod(directory, readOnly); err != nil {
+		t.Fatalf("make published output directory read-only: %v", err)
+	}
+}
+
+func assertArtifactGone(t *testing.T, artifact publishedArtifact) {
+	t.Helper()
+	if _, err := os.Stat(artifact.output); !os.IsNotExist(err) {
+		t.Fatalf("cancelled physical output remains: %v", err)
+	}
+	if _, err := os.Stat(artifact.manifest); !os.IsNotExist(err) {
+		t.Fatalf("cancelled artifact manifest remains: %v", err)
+	}
+}
+
+func terminalFinalizationFailed(t *testing.T, p *process) bool {
+	t.Helper()
+	response := p.request(t, http.MethodGet, "/metrics")
+	data, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("read terminal-finalization metrics status=%d err=%v", response.StatusCode, err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "job_terminal_finalization_failures_total" {
+			value, err := strconv.ParseFloat(fields[1], 64)
+			return err == nil && value > 0
+		}
+	}
+	return false
+}
+
+func logHasJobEvent(log, jobID, event string) bool {
+	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, `"event":"`+event+`"`) && strings.Contains(line, `"job_id":"`+jobID+`"`) {
+			return true
+		}
+	}
+	return false
+}
+
+func waitForHTTPListenerClosed(t *testing.T, p *process) {
+	t.Helper()
+	client := &http.Client{Timeout: 200 * time.Millisecond}
+	waitFor(t, 5*time.Second, func() bool {
+		response, err := client.Get(p.base + "/ready")
+		if response != nil {
+			response.Body.Close()
+		}
+		return err != nil
+	})
+}
+
+func TestProductionSyntheticDBCancellationAfterPublishedExportRemovesArtifacts(t *testing.T) {
+	root := t.TempDir()
+	env, record := recordingFFmpeg(t, root)
+	p := startProcessWithEnv(t, root, env)
+	jobID, ffmpegPID, connection := submitPausedExport(t, p, root, "p_cancel_published_artifact")
+	artifact := resumeAndWaitPublished(t, p, ffmpegPID, root, jobID, record)
+	cancelJobInSQLiteTransaction(t, connection, jobID)
+	job := waitForJobState(t, p, jobID, "cancelled")
+	waitFor(t, 10*time.Second, func() bool {
+		_, outputErr := os.Stat(artifact.output)
+		_, manifestErr := os.Stat(artifact.manifest)
+		return os.IsNotExist(outputErr) && os.IsNotExist(manifestErr)
+	})
+	if job.Result != nil || job.ErrorCode != "" {
+		t.Fatalf("synthetically cancelled job retained terminal data: %+v", job)
+	}
+	output := p.request(t, http.MethodGet, "/media/v2/jobs/"+jobID+"/outputs/0")
+	if output.StatusCode != http.StatusNotFound {
+		output.Body.Close()
+		t.Fatalf("cancelled output status=%d", output.StatusCode)
+	}
+	output.Body.Close()
+	assertArtifactGone(t, artifact)
+	assertFFmpegInvocations(t, filepath.Join(root, "ffmpeg-invocations.log"), 1)
+	suiteSummary.Add("synthetic_db_cancel_after_publication job_id=%s physical_artifact_removed", jobID)
+}
+
+func TestProductionSyntheticDBCancellationCleanupFailureIsRedacted(t *testing.T) {
+	root := t.TempDir()
+	env, record := recordingFFmpeg(t, root)
+	p := startProcessWithEnv(t, root, env)
+	jobID, ffmpegPID, connection := submitPausedExport(t, p, root, "p_cancel_cleanup_failure")
+	artifact := resumeAndWaitPublished(t, p, ffmpegPID, root, jobID, record)
+	makeExportDirectoryReadOnly(t, filepath.Dir(artifact.output))
+	cancelJobInSQLiteTransaction(t, connection, jobID)
+	job := waitForJobState(t, p, jobID, "cancelled")
+	log := waitForCleanupLog(t, p, jobID)
+	assertNoSecrets(t, p)
+	if !strings.Contains(log, "job "+jobID+" cancellation cleanup failed: artifact cleanup error") {
+		t.Fatalf("sanitized cleanup evidence missing from process log: %s", log)
+	}
+	if job.Result != nil || job.ErrorCode != "" {
+		t.Fatalf("cleanup failure changed durable cancelled job: %+v", job)
+	}
+	if _, err := os.Stat(artifact.output); err != nil {
+		t.Fatalf("failed cleanup did not retain physical output: %v", err)
+	}
+	if _, err := os.Stat(artifact.manifest); err != nil {
+		t.Fatalf("failed cleanup did not retain manifest evidence: %v", err)
+	}
+	output := p.request(t, http.MethodGet, "/media/v2/jobs/"+jobID+"/outputs/0")
+	if output.StatusCode != http.StatusNotFound {
+		output.Body.Close()
+		t.Fatalf("cancelled output after cleanup failure status=%d", output.StatusCode)
+	}
+	output.Body.Close()
+	assertFFmpegInvocations(t, record, 1)
+	suiteSummary.Add("cleanup_failure job_id=%s retained_physical_artifact sanitized_log=true", jobID)
+}
+
+func TestProductionTerminalWriteLockRetriesAndSucceeds(t *testing.T) {
+	root := t.TempDir()
+	env, record := recordingFFmpeg(t, root)
+	p := startProcessWithEnv(t, root, env)
+	jobID, ffmpegPID, connection := submitPausedExport(t, p, root, "p_terminal_lock_retry")
+	artifact := resumeAndWaitPublished(t, p, ffmpegPID, root, jobID, record)
+	if state := waitForJobState(t, p, jobID, "running"); state.State != "running" {
+		t.Fatalf("job escaped terminal write lock: %+v", state)
+	}
+	releaseSQLiteWriteLock(t, connection)
+	job := waitForJobState(t, p, jobID, "succeeded")
+	if job.Result == nil {
+		t.Fatal("successful job has no persisted result")
+	}
+	output := p.request(t, http.MethodGet, "/media/v2/jobs/"+jobID+"/outputs/0")
+	data, err := io.ReadAll(output.Body)
+	output.Body.Close()
+	if output.StatusCode != http.StatusOK || err != nil || len(data) == 0 {
+		t.Fatalf("retried output status=%d bytes=%d err=%v", output.StatusCode, len(data), err)
+	}
+	probeBytes(t, data, ".mkv")
+	if _, err := os.Stat(artifact.output); err != nil {
+		t.Fatalf("successful output not retained: %v", err)
+	}
+	assertFFmpegInvocations(t, record, 1)
+	suiteSummary.Add("terminal_write_lock released_before_bound job_id=%s state=succeeded ffmpeg_runs=1", jobID)
+}
+
+func TestProductionTerminalWriteLockTimeoutRetainsOutputUntilRestart(t *testing.T) {
+	root := t.TempDir()
+	env, record := recordingFFmpeg(t, root)
+	p := startProcessWithEnv(t, root, env)
+	jobID, ffmpegPID, connection := submitPausedExport(t, p, root, "p_terminal_lock_timeout")
+	artifact := resumeAndWaitPublished(t, p, ffmpegPID, root, jobID, record)
+	waitFor(t, 8*time.Second, func() bool {
+		return terminalFinalizationFailed(t, p) && logHasJobEvent(p.log.Snapshot(), jobID, "job_terminal_failure")
+	})
+	job := waitForJobState(t, p, jobID, "running")
+	if job.Result != nil || job.ErrorCode != "" {
+		t.Fatalf("unfinalized job has terminal data: %+v", job)
+	}
+	if _, err := os.Stat(artifact.output); err != nil {
+		t.Fatalf("terminal write timeout removed published output: %v", err)
+	}
+	if _, err := os.Stat(artifact.manifest); err != nil {
+		t.Fatalf("terminal write timeout removed published manifest: %v", err)
+	}
+	releaseSQLiteWriteLock(t, connection)
+	time.Sleep(300 * time.Millisecond)
+	job = waitForJobState(t, p, jobID, "running")
+	if job.Result != nil {
+		t.Fatalf("job unexpectedly retried terminal persistence after lock release: %+v", job)
+	}
+	assertFFmpegInvocations(t, record, 1)
+	p.stop()
+	if p.cmd.ProcessState == nil || !p.cmd.ProcessState.Success() {
+		t.Fatalf("process did not exit cleanly before restart: state=%v", p.cmd.ProcessState)
+	}
+	p = startProcessWithEnv(t, root, env)
+	job = waitForJobState(t, p, jobID, "succeeded")
+	if job.Result == nil {
+		t.Fatal("restart reconciliation did not persist the published export result")
+	}
+	output := p.request(t, http.MethodGet, "/media/v2/jobs/"+jobID+"/outputs/0")
+	data, err := io.ReadAll(output.Body)
+	output.Body.Close()
+	if output.StatusCode != http.StatusOK || err != nil || len(data) == 0 {
+		t.Fatalf("restart-reconciled output status=%d bytes=%d err=%v", output.StatusCode, len(data), err)
+	}
+	probeBytes(t, data, ".mkv")
+	if _, err := os.Stat(artifact.output); err != nil {
+		t.Fatalf("restart reconciliation did not retain physical output: %v", err)
+	}
+	assertFFmpegInvocations(t, record, 1)
+	suiteSummary.Add("terminal_write_lock timeout job_id=%s remained_running_until_restart_reconciliation ffmpeg_runs=1", jobID)
+}
+
+func TestProductionGracefulShutdownPersistsPublishedExport(t *testing.T) {
+	root := t.TempDir()
+	env, record := recordingFFmpeg(t, root)
+	p := startProcessWithEnv(t, root, env)
+	jobID, ffmpegPID, connection := submitPausedExport(t, p, root, "p_shutdown_published_export")
+	artifact := resumeAndWaitPublished(t, p, ffmpegPID, root, jobID, record)
+	_ = waitForJobState(t, p, jobID, "running")
+	blockedAt := time.Now()
+	if err := syscall.Kill(p.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatalf("send graceful shutdown signal: %v", err)
+	}
+	waitForHTTPListenerClosed(t, p)
+	if time.Since(blockedAt) >= 4*time.Second {
+		t.Fatal("shutdown observation left insufficient time before terminal-finalization deadline")
+	}
+	releaseSQLiteWriteLock(t, connection)
+	p.stop()
+	if p.cmd.ProcessState == nil || !p.cmd.ProcessState.Success() {
+		t.Fatalf("graceful shutdown process did not exit successfully: state=%v", p.cmd.ProcessState)
+	}
+	var persistedState string
+	var persistedResultJSON, persistedErrorCode sql.NullString
+	if err := connection.QueryRowContext(t.Context(), `SELECT state, result_json, error_code FROM jobs WHERE id = ?`, jobID).Scan(&persistedState, &persistedResultJSON, &persistedErrorCode); err != nil {
+		t.Fatalf("read job state after graceful shutdown: %v", err)
+	}
+	if persistedState != "succeeded" || !persistedResultJSON.Valid || persistedResultJSON.String == "" || persistedErrorCode.Valid && persistedErrorCode.String != "" {
+		t.Fatalf("job was not durably successful before restart: state=%q result_json_valid=%v error_code=%q", persistedState, persistedResultJSON.Valid, persistedErrorCode.String)
+	}
+	var persistedResult struct {
+		OutputName  string   `json:"outputName"`
+		OutputNames []string `json:"outputNames"`
+		SizeBytes   int64    `json:"sizeBytes"`
+	}
+	if err := json.Unmarshal([]byte(persistedResultJSON.String), &persistedResult); err != nil || persistedResult.SizeBytes <= 0 || persistedResult.OutputName == "" && len(persistedResult.OutputNames) == 0 {
+		t.Fatalf("job has no valid persisted export result before restart: size=%d output_name=%q output_names=%d err=%v", persistedResult.SizeBytes, persistedResult.OutputName, len(persistedResult.OutputNames), err)
+	}
+	if info, err := os.Stat(artifact.output); err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		t.Fatalf("graceful shutdown did not retain physical output before restart: info=%v err=%v", info, err)
+	}
+	if info, err := os.Stat(artifact.manifest); err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		t.Fatalf("graceful shutdown did not retain manifest before restart: info=%v err=%v", info, err)
+	}
+	p = startProcessWithEnv(t, root, env)
+	job := waitForJobState(t, p, jobID, "succeeded")
+	if job.Result == nil {
+		t.Fatal("gracefully finalized job has no persisted result")
+	}
+	output := p.request(t, http.MethodGet, "/media/v2/jobs/"+jobID+"/outputs/0")
+	data, err := io.ReadAll(output.Body)
+	output.Body.Close()
+	if output.StatusCode != http.StatusOK || err != nil || len(data) == 0 {
+		t.Fatalf("post-shutdown output status=%d bytes=%d err=%v", output.StatusCode, len(data), err)
+	}
+	probeBytes(t, data, ".mkv")
+	if _, err := os.Stat(artifact.output); err != nil {
+		t.Fatalf("graceful shutdown did not retain physical artifact: %v", err)
+	}
+	assertFFmpegInvocations(t, record, 1)
+	suiteSummary.Add("graceful_shutdown job_id=%s persisted_success retained_downloadable ffmpeg_runs=1", jobID)
 }

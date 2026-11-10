@@ -39,7 +39,6 @@ export async function setRange(page: Page, start: number, end: number) {
 }
 
 export async function addSelectedMediaToProject(page: Page) {
-  // Create membership automatically, then leave an empty item for these workflows.
   await setRange(page, 100, 700);
   await openTask(page, "Cuts");
   await page.locator(".cut-menu summary").click();
@@ -47,13 +46,17 @@ export async function addSelectedMediaToProject(page: Page) {
   await page.getByLabel("Timeline playhead").fill("0");
 }
 
-export async function saveProject(page: Page) {
-  await openProjectControls(page);
-  const saving = page.waitForResponse(
+export function waitForProjectSave(page: Page) {
+  return page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" &&
       /\/api\/v2\/projects\/[^/]+$/.test(new URL(response.url()).pathname),
   );
+}
+
+export async function saveProject(page: Page) {
+  await openProjectControls(page);
+  const saving = waitForProjectSave(page);
   await page.getByRole("button", { name: "Save project from project header", exact: true }).click();
   expect((await saving).status()).toBe(200);
   await expect(page.getByRole("status", { name: "Project status" })).toHaveText("Saved");

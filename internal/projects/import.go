@@ -4,7 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -27,7 +28,6 @@ type ProjectImportResult struct {
 	Document     model.Document
 }
 
-// Import validates and converts project JSON without calling the repository.
 func (p ProjectUseCase) Import(ctx context.Context, content []byte) (ProjectImportResult, error) {
 	if len(content) > MaxProjectImportBytes {
 		return ProjectImportResult{}, ErrProjectImportTooLarge
@@ -50,7 +50,7 @@ func parseProjectImport(content []byte) (model.Document, string, string, error) 
 	if !utf8.Valid(content) {
 		return model.Document{}, "", "", ErrInvalidProjectImport
 	}
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(content, &fields); err != nil || fields == nil {
 		return model.Document{}, "", "", ErrInvalidProjectImport
 	}
@@ -63,7 +63,7 @@ func parseProjectImport(content []byte) (model.Document, string, string, error) 
 	return document, "legacy", mediaID, err
 }
 
-func parseV2ProjectImport(fields map[string]json.RawMessage) (model.Document, error) {
+func parseV2ProjectImport(fields map[string]jsontext.Value) (model.Document, error) {
 	if !hasJSONFields(fields, "schemaVersion", "name", "items") {
 		return model.Document{}, ErrInvalidProjectImport
 	}
@@ -71,7 +71,7 @@ func parseV2ProjectImport(fields map[string]json.RawMessage) (model.Document, er
 	if !ok || strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 120 {
 		return model.Document{}, ErrInvalidProjectImport
 	}
-	var rawItems []json.RawMessage
+	var rawItems []jsontext.Value
 	if err := json.Unmarshal(fields["items"], &rawItems); err != nil || rawItems == nil || len(rawItems) == 0 {
 		return model.Document{}, ErrInvalidProjectImport
 	}
@@ -108,7 +108,7 @@ func parseV2ProjectImport(fields map[string]json.RawMessage) (model.Document, er
 	return model.Document{SchemaVersion: model.ProjectSchemaVersion, Name: name, Items: items}, nil
 }
 
-func parseLegacyProjectImport(fields map[string]json.RawMessage) (model.Document, string, error) {
+func parseLegacyProjectImport(fields map[string]jsontext.Value) (model.Document, string, error) {
 	if !hasJSONFields(fields, "mediaId", "segments", "uiState") {
 		return model.Document{}, "", ErrInvalidProjectImport
 	}
@@ -141,8 +141,8 @@ func parseLegacyProjectImport(fields map[string]json.RawMessage) (model.Document
 	return document, mediaID, nil
 }
 
-func parseProjectImportSegments(value json.RawMessage) ([]model.Segment, error) {
-	var rawSegments []json.RawMessage
+func parseProjectImportSegments(value jsontext.Value) ([]model.Segment, error) {
+	var rawSegments []jsontext.Value
 	if err := json.Unmarshal(value, &rawSegments); err != nil || rawSegments == nil {
 		return nil, ErrInvalidProjectImport
 	}
@@ -172,7 +172,7 @@ func parseProjectImportSegments(value json.RawMessage) ([]model.Segment, error) 
 	return segments, nil
 }
 
-func parseProjectImportEditorState(value json.RawMessage) (*model.UIState, bool) {
+func parseProjectImportEditorState(value jsontext.Value) (*model.UIState, bool) {
 	fields, ok := parseProjectImportObject(value)
 	if !ok || !hasJSONFields(fields, "playheadMs", "zoom", "muted") {
 		return nil, false
@@ -192,7 +192,7 @@ func parseProjectImportEditorState(value json.RawMessage) (*model.UIState, bool)
 	return &model.UIState{PlayheadMS: playheadMS, Zoom: zoom, Muted: muted}, true
 }
 
-func parseProjectImportExportOptions(value json.RawMessage) (model.ExportOptions, bool) {
+func parseProjectImportExportOptions(value jsontext.Value) (model.ExportOptions, bool) {
 	fields, ok := parseProjectImportObject(value)
 	if !ok {
 		return model.ExportOptions{}, false
@@ -215,7 +215,7 @@ func parseProjectImportExportOptions(value json.RawMessage) (model.ExportOptions
 		FilenameTemplate: filenameTemplate,
 	}
 	if rawIndexes, exists := fields["streamIndexes"]; exists {
-		var indexes []json.RawMessage
+		var indexes []jsontext.Value
 		if isJSONNull(rawIndexes) || json.Unmarshal(rawIndexes, &indexes) != nil || indexes == nil {
 			return model.ExportOptions{}, false
 		}
@@ -231,15 +231,15 @@ func parseProjectImportExportOptions(value json.RawMessage) (model.ExportOptions
 	return options, true
 }
 
-func parseProjectImportObject(value json.RawMessage) (map[string]json.RawMessage, bool) {
-	var fields map[string]json.RawMessage
+func parseProjectImportObject(value jsontext.Value) (map[string]jsontext.Value, bool) {
+	var fields map[string]jsontext.Value
 	if json.Unmarshal(value, &fields) != nil || fields == nil {
 		return nil, false
 	}
 	return fields, true
 }
 
-func parseProjectImportString(value json.RawMessage) (string, bool) {
+func parseProjectImportString(value jsontext.Value) (string, bool) {
 	if isJSONNull(value) {
 		return "", false
 	}
@@ -250,7 +250,7 @@ func parseProjectImportString(value json.RawMessage) (string, bool) {
 	return parsed, true
 }
 
-func parseProjectImportOptionalString(fields map[string]json.RawMessage, name string) (string, bool) {
+func parseProjectImportOptionalString(fields map[string]jsontext.Value, name string) (string, bool) {
 	value, exists := fields[name]
 	if !exists {
 		return "", true
@@ -258,7 +258,7 @@ func parseProjectImportOptionalString(fields map[string]json.RawMessage, name st
 	return parseProjectImportString(value)
 }
 
-func parseProjectImportBoolean(value json.RawMessage) (bool, bool) {
+func parseProjectImportBoolean(value jsontext.Value) (bool, bool) {
 	if isJSONNull(value) {
 		return false, false
 	}
@@ -269,7 +269,7 @@ func parseProjectImportBoolean(value json.RawMessage) (bool, bool) {
 	return parsed, true
 }
 
-func parseProjectImportInteger(value json.RawMessage, bitSize int) (int64, bool) {
+func parseProjectImportInteger(value jsontext.Value, bitSize int) (int64, bool) {
 	text := strings.TrimSpace(string(value))
 	if text == "" || (text[0] != '-' && (text[0] < '0' || text[0] > '9')) {
 		return 0, false
@@ -278,9 +278,9 @@ func parseProjectImportInteger(value json.RawMessage, bitSize int) (int64, bool)
 	return parsed, err == nil
 }
 
-func isJSONNull(value json.RawMessage) bool { return strings.TrimSpace(string(value)) == "null" }
+func isJSONNull(value jsontext.Value) bool { return strings.TrimSpace(string(value)) == "null" }
 
-func hasJSONFields(fields map[string]json.RawMessage, names ...string) bool {
+func hasJSONFields(fields map[string]jsontext.Value, names ...string) bool {
 	if fields == nil {
 		return false
 	}

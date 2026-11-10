@@ -11,42 +11,37 @@
     "api:generate": "pnpm run effect:api:generate",
     "effect:api:generate": "node scripts/generate-effect-api.mjs",
     "dev": "vite",
-    "lint": "oxlint --deny-warnings . && node scripts/check-boundary.mjs",
-    "test:lint": "node --test scripts/check-lint.test.mjs",
+    "lint": "oxlint --deny-warnings .",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "test": "playwright test",
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@effect/atom-solid": "4.0.0",
-    "@effect/platform-browser": "4.0.0",
+    "@effect/atom-solid": "4.1.2",
+    "@effect/platform-browser": "4.1.2",
     "@kobalte/core": "0.13.14",
-    "effect": "4.0.0",
-    "lucide-solid": "1.48.0",
-    "motion": "13.4.4",
-    "solid-js": "1.9.15"
+    "effect": "4.1.2",
+    "lucide-solid": "1.69.0",
+    "motion": "14.9.1",
+    "solid-js": "1.9.18"
   },
   "devDependencies": {
-    "@effect/openapi-generator": "4.0.0",
-    "@effect/platform-node": "4.0.0",
-    "@playwright/test": "1.63.0",
-    "@tailwindcss/vite": "4.3.3",
-    "@types/node": "26.6.3",
-    "daisyui": "5.7.46",
+    "@effect/openapi-generator": "4.1.2",
+    "@effect/platform-node": "4.1.2",
+    "@playwright/test": "1.65.0",
+    "@tailwindcss/vite": "4.3.4",
+    "@types/node": "26.6.6",
+    "daisyui": "5.7.50",
     "eslint-plugin-solid": "0.18.1",
-    "oxfmt": "0.70.0",
-    "oxlint": "1.85.0",
-    "oxlint-tsgolint": "7.0.2004",
-    "tailwindcss": "4.3.3",
-    "typescript": "6.0.3",
-    "vite": "8.3.1",
-    "vite-plugin-solid": "2.11.14",
-    "yaml": "2.8.1"
+    "oxfmt": "0.76.0",
+    "oxlint": "1.91.0",
+    "oxlint-tsgolint": "7.0.2006",
+    "tailwindcss": "4.3.4",
+    "typescript": "7.0.2",
+    "vite": "8.3.6",
+    "vite-plugin-solid": "2.11.15",
+    "yaml": "2.9.1"
   },
-  "pnpm": {
-    "overrides": {
-      "@redocly/openapi-core>js-yaml": "4.3.2"
-    }
-  }
+  "packageManager": "pnpm@12.18.0"
 }

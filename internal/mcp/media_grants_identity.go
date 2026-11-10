@@ -35,7 +35,7 @@ func snapshotMediaGrantFile(file mediaGrantFile) (mediaGrantFileSnapshot, error)
 		return mediaGrantFileSnapshot{}, err
 	}
 	if !ok {
-		// shortcut: non-native file IDs require rehashing the artifact, upgrade when the platform exposes stable file IDs.
+
 		position, err := file.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return mediaGrantFileSnapshot{}, err

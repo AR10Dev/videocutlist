@@ -13,8 +13,6 @@ import (
 	settingsmodel "videocutlist/internal/settings/model"
 )
 
-// RuntimeSettingsApplier updates the actual consumers; State remains the last
-// persisted snapshot until the settings service publishes a successful update.
 type RuntimeSettingsApplier struct {
 	State         *settingsmodel.RuntimeSettingsState
 	Scanner       *index.Scanner
@@ -24,7 +22,6 @@ type RuntimeSettingsApplier struct {
 	Scheduler     *jobs.Scheduler
 }
 
-// CacheBudgets partitions one configured disk budget between preview clips and timeline assets.
 func CacheBudgets(total int64) (preview, timeline int64) {
 	timeline = total / 4
 	if timeline < 1 {

@@ -11,7 +11,6 @@ import (
 
 const mcpRecoveryPageMaximum = 101
 
-// ListCredentialRecoveryJobs returns one bounded page of credential-owned export and detection jobs.
 func (s *MCPStorage) ListCredentialRecoveryJobs(ctx context.Context, credentialID, cursorCreatedAt, cursorID string, limit int) (result []model.Job, err error) {
 	if credentialID == "" || limit < 1 || limit > mcpRecoveryPageMaximum || (cursorCreatedAt == "") != (cursorID == "") {
 		return nil, errors.New("invalid mcp recovery job page")
@@ -52,7 +51,6 @@ WHERE credential_id = ? AND kind IN ('export','detection')`
 	return result, nil
 }
 
-// ListPendingProposalsForCredential returns one bounded page of the credential's live, unapproved proposals.
 func (s *MCPStorage) ListPendingProposalsForCredential(ctx context.Context, credentialID, now, cursorCreatedAt, cursorID string, limit int) ([]MCPProposalPageEntry, error) {
 	if credentialID == "" || limit < 1 || limit > mcpRecoveryPageMaximum || (cursorCreatedAt == "") != (cursorID == "") {
 		return nil, errors.New("invalid mcp recovery proposal page")

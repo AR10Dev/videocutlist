@@ -1,4 +1,3 @@
-// Package index scans configured media roots without exposing source paths.
 package index
 
 import (
@@ -29,8 +28,6 @@ var (
 	validAlias       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
-// ScanLimits bounds work performed by a server-side import. Zero values use
-// conservative defaults so an accidental unbounded walk is never possible.
 type ScanLimits struct {
 	MaxFiles int
 	MaxDepth int
@@ -48,8 +45,6 @@ type Root struct {
 	handle *os.Root
 }
 
-// Media intentionally omits root and relative path so callers cannot return
-// original filesystem paths to clients.
 type Folder struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -74,8 +69,6 @@ type Page struct {
 	NextCursor string  `json:"nextCursor,omitempty"`
 }
 
-// Catalog is implemented by the SQLite media store. It deliberately has no
-// pathname-returning method.
 type Catalog interface {
 	Sync(context.Context, string, []Record) error
 	Get(context.Context, string) (Record, error)
@@ -90,7 +83,7 @@ type RootStatus struct {
 type Scanner struct {
 	roots    map[string]Root
 	prober   probe.Runner
-	limits   ScanLimits // guarded by mu; each scan takes one snapshot
+	limits   ScanLimits
 	mu       sync.Mutex
 	config   sync.RWMutex
 	statusMu sync.RWMutex
@@ -146,7 +139,6 @@ func (s *Scanner) Scan(ctx context.Context, alias string) ([]Record, error) {
 	return s.scanLocked(ctx, alias)
 }
 
-// scanLocked requires config to remain read-locked through catalog publication.
 func (s *Scanner) scanLocked(ctx context.Context, alias string) ([]Record, error) {
 	s.mu.Lock()
 	limits := s.limits
@@ -210,7 +202,6 @@ func (s *Scanner) scanLocked(ctx context.Context, alias string) ([]Record, error
 	return records, nil
 }
 
-// ReconfigureLimits applies scan bounds to scans started after this call.
 func (s *Scanner) ReconfigureLimits(limits ScanLimits) error {
 	if limits.MaxFiles < 1 || limits.MaxDepth < 1 {
 		return errors.New("scan limits must be positive")
@@ -221,14 +212,10 @@ func (s *Scanner) ReconfigureLimits(limits ScanLimits) error {
 	return nil
 }
 
-// RootCatalog atomically hides records from removed media roots.
 type RootCatalog interface {
 	RemoveRoots(context.Context, []string) error
 }
 
-// Reconfigure validates and atomically replaces the active roots. Existing
-// open requests retain the old snapshot; new requests use the new snapshot.
-// The optional allowlist is checked after symlink resolution.
 func (s *Scanner) Reconfigure(ctx context.Context, roots []Root, allowlist []string, catalog Catalog) error {
 	validated, err := validateRoots(roots, allowlist)
 	if err != nil {
@@ -416,22 +403,16 @@ func (s *Scanner) Refresh(ctx context.Context, catalog Catalog) error {
 	return firstErr
 }
 
-// SourceLocation identifies an indexed source for server-side destination
-// resolution. It is deliberately not part of any browser-facing model.
 type SourceLocation struct {
 	RootPath     string `json:"-"`
 	RelativePath string `json:"-"`
 }
 
-// Open resolves a catalog record server-side and returns an open file, never a
-// filesystem path. Callers must close the returned reader.
 func (s *Scanner) Open(ctx context.Context, catalog Catalog, id string) (io.ReadCloser, Media, error) {
 	file, media, _, err := s.OpenResolved(ctx, catalog, id)
 	return file, media, err
 }
 
-// OpenResolved returns the same validated source as Open plus its opaque
-// server-side location for destinations that need to sit beside the source.
 func (s *Scanner) OpenResolved(ctx context.Context, catalog Catalog, id string) (*os.File, Media, SourceLocation, error) {
 	s.config.RLock()
 	defer s.config.RUnlock()
@@ -458,10 +439,6 @@ func (s *Scanner) OpenResolved(ctx context.Context, catalog Catalog, id string) 
 	return file, record.Media, SourceLocation{RootPath: rootPath, RelativePath: filepath.ToSlash(record.RelativePath)}, nil
 }
 
-// openMedia resolves a relative path beneath the root's persistent descriptor.
-// After opening and statting the descriptor, verify the final directory entry
-// still names the same regular file. os.Root can follow an in-root final link;
-// Unix opens use nonblocking mode so even a FIFO substituted there cannot hang.
 func openMedia(root Root, relative string) (*os.File, fs.FileInfo, error) {
 	if root.handle == nil {
 		return nil, nil, ErrNotFound
@@ -500,7 +477,6 @@ func isMediaPath(path string) bool {
 	}
 }
 
-// SourceFingerprint is the cache invalidation identity from the runtime contract.
 func SourceFingerprint(media Media) string {
 	return fmt.Sprintf("%s:%d:%d", media.ID, media.SizeBytes, media.MtimeNS)
 }

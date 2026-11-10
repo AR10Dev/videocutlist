@@ -115,7 +115,7 @@ export const legacyWaveformVisibleKey = "videocutlist.waveform-visible.v1";
 export const legacyLoopSelectedSegmentKey = "videocutlist.loop-selected-segment.v1";
 export const legacyDestinationKey = "videocutlist.last-destination.v1";
 export const maxFilenameTemplateLength = 160;
-// Go validates filename templates as UTF-8 bytes, not UTF-16 code units.
+
 export const validFilenameTemplateLength = (template: string) =>
   new TextEncoder().encode(template).length <= maxFilenameTemplateLength;
 export const defaultSettings: AppSettings = {
@@ -196,7 +196,6 @@ function legacySettings(value: unknown): AppSettings {
   };
 }
 
-/** Decodes the former independent preference keys only when the consolidated value is absent. */
 export function decodeLegacyBrowserPreferences(
   settingsRaw: string | undefined,
   waveformRaw: string | undefined,

@@ -47,9 +47,9 @@ const unavailableStore = (cause: unknown): KeyValueStore.KeyValueStore =>
       ),
     clear: Effect.fail(failedBrowserStorage(cause)),
     size: Effect.fail(failedBrowserStorage(cause)),
+    keys: Effect.fail(failedBrowserStorage(cause)),
   });
 
-/** A denied localStorage getter becomes a reportable storage failure, not a broken workspace runtime. */
 export const browserPersistenceLayer = Layer.catchCause(
   BrowserKeyValueStore.layerLocalStorage,
   (cause) =>
@@ -81,7 +81,6 @@ function errorFromCause(cause: Cause.Cause<unknown>, fallback: string): Error {
   return error instanceof Error ? error : new Error(fallback, { cause: error });
 }
 
-/** One workspace policy for schema-decoded values; registry ownership scopes reads and writes. */
 export function createPersistencePolicy(
   runtime: Atom.AtomRuntime<KeyValueStore.KeyValueStore>,
   registry: AtomRegistry.AtomRegistry,
@@ -136,7 +135,6 @@ export function createPersistencePolicy(
 
           if (!migrate || restored === undefined || edited) return restored;
 
-          // Recheck before publication so a newer value in another tab stays authoritative.
           const latestRaw = yield* store.get(options.key);
           if (latestRaw !== currentRaw) {
             if (latestRaw === undefined) return undefined;
@@ -234,7 +232,6 @@ export function createPersistencePolicy(
       },
     );
 
-    // The workspace registry owns both mounts, so disposal interrupts a pending read or write.
     registry.mount(initialize);
     registry.mount(save);
     return { value: writable, status, initialize, save };

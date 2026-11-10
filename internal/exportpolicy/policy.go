@@ -1,4 +1,3 @@
-// Package exportpolicy defines the supported output-container contract.
 package exportpolicy
 
 import (
@@ -6,11 +5,8 @@ import (
 	"strings"
 )
 
-// MaxOutputs bounds separate export artifacts and every public list that addresses them.
 const MaxOutputs = 1000
 
-// Policy is the single source of truth for output naming, muxing, MIME, and
-// conservative stream compatibility.
 type Policy struct {
 	Name      string
 	Extension string
@@ -34,7 +30,7 @@ var (
 		Muxer:     "mp4",
 		MIME:      "video/mp4",
 		FastStart: true,
-		// FFprobe reports the MOV/MP4 family as a comma-separated alias list.
+
 		aliases: []string{"mp4", "mov"},
 	}
 	movPolicy = Policy{
@@ -43,13 +39,11 @@ var (
 		Muxer:     "mov",
 		MIME:      "video/quicktime",
 		FastStart: true,
-		// FFprobe reports the MOV/MP4 family as a comma-separated alias list.
+
 		aliases: []string{"mp4", "mov"},
 	}
 )
 
-// For resolves a user-facing container name. An empty name retains the MKV
-// default for projects and requests created before container selection existed.
 func For(name string) (Policy, bool) {
 	switch strings.ToLower(name) {
 	case "", "mkv":
@@ -63,14 +57,11 @@ func For(name string) (Policy, bool) {
 	}
 }
 
-// ForFilename resolves a policy from a generated output filename.
 func ForFilename(name string) (Policy, bool) {
 	extension := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
 	return For(extension)
 }
 
-// MIMEForOutputName returns the policy MIME for a generated output name.
-// Unknown names intentionally use a download-safe generic type.
 func MIMEForOutputName(name string) string {
 	if policy, ok := ForFilename(name); ok {
 		return policy.MIME
@@ -78,8 +69,6 @@ func MIMEForOutputName(name string) string {
 	return "application/octet-stream"
 }
 
-// MatchesFormat accepts FFprobe's format aliases rather than requiring one
-// exact format_name string.
 func (p Policy) MatchesFormat(format string) bool {
 	for token := range strings.SplitSeq(strings.ToLower(format), ",") {
 		for _, alias := range p.aliases {
@@ -91,7 +80,6 @@ func (p Policy) MatchesFormat(format string) bool {
 	return false
 }
 
-// SupportsStreamCopy reports the conservative stream-copy set for a policy.
 func (p Policy) SupportsStreamCopy(streamType, codec string) bool {
 	if p.Name == "mkv" {
 		return streamType == "video" || streamType == "audio" || streamType == "subtitle"
@@ -106,8 +94,6 @@ func (p Policy) SupportsStreamCopy(streamType, codec string) bool {
 	}
 }
 
-// SupportsPrecise reports streams supported by the existing software
-// H.264/AAC path. Subtitle conversion is deliberately not implicit.
 func (p Policy) SupportsPrecise(streamType string) bool {
 	if p.Name == "mkv" {
 		return streamType == "video" || streamType == "audio" || streamType == "subtitle"

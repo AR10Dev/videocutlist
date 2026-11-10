@@ -1,8 +1,8 @@
 package httpapi
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -78,7 +78,7 @@ func readProjectImportContent(request *http.Request) (_ []byte, err error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("request is not valid UTF-8")
 	}
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if json.Unmarshal(data, &fields) != nil || fields == nil || len(fields) != 1 {
 		return nil, errors.New("invalid project import envelope")
 	}
@@ -86,14 +86,9 @@ func readProjectImportContent(request *http.Request) (_ []byte, err error) {
 	if !ok || strings.TrimSpace(string(rawContent)) == "null" {
 		return nil, errors.New("project import content is required")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	var input transport.ProjectImportInput
-	if err := decoder.Decode(&input); err != nil {
+	if err := json.Unmarshal(data, &input, json.RejectUnknownMembers(true)); err != nil {
 		return nil, err
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, errors.New("request body must contain one JSON value")
 	}
 	return []byte(input.Content), nil
 }

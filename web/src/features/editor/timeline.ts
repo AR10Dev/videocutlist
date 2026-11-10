@@ -44,7 +44,6 @@ export type TimelineHistory = {
   future: TimelineSnapshot[];
 };
 
-/** Retain at most 100 timeline edits for undo. */
 export const timelineHistoryLimit = 100;
 
 const retainRecentHistory = (snapshots: TimelineSnapshot[]) =>
@@ -89,7 +88,6 @@ export const updateTimelinePlayback = (
   present: { ...history.present, playheadMs },
 });
 
-/** Draft boundary changes are browser editing state, not durable timeline edits. */
 export const updateTimelineDraft = (
   history: TimelineHistory,
   changes: Pick<TimelineSnapshot, "inMs" | "outMs">,

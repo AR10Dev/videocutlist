@@ -1,4 +1,3 @@
-// Package processio bounds captured subprocess output.
 package processio
 
 import (
@@ -6,8 +5,6 @@ import (
 	"sync"
 )
 
-// LimitedBuffer rejects an entire write that would exceed the limit.
-// Access it only after the subprocess has finished writing.
 type LimitedBuffer struct {
 	buffer   bytes.Buffer
 	limit    int
@@ -37,8 +34,6 @@ func (b *LimitedBuffer) Err() error     { return b.err }
 func (b *LimitedBuffer) Bytes() []byte  { return b.buffer.Bytes() }
 func (b *LimitedBuffer) String() string { return b.buffer.String() }
 
-// TruncatedBuffer retains a prefix while draining all remaining output.
-// Reads and writes may run concurrently.
 type TruncatedBuffer struct {
 	mu     sync.Mutex
 	buffer bytes.Buffer

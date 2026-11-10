@@ -1,4 +1,3 @@
-// Package texttracks lists and extracts embedded subtitle text from indexed media.
 package texttracks
 
 import (
@@ -57,7 +56,6 @@ type TrackText struct {
 	Cues  []Cue `json:"cues"`
 }
 
-// Service uses the media index's safe-open path and shared FFmpeg process budget.
 type Service struct {
 	scanner  *index.Scanner
 	catalog  index.Catalog
@@ -65,7 +63,6 @@ type Service struct {
 	capacity preview.ProcessLimiter
 }
 
-// NewService creates a bounded, uncached embedded-subtitle reader.
 func NewService(scanner *index.Scanner, catalog index.Catalog, ffmpegPath string, capacity preview.ProcessLimiter) (*Service, error) {
 	if scanner == nil || catalog == nil || capacity == nil {
 		return nil, errors.New("scanner, media catalog, and process capacity are required")
@@ -73,7 +70,6 @@ func NewService(scanner *index.Scanner, catalog index.Catalog, ffmpegPath string
 	return &Service{scanner: scanner, catalog: catalog, ffmpeg: ffmpegPath, capacity: capacity}, nil
 }
 
-// List returns indexed subtitle streams after validating the current source file.
 func (s *Service) List(ctx context.Context, mediaID string) ([]Track, error) {
 	file, media, err := s.scanner.Open(ctx, s.catalog, mediaID)
 	if err != nil {
@@ -89,7 +85,6 @@ func (s *Service) List(ctx context.Context, mediaID string) ([]Track, error) {
 	return tracks, nil
 }
 
-// Get extracts one supported subtitle stream, validates its cues, and never caches text.
 func (s *Service) Get(ctx context.Context, mediaID string, streamIndex int) (result TrackText, retErr error) {
 	file, media, err := s.scanner.Open(ctx, s.catalog, mediaID)
 	if err != nil {

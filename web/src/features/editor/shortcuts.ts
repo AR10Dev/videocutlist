@@ -1,7 +1,6 @@
 import { onCleanup } from "solid-js";
 import type { createEditorController } from "./controller";
 
-// DOM filtering and listener lifetime stay with the rendering owner.
 export function installEditorShortcuts(
   editor: Pick<ReturnType<typeof createEditorController>, "dispatchShortcut">,
 ) {

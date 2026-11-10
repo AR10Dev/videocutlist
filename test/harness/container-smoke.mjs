@@ -78,7 +78,7 @@ const job = await waitFor(async () => {
 assert.equal(job.result.outputNames?.length ?? (job.result.outputName ? 1 : 0), 1);
 const output = await request(`/media/v2/jobs/${job.id}/outputs/0`);
 probe(Buffer.from(await output.arrayBuffer()));
-// Ensure the database, published outputs, and cached previews outlive the process.
+
 execFileSync("podman", ["restart", container]);
 await ready();
 assert.deepEqual((await json(path)).items[0].segments.map((s) => s.included), [true, true, false]);

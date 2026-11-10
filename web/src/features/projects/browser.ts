@@ -3,7 +3,6 @@ import * as Atom from "effect/reactivity/Atom";
 import type { ProjectPage } from "../../generated/effect-api";
 import { readServerAtom, type ServerState } from "../../app/server";
 
-/** Accumulated pages belong to one open browser session, not the HTTP cache. */
 export function createProjectBrowser(server: ServerState) {
   const { registry } = server;
   const empty: ProjectPage = { items: [], nextCursor: null };

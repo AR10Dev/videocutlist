@@ -2,14 +2,13 @@ package projects
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 
 	store "videocutlist/internal/db"
 	jobmodel "videocutlist/internal/jobs/model"
 	"videocutlist/internal/projects/model"
 )
 
-// StoreRepository adapts persisted documents to the project-owned interface.
 type StoreRepository struct{ Store *store.ProjectStore }
 
 func (p StoreRepository) List(ctx context.Context, cursor string, limit int) ([]ProjectSummary, *string, error) {

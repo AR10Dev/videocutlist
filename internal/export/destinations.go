@@ -32,8 +32,6 @@ type Destination struct {
 
 type PublicDestination struct{ ID, Label, Description, Kind, Retention string }
 
-// SourceLocation is the server-side identity of an indexed source. It is never
-// serialized into an API request or response.
 type SourceLocation struct {
 	RootPath     string `json:"-"`
 	RelativePath string `json:"-"`

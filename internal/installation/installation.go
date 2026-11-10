@@ -1,4 +1,3 @@
-// Package installation owns the opaque identity persisted with one VideoCutList database.
 package installation
 
 import (
@@ -9,13 +8,11 @@ import (
 	"fmt"
 )
 
-// Storage persists and explicitly replaces an installation identity.
 type Storage interface {
 	GetOrCreate(context.Context, string) (string, error)
 	Reidentify(context.Context, string) (string, error)
 }
 
-// Service creates identities and delegates their durable storage.
 type Service struct{ storage Storage }
 
 func NewService(storage Storage) (*Service, error) {
@@ -25,7 +22,6 @@ func NewService(storage Storage) (*Service, error) {
 	return &Service{storage: storage}, nil
 }
 
-// ID loads the persistent identity, creating it only when this database has none.
 func (s *Service) ID(ctx context.Context) (string, error) {
 	candidate, err := newID()
 	if err != nil {
@@ -34,7 +30,6 @@ func (s *Service) ID(ctx context.Context) (string, error) {
 	return s.storage.GetOrCreate(ctx, candidate)
 }
 
-// Reidentify explicitly replaces this database's identity, for cloned databases.
 func (s *Service) Reidentify(ctx context.Context) (string, error) {
 	identity, err := newID()
 	if err != nil {

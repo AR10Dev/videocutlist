@@ -23,7 +23,7 @@ export type WorkspaceContextUpdate = Partial<
 
 export function createWorkspaceIdentity(server: ServerState) {
   const { registry } = server;
-  // Identity and edits survive view unsubscription until the workspace registry is disposed.
+
   const state = Atom.keepAlive(
     Atom.make<WorkspaceIdentity>({
       projectId: newProjectId(),

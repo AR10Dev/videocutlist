@@ -69,7 +69,6 @@ type route struct {
 	id   string
 }
 
-// RouteCoverageKinds exposes the production inventory for black-box tests.
 func RouteCoverageKinds() []string {
 	return []string{
 		"list_media", "browse_media", "media_status", "refresh_media", "start_media_import",
@@ -97,7 +96,6 @@ func validBatchID(value string) bool      { return batchIDPattern.MatchString(va
 func validCredentialID(value string) bool { return credentialIDPattern.MatchString(value) }
 func validProposalID(value string) bool   { return proposalIDPattern.MatchString(value) }
 
-// Reject paths ServeMux would otherwise clean or redirect, and encoded separators.
 func validRoutePath(path string) bool {
 	if !strings.HasPrefix(path, "/api/v2/") && !strings.HasPrefix(path, "/media/v2/") {
 		return false
@@ -113,8 +111,6 @@ func validRoutePath(path string) bool {
 
 var coverageMux = newRouteMux(nil)
 
-// parseRoute is a coverage helper, not the production dispatcher. It asks the
-// same ServeMux for its pattern and validates the corresponding wildcard values.
 func parseRoute(method, path string) route {
 	if !validRoutePath(path) {
 		return route{}

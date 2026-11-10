@@ -7,7 +7,6 @@ import (
 	"fmt"
 )
 
-// InstallationStore persists the opaque identity of this database installation.
 type InstallationStore struct{ db *sql.DB }
 
 func NewInstallationStore(db *sql.DB) (*InstallationStore, error) {
@@ -17,7 +16,6 @@ func NewInstallationStore(db *sql.DB) (*InstallationStore, error) {
 	return &InstallationStore{db: db}, nil
 }
 
-// GetOrCreate preserves the first identity stored for this database.
 func (s *InstallationStore) GetOrCreate(ctx context.Context, candidate string) (string, error) {
 	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO installation_identity (singleton, installation_id) VALUES (1, ?)`, candidate)
 	if err != nil {
@@ -26,7 +24,6 @@ func (s *InstallationStore) GetOrCreate(ctx context.Context, candidate string) (
 	return s.get(ctx)
 }
 
-// Reidentify replaces the database identity after an operator clones the database.
 func (s *InstallationStore) Reidentify(ctx context.Context, identity string) (string, error) {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO installation_identity (singleton, installation_id) VALUES (1, ?)
 		ON CONFLICT(singleton) DO UPDATE SET installation_id = excluded.installation_id`, identity)

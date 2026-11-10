@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// MediaUseCase coordinates media browsing and refresh status for API consumers.
 type MediaUseCase struct {
 	Catalog    MediaCatalog
 	Configured bool

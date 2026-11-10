@@ -10,6 +10,49 @@ import (
 	"videocutlist/internal/jobs/model"
 )
 
+func TestSchedulerRetriesTransientTerminalTransition(t *testing.T) {
+	db, err := store.OpenDatabase(t.Context(), filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	storage, err := store.NewJobStorage(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := NewJobsStore(storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := model.Job{ID: "j_aaaaaaaaaaaa", BatchID: "b_aaaaaaaaaaaa", Kind: model.JobScan, RequestJSON: "{}"}
+	if _, err := jobs.Create(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Start(t.Context(), job.ID); err != nil {
+		t.Fatal(err)
+	}
+	scheduler, err := NewScheduler(jobs, SchedulerConfig{QueueCapacity: 1, WorkerLimit: 1}, func(context.Context, model.Job) JobOutcome { return JobOutcome{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	scheduler.terminalTransition = func(ctx context.Context, id string, target model.JobState, result, code string) (model.Job, error) {
+		attempts++
+		if attempts == 1 {
+			return model.Job{}, context.DeadlineExceeded
+		}
+		return jobs.Succeed(ctx, id, result)
+	}
+	got, err := scheduler.persistTerminal(t.Context(), job.ID, model.JobSucceeded, `{}`, "")
+	if err != nil || attempts != 2 || got.State != model.JobSucceeded {
+		t.Fatalf("persist terminal = %#v, attempts=%d, err=%v", got, attempts, err)
+	}
+	persisted, err := jobs.Get(t.Context(), job.ID)
+	if err != nil || persisted.State != model.JobSucceeded || !persisted.ResultJSON.Valid || persisted.ResultJSON.String != `{}` {
+		t.Fatalf("persisted terminal = %#v, err=%v", persisted, err)
+	}
+}
+
 func TestSchedulerAdmissionCancellationAndShutdown(t *testing.T) {
 	db, err := store.OpenDatabase(t.Context(), filepath.Join(t.TempDir(), "jobs.db"))
 	if err != nil {
@@ -24,7 +67,7 @@ func TestSchedulerAdmissionCancellationAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scheduler, err := NewScheduler(jobs, SchedulerConfig{QueueCapacity: 1, WorkerLimit: 1}, func(context.Context, model.Job) error { return nil })
+	scheduler, err := NewScheduler(jobs, SchedulerConfig{QueueCapacity: 1, WorkerLimit: 1}, func(context.Context, model.Job) JobOutcome { return JobOutcome{} })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Configure optional private HTTPS. This script never invokes Funnel.
 set -euo pipefail
 
 if ((EUID != 0)); then

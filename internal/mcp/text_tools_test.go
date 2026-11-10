@@ -2,7 +2,8 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,7 @@ func TestTextTrackToolsAuthorizeEachMediaResource(t *testing.T) {
 	request := httptest.NewRequest("POST", "/mcp", nil).WithContext(t.Context())
 	context := Context{Request: request}
 	allowed := Credential{Permissions: []Permission{PermissionMediaRead}, MediaScope: MediaScope{Kind: MediaScopeMedia, MediaIDs: []string{"m_allowed"}}}
-	arguments := []json.RawMessage{json.RawMessage(`{"mediaId":"m_allowed"}`), json.RawMessage(`{"mediaId":"m_allowed","streamIndex":2}`)}
+	arguments := []jsontext.Value{jsontext.Value(`{"mediaId":"m_allowed"}`), jsontext.Value(`{"mediaId":"m_allowed","streamIndex":2}`)}
 	for i, tool := range tools {
 		resource, err := tool.Resource(context, arguments[i])
 		if err != nil {
@@ -62,7 +63,7 @@ func TestTextTrackToolsAuthorizeEachMediaResource(t *testing.T) {
 			t.Fatalf("resource is not correctly scoped: %+v", resource)
 		}
 	}
-	deniedRaw := json.RawMessage(`{"mediaId":"m_other"}`)
+	deniedRaw := jsontext.Value(`{"mediaId":"m_other"}`)
 	resource, err := tools[0].Resource(context, deniedRaw)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +98,7 @@ func TestGetTextTrackToolDeniesOutOfScopeBeforeExtraction(t *testing.T) {
 	media := textToolMedia{items: map[string]librarymedia.Media{"m_other": {ID: "m_other", RootID: "root_two"}}}
 	service := &textToolService{}
 	transport := &Transport{config: TransportConfig{Credentials: credentials, Tools: TextTrackTools(media, service)}}
-	result, rpcErr := transport.callTool(httptest.NewRequest("POST", "/mcp", nil).WithContext(t.Context()), json.RawMessage(`{"name":"get_text_track","arguments":{"mediaId":"m_other","streamIndex":2}}`), created.Credential)
+	result, rpcErr := transport.callTool(httptest.NewRequest("POST", "/mcp", nil).WithContext(t.Context()), jsontext.Value(`{"name":"get_text_track","arguments":{"mediaId":"m_other","streamIndex":2}}`), created.Credential)
 	if rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
@@ -115,7 +116,7 @@ func TestTextTrackToolsDiscloseCuesOnlyThroughGet(t *testing.T) {
 	tools := TextTrackTools(media, service)
 	request := httptest.NewRequest("POST", "/mcp", nil).WithContext(t.Context())
 	context := Context{Request: request}
-	listResult, err := tools[0].Call(context, json.RawMessage(`{"mediaId":"m_allowed"}`))
+	listResult, err := tools[0].Call(context, jsontext.Value(`{"mediaId":"m_allowed"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestTextTrackToolsDiscloseCuesOnlyThroughGet(t *testing.T) {
 	if string(encoded) == "" || strings.Contains(string(encoded), "secret caption") {
 		t.Fatalf("unexpected list response: %s", encoded)
 	}
-	getResult, err := tools[1].Call(context, json.RawMessage(`{"mediaId":"m_allowed","streamIndex":2}`))
+	getResult, err := tools[1].Call(context, jsontext.Value(`{"mediaId":"m_allowed","streamIndex":2}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestTextTrackToolsDiscloseCuesOnlyThroughGet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if service.gets != 1 || !json.Valid(encoded) || !strings.Contains(string(encoded), "secret caption") {
+	if service.gets != 1 || !jsontext.Value(encoded).IsValid() || !strings.Contains(string(encoded), "secret caption") {
 		t.Fatalf("get did not explicitly return cue text: %s", encoded)
 	}
 }

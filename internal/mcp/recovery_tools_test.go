@@ -3,7 +3,8 @@ package mcp
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
@@ -222,7 +223,7 @@ func TestRecoveryToolsListOwnedJobsWithBoundedSafePages(t *testing.T) {
 		requestedLimit = limit
 		return nil, nil
 	})), "list_jobs")
-	if _, err := boundedTool.Call(recoveryCallContext(fixture.credential), json.RawMessage(`{"limit":100}`)); err != nil {
+	if _, err := boundedTool.Call(recoveryCallContext(fixture.credential), jsontext.Value(`{"limit":100}`)); err != nil {
 		t.Fatal(err)
 	}
 	if requestedLimit != recoveryPageLimit+1 {
@@ -234,7 +235,7 @@ func TestRecoveryToolsListOwnedJobsWithBoundedSafePages(t *testing.T) {
 		}
 	}
 	for _, input := range []string{`{"limit":0}`, `{"limit":101}`, `{"cursor":"%%%"}`} {
-		if _, err := recoveryListArguments(json.RawMessage(input), fixture.credential.ID, "j_"); !errors.Is(err, ErrInvalidInput) {
+		if _, err := recoveryListArguments(jsontext.Value(input), fixture.credential.ID, "j_"); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("invalid arguments %s error = %v, want invalid input", input, err)
 		}
 	}
@@ -312,7 +313,7 @@ func TestRecoveryToolsRecheckJobPermission(t *testing.T) {
 	tool := recoveryTool(t, RecoveryTools(fixture.proposals, recoveryJobListFunc(func(context.Context, string, string, string, int) ([]jobqueue.Job, error) {
 		return []jobqueue.Job{job}, nil
 	})), "list_jobs")
-	if _, err := tool.Call(recoveryCallContext(credential), json.RawMessage(`{}`)); !errors.Is(err, ErrPermissionDenied) {
+	if _, err := tool.Call(recoveryCallContext(credential), jsontext.Value(`{}`)); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("missing jobs permission error = %v, want permission denied", err)
 	}
 }
@@ -337,15 +338,15 @@ func TestRecoveryToolsResolveProposalAgainstCurrentMediaScope(t *testing.T) {
 	fixture.media.items["m_000000000001"] = librarymedia.Media{ID: "m_000000000001", RootID: "r_000000000009"}
 
 	proposalTool := recoveryTool(t, RecoveryTools(fixture.proposals, fixture.storage), "list_export_proposals")
-	if _, err := proposalTool.Call(recoveryCallContext(credential), json.RawMessage(`{}`)); !errors.Is(err, ErrResourceDenied) {
+	if _, err := proposalTool.Call(recoveryCallContext(credential), jsontext.Value(`{}`)); !errors.Is(err, ErrResourceDenied) {
 		t.Fatalf("moved proposal media error = %v, want resource denied", err)
 	}
 	jobTool := recoveryTool(t, RecoveryTools(fixture.proposals, fixture.storage), "list_jobs")
-	if _, err := jobTool.Call(recoveryCallContext(credential), json.RawMessage(`{}`)); !errors.Is(err, ErrResourceDenied) {
+	if _, err := jobTool.Call(recoveryCallContext(credential), jsontext.Value(`{}`)); !errors.Is(err, ErrResourceDenied) {
 		t.Fatalf("moved job media error = %v, want resource denied", err)
 	}
 	delete(fixture.media.items, "m_000000000001")
-	if _, err := jobTool.Call(recoveryCallContext(credential), json.RawMessage(`{}`)); !errors.Is(err, ErrResourceDenied) {
+	if _, err := jobTool.Call(recoveryCallContext(credential), jsontext.Value(`{}`)); !errors.Is(err, ErrResourceDenied) {
 		t.Fatalf("missing job media error = %v, want resource denied", err)
 	}
 }
@@ -428,7 +429,7 @@ func TestRecoveryToolsDenyCrossCredentialJobsAndScopeLoss(t *testing.T) {
 	tool := recoveryTool(t, RecoveryTools(fixture.proposals, recoveryJobListFunc(func(context.Context, string, string, string, int) ([]jobqueue.Job, error) {
 		return []jobqueue.Job{job}, nil
 	})), "list_jobs")
-	if _, err := tool.Call(recoveryCallContext(fixture.credential), json.RawMessage(`{}`)); !errors.Is(err, ErrResourceDenied) {
+	if _, err := tool.Call(recoveryCallContext(fixture.credential), jsontext.Value(`{}`)); !errors.Is(err, ErrResourceDenied) {
 		t.Fatalf("cross-credential job error = %v, want resource denied", err)
 	}
 
@@ -436,12 +437,12 @@ func TestRecoveryToolsDenyCrossCredentialJobsAndScopeLoss(t *testing.T) {
 	tool = recoveryTool(t, RecoveryTools(fixture.proposals, recoveryJobListFunc(func(context.Context, string, string, string, int) ([]jobqueue.Job, error) {
 		return []jobqueue.Job{job}, nil
 	})), "list_jobs")
-	if _, err := tool.Call(recoveryCallContext(fixture.credential), json.RawMessage(`{}`)); !errors.Is(err, ErrResourceDenied) {
+	if _, err := tool.Call(recoveryCallContext(fixture.credential), jsontext.Value(`{}`)); !errors.Is(err, ErrResourceDenied) {
 		t.Fatalf("scope-loss job error = %v, want resource denied", err)
 	}
 
 	proposalTool := recoveryTool(t, RecoveryTools(fixture.proposals, fixture.storage), "list_export_proposals")
-	if _, err := proposalTool.Call(recoveryCallContext(fixture.credential), json.RawMessage(`{}`)); !errors.Is(err, ErrResourceDenied) {
+	if _, err := proposalTool.Call(recoveryCallContext(fixture.credential), jsontext.Value(`{}`)); !errors.Is(err, ErrResourceDenied) {
 		t.Fatalf("scope-loss proposal error = %v, want resource denied", err)
 	}
 }
@@ -452,7 +453,7 @@ func (list recoveryJobListFunc) ListCredentialRecoveryJobs(ctx context.Context, 
 	return list(ctx, credentialID, createdAt, id, limit)
 }
 
-func recoveryJSON(t *testing.T, value any) json.RawMessage {
+func recoveryJSON(t *testing.T, value any) jsontext.Value {
 	t.Helper()
 	data, err := json.Marshal(value)
 	if err != nil {

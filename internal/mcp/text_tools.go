@@ -2,7 +2,7 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	librarymedia "videocutlist/internal/library/media"
 	"videocutlist/internal/texttracks"
@@ -13,16 +13,15 @@ type textTrackReader interface {
 	Get(context.Context, string, int) (texttracks.TrackText, error)
 }
 
-// TextTrackTools lists embedded subtitle metadata and explicitly retrieves cue text.
 func TextTrackTools(media MediaReader, tracks textTrackReader) []Tool {
 	if media == nil || tracks == nil {
 		return nil
 	}
 	return []Tool{
-		{Name: "list_text_tracks", Description: "List embedded subtitle tracks for authorized media without returning caption text.", Permission: PermissionMediaRead, InputSchema: textTrackMediaSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "list_text_tracks", Description: "List embedded subtitle tracks for authorized media without returning caption text.", Permission: PermissionMediaRead, InputSchema: textTrackMediaSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			item, err := textTrackMedia(ctx, media, raw)
 			return Resource{MediaID: item.ID, RootID: item.RootID}, err
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			args, err := textTrackMediaArguments(raw)
 			if err != nil {
 				return ToolResult{}, err
@@ -39,10 +38,10 @@ func TextTrackTools(media MediaReader, tracks textTrackReader) []Tool {
 			}
 			return toolData("Subtitle tracks listed.", map[string]any{"mediaId": args.MediaID, "tracks": items}), nil
 		}},
-		{Name: "get_text_track", Description: "Extract bounded cue text from one supported embedded subtitle track of authorized media.", Permission: PermissionMediaRead, InputSchema: textTrackGetSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "get_text_track", Description: "Extract bounded cue text from one supported embedded subtitle track of authorized media.", Permission: PermissionMediaRead, InputSchema: textTrackGetSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			item, err := textTrackGetMedia(ctx, media, raw)
 			return Resource{MediaID: item.ID, RootID: item.RootID}, err
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			args, err := textTrackGetArguments(raw)
 			if err != nil {
 				return ToolResult{}, err
@@ -68,7 +67,7 @@ type textTrackGetArgs struct {
 	StreamIndex *int   `json:"streamIndex"`
 }
 
-func textTrackMediaArguments(raw json.RawMessage) (textTrackMediaArgs, error) {
+func textTrackMediaArguments(raw jsontext.Value) (textTrackMediaArgs, error) {
 	var args textTrackMediaArgs
 	if err := decodeToolArguments(raw, &args); err != nil || args.MediaID == "" || !validMediaCursor(args.MediaID) {
 		return textTrackMediaArgs{}, ErrInvalidInput
@@ -76,7 +75,7 @@ func textTrackMediaArguments(raw json.RawMessage) (textTrackMediaArgs, error) {
 	return args, nil
 }
 
-func textTrackGetArguments(raw json.RawMessage) (textTrackGetArgs, error) {
+func textTrackGetArguments(raw jsontext.Value) (textTrackGetArgs, error) {
 	var args textTrackGetArgs
 	if err := decodeToolArguments(raw, &args); err != nil || args.MediaID == "" || !validMediaCursor(args.MediaID) || args.StreamIndex == nil || *args.StreamIndex < 0 {
 		return textTrackGetArgs{}, ErrInvalidInput
@@ -84,7 +83,7 @@ func textTrackGetArguments(raw json.RawMessage) (textTrackGetArgs, error) {
 	return args, nil
 }
 
-func textTrackMedia(ctx Context, media MediaReader, raw json.RawMessage) (librarymedia.Media, error) {
+func textTrackMedia(ctx Context, media MediaReader, raw jsontext.Value) (librarymedia.Media, error) {
 	args, err := textTrackMediaArguments(raw)
 	if err != nil {
 		return librarymedia.Media{}, err
@@ -92,7 +91,7 @@ func textTrackMedia(ctx Context, media MediaReader, raw json.RawMessage) (librar
 	return media.Get(ctx.Request.Context(), args.MediaID)
 }
 
-func textTrackGetMedia(ctx Context, media MediaReader, raw json.RawMessage) (librarymedia.Media, error) {
+func textTrackGetMedia(ctx Context, media MediaReader, raw jsontext.Value) (librarymedia.Media, error) {
 	args, err := textTrackGetArguments(raw)
 	if err != nil {
 		return librarymedia.Media{}, err

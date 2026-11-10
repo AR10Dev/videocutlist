@@ -86,7 +86,7 @@ export function createWorkspaceController() {
   const previewTimeline = Atom.keepAlive(
     Atom.make(createTimelineHistory({ playheadMs: 0, segments: [], zoom: 1 })),
   );
-  // The editor writes the active item's history directly; there is no snapshot to synchronize.
+
   const activeTimeline = Atom.writable<TimelineHistory, TimelineHistory>(
     (get) => {
       const id = get(identity.state).activeItemId;
@@ -200,18 +200,6 @@ export function createWorkspaceController() {
     setFilenameTemplate,
   } = exportFeature;
   const editableItems = projectItems;
-  const activateItem = (requested: EditableProjectItem) => {
-    if (!projectItems().some((item) => item.id === requested.id)) return;
-    editorFeature.prepareMediaSwitch();
-    const items = editableItems();
-    const item = items.find((item) => item.id === requested.id)!;
-    identity.updateContext({ activeItemId: item.id, selectedMediaId: item.media.id });
-    replaceTimeline(item.timeline);
-    setPreviewCenterMs(item.timeline.present.playheadMs);
-    setMuted(item.muted);
-    exportFeature.resetContainerChoice();
-    setDiagnostics();
-  };
   const libraryFeature = createLibraryController(server, identity.state);
   const libraryView = useAtomValue(() => libraryFeature.view);
   const media = () => libraryView().media;
@@ -236,7 +224,6 @@ export function createWorkspaceController() {
   });
   const projectMediaProjection = Atom.setIdleTTL(
     Atom.make((get) => {
-      // Project replacement and metadata refresh release the previous observation graph.
       const projectId = get(identity.state).projectId;
       const revision = get(server.mediaRevision);
       return get(projectItemsAtom).map((item) => {
@@ -280,6 +267,42 @@ export function createWorkspaceController() {
     updatePlaybackPosition,
   });
   const { setPreviewCenterMs, setDiagnostics } = initializedPreviewFeature;
+  type WorkspaceTarget =
+    | { kind: "item"; itemId: string }
+    | { kind: "preview"; media: Media }
+    | { kind: "empty" };
+  const switchWorkspace = (target: WorkspaceTarget) => {
+    if (target.kind === "item" && !projectItems().some((item) => item.id === target.itemId)) return;
+    editorFeature.prepareMediaSwitch();
+    const item =
+      target.kind === "item"
+        ? projectItems().find((entry) => entry.id === target.itemId)
+        : undefined;
+    if (target.kind === "item" && !item) return;
+    const media = target.kind === "preview" ? target.media : item?.media;
+    const nextTimeline =
+      item?.timeline ?? createTimelineHistory({ playheadMs: 0, segments: [], zoom: 1 });
+    identity.updateContext({ activeItemId: item?.id, selectedMediaId: media?.id });
+    replaceTimeline(nextTimeline);
+    if (target.kind === "empty") return;
+    setPreviewCenterMs(nextTimeline.present.playheadMs);
+    setMuted(item?.muted ?? settings().muted);
+    if (target.kind === "item") {
+      exportFeature.resetContainerChoice();
+    } else {
+      setExportMode("separate");
+      setExportSelection("segments");
+      setStreamIndexes([]);
+      setCutStrategy(settings().cutStrategy);
+      setExportContainer("mkv");
+      setDestinationId(settings().lastDestinationId ?? "download");
+      setFilenameTemplate(settings().filenameTemplate);
+    }
+    setDiagnostics();
+  };
+  const activateItem = (requested: EditableProjectItem) => {
+    switchWorkspace({ kind: "item", itemId: requested.id });
+  };
   const chooseMedia = (item: Media) => {
     clearDetectionContext();
     const existing = projectItems().find((entry) => entry.media.id === item.id);
@@ -288,19 +311,7 @@ export function createWorkspaceController() {
       setStatus(`Activated ${item.name} in the project.`);
       return;
     }
-    editorFeature.prepareMediaSwitch();
-    identity.updateContext({ activeItemId: undefined, selectedMediaId: item.id });
-    replaceTimeline(createTimelineHistory({ playheadMs: 0, segments: [], zoom: 1 }));
-    setPreviewCenterMs(0);
-    setMuted(settings().muted);
-    setExportMode("separate");
-    setExportSelection("segments");
-    setStreamIndexes([]);
-    setCutStrategy(settings().cutStrategy);
-    setExportContainer("mkv");
-    setDestinationId(settings().lastDestinationId ?? "download");
-    setFilenameTemplate(settings().filenameTemplate);
-    setDiagnostics();
+    switchWorkspace({ kind: "preview", media: item });
     setStatus(`Previewing ${item.name}. The first valid cut adds it to the project.`);
   };
   const addMediaToProject = () => {
@@ -341,11 +352,7 @@ export function createWorkspaceController() {
     if (activeItemId() === id) {
       const next = remaining[0];
       if (next) activateItem(next);
-      else {
-        editorFeature.prepareMediaSwitch();
-        identity.updateContext({ activeItemId: undefined, selectedMediaId: undefined });
-        replaceTimeline(createTimelineHistory({ playheadMs: 0, segments: [], zoom: 1 }));
-      }
+      else switchWorkspace({ kind: "empty" });
     }
     markDirty();
   };

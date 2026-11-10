@@ -16,7 +16,6 @@ func withoutResource(handler func(*Server, http.ResponseWriter, *http.Request, s
 	return func(s *Server, w http.ResponseWriter, r *http.Request, _ string, id string) { handler(s, w, r, id) }
 }
 
-// One inventory drives ServeMux registration and contract coverage checks.
 var routeDefinitions = []routeDefinition{
 	{routeListMedia, "GET /api/v2/media", withoutResource((*Server).listMedia)},
 	{routeBrowseMedia, "GET /api/v2/media/tree", withoutResource((*Server).browseMedia)},

@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/oapi-codegen/nullable"
 	"videocutlist/internal/detection"
 	"videocutlist/internal/export"
 	"videocutlist/internal/httpapi/transport"
@@ -140,39 +139,39 @@ func detectionCandidateTransport(candidate model.Candidate) (transport.Detection
 
 func jobResultTransport(result view.JobResult) *struct {
 	AppliedStrategies *[]struct {
-		OutputName *string `json:"outputName,omitempty"`
+		OutputName *string `json:"outputName,omitzero"`
 		Segment    int     `json:"segment"`
 		Strategy   string  `json:"strategy"`
-	} `json:"appliedStrategies,omitempty"`
-	Container       *transport.JobResultContainer       `json:"container,omitempty"`
-	DestinationId   *string                             `json:"destinationId,omitempty"` //nolint:revive // Must match the generated Job.Result anonymous type.
-	DestinationKind *transport.JobResultDestinationKind `json:"destinationKind,omitempty"`
+	} `json:"appliedStrategies,omitzero"`
+	Container       *transport.JobResultContainer       `json:"container,omitzero"`
+	DestinationId   *string                             `json:"destinationId,omitzero"` //nolint:revive // Must match the generated Job.Result anonymous type.
+	DestinationKind *transport.JobResultDestinationKind `json:"destinationKind,omitzero"`
 	OutputFailures  *[]struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 		Segment int    `json:"segment"`
-	} `json:"outputFailures,omitempty"`
-	OutputName  *string   `json:"outputName,omitempty"`
-	OutputNames *[]string `json:"outputNames,omitempty"`
+	} `json:"outputFailures,omitzero"`
+	OutputName  *string   `json:"outputName,omitzero"`
+	OutputNames *[]string `json:"outputNames,omitzero"`
 	RetainUntil time.Time `json:"retainUntil"`
 	SizeBytes   int64     `json:"sizeBytes"`
 } {
 	mapped := &struct {
 		AppliedStrategies *[]struct {
-			OutputName *string `json:"outputName,omitempty"`
+			OutputName *string `json:"outputName,omitzero"`
 			Segment    int     `json:"segment"`
 			Strategy   string  `json:"strategy"`
-		} `json:"appliedStrategies,omitempty"`
-		Container       *transport.JobResultContainer       `json:"container,omitempty"`
-		DestinationId   *string                             `json:"destinationId,omitempty"` //nolint:revive // Must match the generated Job.Result anonymous type.
-		DestinationKind *transport.JobResultDestinationKind `json:"destinationKind,omitempty"`
+		} `json:"appliedStrategies,omitzero"`
+		Container       *transport.JobResultContainer       `json:"container,omitzero"`
+		DestinationId   *string                             `json:"destinationId,omitzero"` //nolint:revive // Must match the generated Job.Result anonymous type.
+		DestinationKind *transport.JobResultDestinationKind `json:"destinationKind,omitzero"`
 		OutputFailures  *[]struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Segment int    `json:"segment"`
-		} `json:"outputFailures,omitempty"`
-		OutputName  *string   `json:"outputName,omitempty"`
-		OutputNames *[]string `json:"outputNames,omitempty"`
+		} `json:"outputFailures,omitzero"`
+		OutputName  *string   `json:"outputName,omitzero"`
+		OutputNames *[]string `json:"outputNames,omitzero"`
 		RetainUntil time.Time `json:"retainUntil"`
 		SizeBytes   int64     `json:"sizeBytes"`
 	}{RetainUntil: result.RetainUntil, SizeBytes: result.SizeBytes}
@@ -212,13 +211,13 @@ func jobResultTransport(result view.JobResult) *struct {
 	}
 	if len(result.AppliedStrategies) > 0 {
 		values := make([]struct {
-			OutputName *string `json:"outputName,omitempty"`
+			OutputName *string `json:"outputName,omitzero"`
 			Segment    int     `json:"segment"`
 			Strategy   string  `json:"strategy"`
 		}, len(result.AppliedStrategies))
 		for index, applied := range result.AppliedStrategies {
 			values[index] = struct {
-				OutputName *string `json:"outputName,omitempty"`
+				OutputName *string `json:"outputName,omitzero"`
 				Segment    int     `json:"segment"`
 				Strategy   string  `json:"strategy"`
 			}{Segment: applied.Segment, Strategy: applied.Strategy}
@@ -232,9 +231,6 @@ func jobResultTransport(result view.JobResult) *struct {
 }
 
 func jobTransport(job view.Job) (transport.Job, bool, error) {
-	if len(job.RootResults) > 0 || len(job.Candidates) > 0 {
-		return transport.Job{}, false, nil
-	}
 	revision, ok := transportInteger(job.Revision)
 	if !ok {
 		return transport.Job{}, false, fmt.Errorf("job revision exceeds transport integer range")
@@ -243,6 +239,28 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 		Id: job.ID, CreatedAt: job.CreatedAt, Revision: revision,
 		State: transport.JobState(job.State), Type: transport.JobType(job.Type), UpdatedAt: job.UpdatedAt,
 		Progress: new(job.Progress), ErrorCode: job.ErrorCode,
+	}
+	if len(job.RootResults) > 0 {
+		roots := make(map[string]transport.RootLibraryStatus, len(job.RootResults))
+		for alias, result := range job.RootResults {
+			root := transport.RootLibraryStatus{State: transport.RootLibraryStatusState(result.State)}
+			if result.ErrorCode != "" {
+				root.ErrorCode = new(transport.RootLibraryStatusErrorCode(result.ErrorCode))
+			}
+			roots[alias] = root
+		}
+		mapped.RootResults = &roots
+	}
+	if len(job.Candidates) > 0 {
+		candidates := make([]transport.DetectionCandidate, len(job.Candidates))
+		for index, candidate := range job.Candidates {
+			value, representable, err := detectionCandidateTransport(candidate)
+			if err != nil || !representable {
+				return mapped, false, err
+			}
+			candidates[index] = value
+		}
+		mapped.Candidates = &candidates
 	}
 	if job.BatchID != "" {
 		mapped.BatchId = &job.BatchID
@@ -309,14 +327,14 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 			Code        string `json:"code"`
 			Message     string `json:"message"`
 			Severity    string `json:"severity"`
-			StreamIndex *int   `json:"streamIndex,omitempty"`
+			StreamIndex *int   `json:"streamIndex,omitzero"`
 		}, len(job.WarningDetails))
 		for index, finding := range job.WarningDetails {
 			findings[index] = struct {
 				Code        string `json:"code"`
 				Message     string `json:"message"`
 				Severity    string `json:"severity"`
-				StreamIndex *int   `json:"streamIndex,omitempty"`
+				StreamIndex *int   `json:"streamIndex,omitzero"`
 			}{Code: finding.Code, Message: finding.Message, Severity: finding.Severity, StreamIndex: finding.StreamIndex}
 		}
 		mapped.WarningDetails = &findings
@@ -325,7 +343,6 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 }
 
 func writeDomainJobResponse(writer http.ResponseWriter, status int, job view.Job) {
-	// The generated Job omits rootResults and candidates; retain the domain JSON until the contract represents them.
 	httpx.WriteJSON(writer, status, job)
 }
 
@@ -374,7 +391,7 @@ func writeDetectionJobJSON(writer http.ResponseWriter, status int, requestID str
 		return
 	}
 	if !ok {
-		// An invalid legacy scene candidate lacks pointMs; retain its domain JSON rather than inventing a value.
+
 		httpx.WriteJSON(writer, status, job)
 		return
 	}
@@ -411,9 +428,9 @@ func batchTransport(batch projects.Batch) (transport.Batch, bool, error) {
 func batchPageTransport(page projects.BatchPage) (transport.BatchPage, bool, error) {
 	mapped := transport.BatchPage{}
 	if page.NextCursor == nil {
-		mapped.NextCursor = nullable.NewNullNullable[string]()
+		mapped.NextCursor = transport.NewNullNullable[string]()
 	} else {
-		mapped.NextCursor = nullable.NewNullableWithValue(*page.NextCursor)
+		mapped.NextCursor = transport.NewNullableWithValue(*page.NextCursor)
 	}
 	if page.Items != nil {
 		mapped.Items = make([]transport.Batch, len(page.Items))
@@ -435,7 +452,6 @@ func writeBatchPageJSON(writer http.ResponseWriter, requestID string, page proje
 		return
 	}
 	if !ok {
-		// The domain response preserves extra job fields omitted by the generated Job DTO.
 		httpx.WriteJSON(writer, http.StatusOK, page)
 		return
 	}
@@ -449,14 +465,12 @@ func writeBatchJSON(writer http.ResponseWriter, status int, requestID string, ba
 		return
 	}
 	if !ok {
-		// The domain response preserves extra job fields omitted by the generated Job DTO.
 		httpx.WriteJSON(writer, status, batch)
 		return
 	}
 	httpx.WriteJSON(writer, status, mapped)
 }
 
-// batchExportSubmissionDomainResponse preserves fields missing from generated Job without changing its envelope.
 type batchExportSubmissionDomainResponse struct {
 	BatchID string     `json:"batchId"`
 	Jobs    []view.Job `json:"jobs"`

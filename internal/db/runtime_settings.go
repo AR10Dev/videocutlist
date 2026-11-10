@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 
 const runtimeSettingsSchemaVersion = 1
 
-// RuntimeSettingsStore provides singleton settings with optimistic updates.
 type RuntimeSettingsStore struct{ db *sql.DB }
 
 func NewRuntimeSettingsStore(db *sql.DB) (*RuntimeSettingsStore, error) {
@@ -25,7 +23,6 @@ func NewRuntimeSettingsStore(db *sql.DB) (*RuntimeSettingsStore, error) {
 	return &RuntimeSettingsStore{db: db}, nil
 }
 
-// Seed stores defaults for a new database and reads the effective record.
 func (s *RuntimeSettingsStore) Seed(ctx context.Context, defaults settingsmodel.RuntimeSettings) (settingsmodel.RuntimeSettingsRecord, error) {
 	if err := settingsmodel.ValidateRuntimeSettings(defaults); err != nil {
 		return settingsmodel.RuntimeSettingsRecord{}, err
@@ -68,7 +65,6 @@ func (s *RuntimeSettingsStore) Get(ctx context.Context) (settingsmodel.RuntimeSe
 	return record, nil
 }
 
-// Update validates the complete candidate before replacing the document.
 func (s *RuntimeSettingsStore) Update(ctx context.Context, expectedRevision int64, settings settingsmodel.RuntimeSettings) (settingsmodel.RuntimeSettingsRecord, error) {
 	if err := settingsmodel.ValidateRuntimeSettings(settings); err != nil {
 		return settingsmodel.RuntimeSettingsRecord{}, err
@@ -92,8 +88,7 @@ func (s *RuntimeSettingsStore) Update(ctx context.Context, expectedRevision int6
 		}
 		return settingsmodel.RuntimeSettingsRecord{}, settingsmodel.ErrRuntimeSettingsRevisionConflict
 	}
-	// The write is committed. A subsequent cancellable read could falsely report
-	// failure and make the caller roll live settings back behind persisted state.
+
 	return settingsmodel.RuntimeSettingsRecord{Settings: settings, SchemaVersion: runtimeSettingsSchemaVersion, Revision: expectedRevision + 1, UpdatedAt: now}, nil
 }
 
@@ -106,14 +101,5 @@ func marshalRuntimeSettings(settings settingsmodel.RuntimeSettings) (string, err
 }
 
 func decodeRuntimeSettings(document string, settings *settingsmodel.RuntimeSettings) error {
-	decoder := json.NewDecoder(strings.NewReader(document))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(settings); err != nil {
-		return err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return errors.New("trailing JSON data")
-	}
-	return nil
+	return json.UnmarshalRead(strings.NewReader(document), settings, json.RejectUnknownMembers(true))
 }

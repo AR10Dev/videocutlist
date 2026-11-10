@@ -1,9 +1,7 @@
-// Package httpapi implements HTTP transport handlers.
 package httpapi
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -15,7 +13,6 @@ import (
 	settingsmodel "videocutlist/internal/settings/model"
 )
 
-// settingsUpdateRequest keeps deployment-only paths and destinations so unchanged echoes can be accepted and changed values rejected; the generated SettingsUpdate cannot represent them.
 type settingsUpdateRequest struct {
 	Revision int64                         `json:"revision"`
 	Settings settingsmodel.RuntimeSettings `json:"settings"`
@@ -66,17 +63,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, id string) 
 		return
 	}
 	var input settingsUpdateRequest
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || input.Revision < 1 {
+
+	if err := json.Unmarshal(body, &input, json.RejectUnknownMembers(true)); err != nil || input.Revision < 1 {
 		httpx.Error(w, http.StatusBadRequest, "invalid_settings", "Settings must be a complete valid document.", id)
 		return
 	}
-	var extra any
-	if decoder.Decode(&extra) != io.EOF {
-		httpx.Error(w, http.StatusBadRequest, "invalid_settings", "Settings must be a complete valid document.", id)
-		return
-	}
+
 	var complete struct {
 		Settings struct {
 			MCPEnabled *bool `json:"mcpEnabled"`

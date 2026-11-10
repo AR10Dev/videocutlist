@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 	"strings"
@@ -53,7 +53,6 @@ type proposalPayload struct {
 	Snapshots []exporter.ExportSnapshot `json:"snapshots"`
 }
 
-// ExportProposal is immutable except for its one-way app approval timestamp.
 type ExportProposal struct {
 	ID                 string                    `json:"id"`
 	CredentialID       string                    `json:"credentialId"`
@@ -67,11 +66,10 @@ type ExportProposal struct {
 	Accuracy           string                    `json:"accuracy"`
 	DestinationID      string                    `json:"destinationId"`
 	ExpiresAt          time.Time                 `json:"expiresAt"`
-	ApprovedAt         *time.Time                `json:"approvedAt,omitempty"`
+	ApprovedAt         *time.Time                `json:"approvedAt,omitzero"`
 	CreatedAt          time.Time                 `json:"createdAt"`
 }
 
-// ProposalRepository persists proposal documents and their conditional approval.
 type ProposalRepository interface {
 	InsertProposal(context.Context, store.MCPProposalRecord) error
 	GetProposal(context.Context, string) (store.MCPProposalRecord, error)
@@ -302,7 +300,6 @@ func (s *ProposalService) ListPending(ctx context.Context, cursor string, limit 
 	return proposals, next, nil
 }
 
-// ListPendingForCredential pages only this credential's unapproved, unexpired proposals.
 func (s *ProposalService) ListPendingForCredential(ctx context.Context, credentialID, cursor string, limit int) ([]ExportProposal, *string, error) {
 	if !validCredentialID(credentialID) || limit < 1 || limit > proposalPageLimit {
 		return nil, nil, ErrInvalidInput
@@ -473,7 +470,6 @@ func (s *ProposalService) Execute(ctx context.Context, id, credentialID string) 
 	return batchID, result, nil
 }
 
-// ResourceForProject resolves the complete current project scope for a tool authorization check.
 func (s *ProposalService) ResourceForProject(ctx context.Context, projectID string) (Resource, error) {
 	project, err := s.Projects.Get(ctx, projectID)
 	if err != nil {
@@ -491,7 +487,6 @@ func (s *ProposalService) ResourceForProposal(ctx context.Context, id string) (R
 	return s.resourceForProposal(ctx, proposal)
 }
 
-// recoveryResourceForProposal resolves a proposal against current library scope.
 func (s *ProposalService) recoveryResourceForProposal(ctx context.Context, proposal ExportProposal) (Resource, error) {
 	var resource Resource
 	if proposal.ProjectID != "" {
@@ -603,8 +598,6 @@ func validProposalID(value string) bool {
 	return len(value) > 3 && value[:3] == "ep_" && validSafeIdentifier(value)
 }
 
-// validProposalSnapshots checks the frozen selection, not the raw cutlist: gaps
-// can produce more ranges (and a longer duration) than their source segments.
 func validProposalSnapshots(snapshots []exporter.ExportSnapshot) bool {
 	if len(snapshots) == 0 || len(snapshots) > proposalItemLimit {
 		return false
@@ -633,8 +626,7 @@ func validRanges(ranges []model.Segment) bool {
 	if len(ranges) == 0 || len(ranges) > proposalRangeLimit {
 		return false
 	}
-	// ResolveRanges would drop every explicitly excluded segment, producing a
-	// snapshot with zero segments that Run later rejects; refuse it up front.
+
 	included := false
 	for _, segment := range ranges {
 		if segment.StartMS < 0 || segment.EndMS <= segment.StartMS || len(segment.ID) > 64 || len(segment.Label) > 120 {

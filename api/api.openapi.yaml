@@ -1566,8 +1566,6 @@ components:
                 - mediaMaxFiles
                 - mediaMaxDepth
                 - mcpEnabled
-              # Explicit types keep required PUT fields non-optional in
-              # generated clients.
               properties:
                 exportLimit: {type: integer}
                 cacheMaxBytes: {type: integer}
@@ -1909,6 +1907,16 @@ components:
           type:
             - string
             - "null"
+    RootLibraryStatus:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [unconfigured, scanning, ready_empty, ready_with_media, failed]
+        errorCode:
+          type: string
+          enum: [scan_limit, cancelled, scan_failed]
     LibraryStatus:
       type: object
       required:
@@ -1925,6 +1933,10 @@ components:
             - failed
         message:
           type: string
+        roots:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/RootLibraryStatus"
     ProjectImportInput:
       type: object
       additionalProperties: false
@@ -2506,6 +2518,14 @@ components:
           type: integer
         kind:
           type: string
+        candidates:
+          type: array
+          items:
+            $ref: "#/components/schemas/DetectionCandidate"
+        rootResults:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/RootLibraryStatus"
         type:
           type: string
           enum:

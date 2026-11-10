@@ -98,7 +98,6 @@ export interface ServerState {
   refreshMedia(): void;
 }
 
-/** One workspace owns its registry, command runtime, resource identities and dependency graph. */
 function createGeneratedApi(configuration: ClientConfiguration) {
   const api = createApiClient(configuration);
   return AtomHttpApi.Service()("WorkspaceApi", {
@@ -114,10 +113,7 @@ export function createServerState(
   configuration: ClientConfiguration,
 ) {
   const generatedApi = createGeneratedApi(configuration);
-  // Mount runtime.fn command atoms in this registry, dispatch by setting their input, read
-  // completion with AtomRegistry.getResult, and interrupt with Atom.Interrupt. The workspace
-  // RegistryProvider owns disposal; outer access bootstrap has a separate provider. Interruption
-  // stops client work, not a server mutation.
+
   const runtime = Atom.runtime(browserPersistenceLayer);
   const persistence = createPersistencePolicy(runtime, registry);
   const preferences = persistence.value({
@@ -229,9 +225,7 @@ export function createServerState(
     }
     return atom;
   };
-  // Durable job observations belong to the workspace: keepAlive retains their status and
-  // stream across component/session unsubscribe. Those observers own only their native
-  // subscription handles; RegistryProvider disposal releases all workspace resources.
+
   const observeJob = (id: string, initial?: Job) => {
     const atom = jobAtom(id, initial);
     registry.get(atom);
@@ -369,7 +363,6 @@ export function serverResultError(
   return error instanceof Error ? error : new Error("Request could not be completed.");
 }
 
-/** Solid observes the native result; it does not maintain another server-data cache. */
 export function useServerAtom<A, E = Error>(
   atom: Accessor<Atom.Atom<AsyncResult.AsyncResult<A, E>>>,
 ) {
@@ -379,7 +372,6 @@ export function useServerAtom<A, E = Error>(
   return { result, value, error, waiting: () => result().waiting };
 }
 
-/** Awaiting a resource holds its native registry mount only for that operation. */
 export function readServerAtom<A, E>(
   server: ServerState,
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
@@ -391,7 +383,6 @@ export function readServerAtom<A, E>(
   );
 }
 
-/** Keep the generated runtime alive for independent typed calls, including concurrent siblings. */
 export function runGeneratedRequest<A, E>(
   server: ServerState,
   request: Effect.Effect<A, E, Context.Service.Identifier<ServerState["generatedApi"]>>,
@@ -406,7 +397,6 @@ export function runGeneratedRequest<A, E>(
   );
 }
 
-/** Run a serial/single-owner mutation while mounted; endpoint-singletons supersede concurrent calls. */
 export function runServerMutation<Arg, A, E>(
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.AtomResultFn<Arg, A, E>,

@@ -49,7 +49,6 @@ type AssetService interface {
 	Waveform(context.Context, AssetSpec) (AssetResult, error)
 }
 
-// NormalizePreview is the one frozen preview-window implementation used by all transports.
 func NormalizePreview(mediaID string, durationMS, centerMS int64, mute bool, cfg WindowConfig) (PreviewSpec, error) {
 	window, err := Normalize(centerMS, durationMS, cfg)
 	if err != nil {

@@ -5,7 +5,7 @@ package realmedia
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
@@ -56,7 +56,7 @@ func TestProductionProcessMediaAndDerivedAssets(t *testing.T) {
 			Name string `json:"name"`
 		} `json:"document"`
 	}
-	if importResponse.StatusCode != http.StatusOK || json.NewDecoder(importResponse.Body).Decode(&imported) != nil || imported.Document.Name != "Real-media import" {
+	if importResponse.StatusCode != http.StatusOK || json.UnmarshalRead(importResponse.Body, &imported) != nil || imported.Document.Name != "Real-media import" {
 		body, _ := io.ReadAll(importResponse.Body)
 		importResponse.Body.Close()
 		t.Fatalf("POST project import status=%d body=%s response=%#v", importResponse.StatusCode, body, imported)
@@ -81,7 +81,7 @@ func TestProductionProcessMediaAndDerivedAssets(t *testing.T) {
 			ID string `json:"id"`
 		} `json:"items"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&tree) != nil || len(tree.Items) == 0 || tree.Items[0].ID != mediaID {
+	if resp.StatusCode != http.StatusOK || json.UnmarshalRead(resp.Body, &tree) != nil || len(tree.Items) == 0 || tree.Items[0].ID != mediaID {
 		resp.Body.Close()
 		t.Fatalf("media tree missing root or opaque item status=%d", resp.StatusCode)
 	}

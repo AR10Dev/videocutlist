@@ -3,7 +3,7 @@ package export
 import (
 	"archive/zip"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -47,8 +47,8 @@ const (
 
 type manifestOutput struct {
 	Name   string `json:"name"`
-	Device uint64 `json:"device,omitempty"`
-	Inode  uint64 `json:"inode,omitempty"`
+	Device uint64 `json:"device,omitzero"`
+	Inode  uint64 `json:"inode,omitzero"`
 }
 
 func (o manifestOutput) hasIdentity() bool {
@@ -284,8 +284,6 @@ func writeManifestFile(directory, jobID string, manifest artifactManifest) (stri
 	return name, nil
 }
 
-// WriteManifest records ownership before any publication. The manifest is
-// published atomically and contains only opaque owner metadata and basenames.
 func WriteManifest(directory, jobID, kind string, outputNames []string, expires time.Time, containers ...string) (string, error) {
 	container, err := validateManifestWrite(jobID, kind, outputNames, containers...)
 	if err != nil {
@@ -294,9 +292,6 @@ func WriteManifest(directory, jobID, kind string, outputNames []string, expires 
 	return writeManifestFile(directory, jobID, newManifest(jobID, kind, "", outputNames, nil, expires, container))
 }
 
-// WriteManifestWithOwners records the expected identity of each output before
-// descriptor-relative publication. A restart can therefore avoid deleting an
-// external file that won a concurrent name collision.
 func WriteManifestWithOwners(directory, jobID, kind string, outputNames, ownerPaths []string, expires time.Time, containers ...string) (string, error) {
 	container, err := validateManifestWrite(jobID, kind, outputNames, containers...)
 	if err != nil {
@@ -395,8 +390,7 @@ func removeManifestOutputs(manifestPath string, outputs []manifestOutput) (err e
 			err = errors.Join(err, fmt.Errorf("cancelled artifact %q is a directory", name))
 			continue
 		}
-		// Lstat plus Remove avoids following a replacement symlink and never
-		// recursively removes a directory.
+
 		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 			err = errors.Join(err, fmt.Errorf("remove cancelled artifact %q: %w", name, removeErr))
 		}
@@ -404,8 +398,6 @@ func removeManifestOutputs(manifestPath string, outputs []manifestOutput) (err e
 	return err
 }
 
-// Reconcile validates job-owned published outputs before ordinary job restart
-// recovery. Unfinished manifests and their exact listed outputs are removed.
 func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffprobePath string, destinations []Destination) error {
 	if jobs == nil {
 		return errors.New("job store is required")
@@ -500,8 +492,7 @@ func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffp
 				DestinationKind: manifest.Kind,
 				Verified:        true,
 			}
-			// Download classification requires exactly one of OutputName or
-			// OutputNames; recovered manifests may describe either shape.
+
 			if len(names) == 1 {
 				result.OutputName = names[0]
 			} else {
@@ -514,8 +505,7 @@ func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffp
 			if _, err := jobs.Succeed(ctx, manifest.JobID, string(resultJSON)); err != nil {
 				return fmt.Errorf("persist recovered export result: %w", err)
 			}
-			// Keep the manifest as restart evidence until expiry cleanup removes
-			// its owned outputs. A second restart must be able to re-adopt them.
+
 			return nil
 		})
 		if err != nil {
@@ -607,12 +597,6 @@ func validateManifestArchive(ctx context.Context, path string) error {
 	return nil
 }
 
-// adoptManifestOutputs registers valid outputs of an already-successful owner
-// so expiry cleanup owns them after a restart. The manifest remains durable
-// evidence until cleanup removes the owned outputs, allowing repeated restarts.
-// Media output validation is intentionally non-destructive when ffprobe is
-// unavailable; a successful durable publication must not be orphaned by a
-// transient validator failure.
 func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, manifest artifactManifest, ffprobePath string) error {
 	expires, err := time.Parse(time.RFC3339Nano, manifest.Expires)
 	if err != nil || expires.IsZero() && manifest.Kind != KindArchive {
@@ -642,9 +626,7 @@ func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, m
 				return cleanupManifest(path, manifest)
 			}
 			if err := VerifyArtifact(ctx, ffprobePath, output, container); err != nil {
-				// The output belongs to a durable successful job. Keep the
-				// manifest and file when ffprobe is unavailable or transiently
-				// unable to inspect it, so a later restart can retry adoption.
+
 				return nil
 			}
 		}
@@ -674,8 +656,6 @@ func manifestDestinationID(manifestPath string, manifest artifactManifest, desti
 	return ""
 }
 
-// VerifyArtifact performs the minimal independent FFprobe validation available
-// during restart; full source-aware validation already happened pre-publication.
 func VerifyArtifact(ctx context.Context, ffprobePath, path string, containers ...string) error {
 	if len(containers) > 1 {
 		return ErrOutputUnavailable
@@ -696,8 +676,7 @@ func VerifyArtifact(ctx context.Context, ffprobePath, path string, containers ..
 		return ErrOutputUnavailable
 	}
 	defer func() {
-		// Best effort: the artifact was already published, so a post-validation
-		// close failure must not turn a valid artifact into a failed result.
+
 		_ = file.Close()
 	}()
 	fileInfo, err := file.Stat()
@@ -731,8 +710,6 @@ func (s *ArtifactStore) Put(job string, values []Artifact) {
 	s.values[job] = slices.Clone(values)
 }
 
-// Remove rolls back published artifacts after a durable job transition fails;
-// cleanup evidence remains registered when removal cannot complete.
 func (s *ArtifactStore) Remove(job string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -774,7 +751,7 @@ func removeArtifactPath(path string) error {
 	if info.IsDir() {
 		return errors.New("artifact path is a directory")
 	}
-	// Lstat plus Remove never follows a replacement symlink.
+
 	return os.Remove(path)
 }
 func (s *ArtifactStore) Open(job string, position int, now time.Time) (io.ReadCloser, Artifact, error) {
@@ -788,8 +765,7 @@ func (s *ArtifactStore) Open(job string, position int, now time.Time) (io.ReadCl
 	if value.Kind != KindDownload || !value.Expires.After(now) {
 		return nil, Artifact{}, ErrOutputUnavailable
 	}
-	// Open first, then compare the descriptor identity with the current path.
-	// This avoids validating a pathname and reopening a potentially replaced file.
+
 	file, err := os.Open(value.Path)
 	if err != nil {
 		return nil, Artifact{}, ErrOutputUnavailable
@@ -819,7 +795,6 @@ func (s *ArtifactStore) Open(job string, position int, now time.Time) (io.ReadCl
 	return &trackedFile{File: file, done: func() { s.mu.Lock(); s.active[job]--; s.mu.Unlock() }}, value, nil
 }
 
-// Cleanup skips active streams; in-process tracking intentionally does not cover another process.
 func (s *ArtifactStore) Cleanup(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

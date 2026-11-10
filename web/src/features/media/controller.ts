@@ -89,7 +89,7 @@ export function createLibraryController(
     const { id } = get(scanIdentity);
     return id ? get(server.observeJob(id)) : AsyncResult.initial<Job, Error>();
   });
-  // Keep only cursor identities here; canonical pages remain in the generated resource graph.
+
   const pages = Atom.keepAlive(
     Atom.make((get) => {
       const current = get(navigation);
@@ -130,7 +130,7 @@ export function createLibraryController(
             Effect.sync(() => registry.mount(resource)),
             () => {
               registry.refresh(resource);
-              // SWR forwards refresh asynchronously; do not consume its previous failure.
+
               return AtomRegistry.toStream(registry, resource).pipe(
                 Stream.filter((result) => result !== previous),
                 Stream.take(1),
@@ -232,7 +232,7 @@ export function createLibraryController(
               new Error("Scan could not be cancelled. Try again.", { cause: Cause.squash(cause) }),
             );
           }),
-          // Interrupting the client request does not prove that the Go scan was cancelled.
+
           Effect.onInterrupt(() => Effect.sync(() => server.setJobLocallyCancelled(id, false))),
         );
       }),
@@ -292,8 +292,6 @@ export function createLibraryController(
     scanError: errorMessage(get(scan)),
   }));
 
-  // Native subscriptions belong to the workspace registry, not a Solid component/root.
-  // keepAlive preserves navigation, results and loaded-page ownership across view unsubscribe.
   const handleScan = (result: AsyncResult.AsyncResult<Job, Error>) => {
     const current = registry.get(scanIdentity);
     if (

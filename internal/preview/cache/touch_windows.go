@@ -11,10 +11,8 @@ import (
 
 var reopenCacheFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
 
-// TouchFile updates cache recency through the opened descriptor, never its path.
 func TouchFile(f *os.File) error {
-	// The read-only handle from OpenInRoot lacks FILE_WRITE_ATTRIBUTES.
-	// ReOpenFile grants that right on the same file, without resolving its path.
+
 	h, _, err := reopenCacheFile.Call(
 		f.Fd(),
 		uintptr(windows.FILE_WRITE_ATTRIBUTES),

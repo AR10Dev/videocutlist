@@ -6,18 +6,18 @@ import (
 
 	"videocutlist/internal/detection"
 	exporter "videocutlist/internal/export"
+	jobservice "videocutlist/internal/jobs"
 	jobs "videocutlist/internal/jobs/model"
 	librarymedia "videocutlist/internal/library/media"
 )
 
-// QueuedJobs executes durable requests after the scheduler claims them.
 type QueuedJobs struct {
 	Exports   exporter.QueuedExecutor
 	Scans     librarymedia.ScanExecutor
 	Detection detection.QueuedExecutor
 }
 
-func (q QueuedJobs) Run(ctx context.Context, job jobs.Job) error {
+func (q QueuedJobs) Run(ctx context.Context, job jobs.Job) jobservice.JobOutcome {
 	switch job.Kind {
 	case jobs.JobExport:
 		return q.Exports.Run(ctx, job)
@@ -26,6 +26,6 @@ func (q QueuedJobs) Run(ctx context.Context, job jobs.Job) error {
 	case jobs.JobDetect:
 		return q.Detection.Run(ctx, job)
 	default:
-		return errors.New("unsupported job kind")
+		return jobservice.JobOutcome{Err: errors.New("unsupported job kind")}
 	}
 }

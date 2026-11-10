@@ -1,10 +1,9 @@
-// Package store persists project documents in SQLite through database/sql.
 package store
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -110,9 +109,6 @@ FROM projects WHERE id = ?`, id)
 	return record, err
 }
 
-// Save creates at revision zero and otherwise conditionally increments revision.
-// The mutation and returned row share one transaction so a successful save can
-// never report another writer's revision or fail after the write committed.
 func (s *ProjectStore) Save(ctx context.Context, id string, expectedRevision int64, documentJSON string) (record ProjectRecord, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -130,8 +126,6 @@ func (s *ProjectStore) Save(ctx context.Context, id string, expectedRevision int
 	return record, tx.Commit()
 }
 
-// SaveTx persists a project mutation inside the supplied transaction without
-// committing it. The caller owns the transaction boundary.
 func (s *ProjectStore) SaveTx(ctx context.Context, tx *sql.Tx, id string, expectedRevision int64, documentJSON string) (record ProjectRecord, err error) {
 	if tx == nil || id == "" || expectedRevision < 0 {
 		return ProjectRecord{}, errors.New("project transaction, id, and revision are required")
@@ -169,7 +163,6 @@ WHERE id = ? AND revision = ?`, documentJSON, now, id, expectedRevision)
 	return s.getTx(tx, id)
 }
 
-// LookupCommand returns a previously committed project command receipt.
 func (s *ProjectStore) LookupCommand(ctx context.Context, command model.CommandAdmission) (ProjectRecord, bool, error) {
 	receipt, found, err := lookupCommandReceipt(ctx, s.db, command)
 	if err != nil || !found {
@@ -182,7 +175,6 @@ func (s *ProjectStore) LookupCommand(ctx context.Context, command model.CommandA
 	return record, true, err
 }
 
-// SaveCommand atomically saves a project revision and its durable command receipt.
 func (s *ProjectStore) SaveCommand(ctx context.Context, id string, expectedRevision int64, documentJSON string, command model.CommandAdmission) (record ProjectRecord, replayed bool, err error) {
 	if id == "" || command.Target != id {
 		return ProjectRecord{}, false, errors.New("project command target must match project ID")

@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -161,8 +161,7 @@ func startProcessWithEnv(t *testing.T, root string, overrides map[string]string)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build production process: %v\n%s", err, output)
 	}
-	// Port zero lets the kernel allocate and retain the listener atomically;
-	// reserving and then closing a port introduces a startup TOCTOU race.
+
 	port := "0"
 	mediaRoot := filepath.Join(root, "media")
 	if err := os.MkdirAll(mediaRoot, 0o755); err != nil {
@@ -230,7 +229,7 @@ func startProcessWithEnv(t *testing.T, root string, overrides map[string]string)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				// Dependency readiness does not imply the initial library scan is complete.
+
 				request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.base+"/api/v2/media/status", nil)
 				if err != nil {
 					t.Fatal(err)
@@ -241,10 +240,10 @@ func startProcessWithEnv(t *testing.T, root string, overrides map[string]string)
 					var library struct {
 						State string `json:"state"`
 					}
-					decodeErr := json.NewDecoder(status.Body).Decode(&library)
+					decodeErr := json.UnmarshalRead(status.Body, &library)
 					_ = status.Body.Close()
 					mediaState = fmt.Sprintf("HTTP %d, state %q", status.StatusCode, library.State)
-					// Auth-boundary tests deliberately deny library access.
+
 					if overrides["VIDEOCUTLIST_AUTH_MODE"] == "trusted_proxy" && status.StatusCode == http.StatusUnauthorized {
 						return p
 					}
@@ -325,7 +324,6 @@ func (p *process) request(t *testing.T, method, path string) *http.Response {
 	return p.requestBody(t, method, path, nil)
 }
 
-// requestCommand sends one intentional command with a fresh key; it never retries.
 func (p *process) requestCommand(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
 	key := freshIdempotencyKey(t)
@@ -369,7 +367,7 @@ func assertCommandProjectRevision(t *testing.T, response *http.Response, expecte
 	var command struct {
 		ProjectRevision int64 `json:"projectRevision"`
 	}
-	if err := json.NewDecoder(body).Decode(&command); err != nil || command.ProjectRevision != expected {
+	if err := json.UnmarshalRead(body, &command); err != nil || command.ProjectRevision != expected {
 		t.Fatalf("command project revision=%d, want %d (decode error %v)", command.ProjectRevision, expected, err)
 	}
 }
@@ -452,8 +450,7 @@ func findFFmpegChild(pid int) int {
 			return nested
 		}
 	}
-	// Workers can briefly reparent a child while starting it; confirm the
-	// process is still in this process tree before selecting it.
+
 	entries, _ := os.ReadDir("/proc")
 	for _, entry := range entries {
 		var child int

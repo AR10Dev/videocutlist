@@ -18,7 +18,6 @@ func (s *Server) listDestinations(w http.ResponseWriter, _ *http.Request, id str
 }
 
 func (s *Server) mediaStatus(w http.ResponseWriter, _ *http.Request, _ string) {
-	// The current response includes root diagnostics absent from generated LibraryStatus.
 	WriteJSON(w, http.StatusOK, s.config.Media.Status())
 }
 

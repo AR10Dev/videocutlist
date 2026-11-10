@@ -167,7 +167,6 @@ test("creates, downloads, and verifies selected real-media export scenarios", as
   await page.getByRole("button", { name: "Close project tools", exact: true }).click();
   await openExport(page);
 
-  // Selected/all items, separate cuts, automatic tracks, fast copy, MP4, naming, destination.
   await page.getByRole("radio", { name: "Selected videos" }).check();
   await page.getByRole("button", { name: "Select none" }).click();
   await expect(page.getByRole("button", { name: "Create clips" })).toBeDisabled();
@@ -241,7 +240,7 @@ test("downloads video-only merged MOV gaps with explicit tracks and precise enco
 test("downloads a probed merged MKV using hybrid smart cut", async ({ page }, testInfo) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Select sintel-trailer.mkv", exact: true }).click();
-  // Hybrid processing needs interior keyframes, not two-second copy-fallback spans.
+
   await addSegment(page, 1_000, 11_000);
   await addSegment(page, 13_000, 23_000, true);
   await saveProject(page);
@@ -257,7 +256,7 @@ test("downloads a probed merged MKV using hybrid smart cut", async ({ page }, te
     hybridBatch.locator(".export-job-card").getByRole("button", { name: "Download output 1" }),
     testInfo,
     "hybrid-smart-cut.mkv",
-    // Allow bounded splice/mux padding; precise mode above uses a tighter bound.
+
     { format: /matroska/, durationSeconds: 20, toleranceSeconds: 0.5, audio: true },
   );
 });

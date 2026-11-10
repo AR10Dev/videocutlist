@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -13,7 +13,6 @@ import (
 
 const jobRecordColumns = `id,batch_id,kind,COALESCE(project_id,''),COALESCE(project_item_id,''),COALESCE(proposal_id,''),COALESCE(credential_id,''),state,request_json,result_json,error_code,created_at,updated_at,revision`
 
-// JobStorage owns job SQL and transactional admission, claiming and recovery.
 type JobStorage struct {
 	db *sql.DB
 }

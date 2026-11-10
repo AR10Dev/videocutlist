@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"regexp"
 
@@ -12,7 +12,6 @@ import (
 	jobs "videocutlist/internal/jobs/model"
 )
 
-// ImportUseCase admits, reports, and cancels durable library scans.
 type ImportUseCase struct {
 	Configured  bool
 	Scheduler   *jobservice.Scheduler
@@ -119,7 +118,6 @@ func validScanJobError(code string) bool {
 	return validRootError(code) || code == "job_failed" || code == "interrupted_by_restart"
 }
 
-// ImportJobResult projects a durable job without exposing unsafe persisted details.
 func ImportJobResult(job jobs.Job) ImportJob {
 	out := ImportJob{ID: job.ID, State: string(job.State), Progress: 0}
 	if job.State == jobs.JobSucceeded {

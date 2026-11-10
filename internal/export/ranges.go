@@ -6,7 +6,6 @@ import (
 	"videocutlist/internal/projects/model"
 )
 
-// ResolveRanges freezes the exact included ranges for an export selection.
 func ResolveRanges(segments []model.Segment, selection string, duration int64) []model.Segment {
 	included := make([]model.Segment, 0, len(segments))
 	for _, segment := range segments {

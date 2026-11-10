@@ -1,8 +1,7 @@
 package httpapi
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"maps"
@@ -204,14 +203,5 @@ func decodeMCPRequest(r *http.Request, destination any) error {
 	if err != nil || len(body) > maxMCPCredentialBodyBytes {
 		return errors.New("invalid body")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(destination); err != nil {
-		return err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return errors.New("trailing JSON data")
-	}
-	return nil
+	return json.Unmarshal(body, destination, json.RejectUnknownMembers(true))
 }

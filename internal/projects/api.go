@@ -1,4 +1,3 @@
-// Package projects contains project and job use cases plus their consumer-owned ports.
 package projects
 
 import (
@@ -26,7 +25,6 @@ type Project struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// PreparedProject contains a validated new project and its canonical storage encoding.
 type PreparedProject struct {
 	Project      Project
 	DocumentJSON string
@@ -55,7 +53,7 @@ type ExportInput struct {
 type Batch struct {
 	BatchID         string     `json:"batchId"`
 	ProjectID       string     `json:"projectId,omitempty"`
-	ProjectRevision int64      `json:"projectRevision,omitempty"`
+	ProjectRevision int64      `json:"projectRevision,omitzero"`
 	State           string     `json:"state"`
 	Progress        float64    `json:"progress"`
 	Jobs            []view.Job `json:"jobs"`

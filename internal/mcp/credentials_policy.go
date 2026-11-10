@@ -8,27 +8,22 @@ import (
 	"unicode/utf8"
 )
 
-// HasPermission reports whether the credential has one explicit operation grant.
 func (c Credential) HasPermission(permission Permission) bool {
 	return slices.Contains(c.Permissions, permission)
 }
 
-// ActiveAt checks status at the supplied instant.
 func (c Credential) ActiveAt(now time.Time) bool {
 	return c.activeAt(now.UTC()) == nil
 }
 
-// AllowsMedia checks the media scope without consulting filesystem paths.
 func (c Credential) AllowsMedia(mediaID, rootID string) bool {
 	return c.MediaScope.allows(mediaID, rootID)
 }
 
-// AllowsProjectSummary checks project scope for list/summary operations.
 func (c Credential) AllowsProjectSummary(projectID string) bool {
 	return validSafeIdentifier(projectID) && c.ProjectScope.allows(projectID)
 }
 
-// AllowsProject requires every media item in a full project to be in scope.
 func (c Credential) AllowsProject(projectID string, media []MediaResource) bool {
 	if !c.AllowsProjectSummary(projectID) || len(media) == 0 {
 		return false
@@ -41,19 +36,14 @@ func (c Credential) AllowsProject(projectID string, media []MediaResource) bool 
 	return true
 }
 
-// AllowsCreateProject requires project-write, media-read, and authorized media.
 func (c Credential) AllowsCreateProject(media []MediaResource) bool {
 	return c.HasPermission(PermissionProjectsRead) && c.HasPermission(PermissionProjectsWrite) && c.allowsAllMedia(media)
 }
 
-// AllowsUnattendedExport reports whether this credential can bypass app approval
-// for an export; validation and all other limits still apply elsewhere.
 func (c Credential) AllowsUnattendedExport() bool {
 	return c.UnattendedExports && c.HasPermission(PermissionExportsRun)
 }
 
-// Allows evaluates one permission and all resource scope constraints. Job
-// ownership is intentionally checked by the job service, not inferred here.
 func (c Credential) Allows(permission Permission, resource Resource) bool {
 	if !c.HasPermission(permission) {
 		return false
@@ -293,7 +283,7 @@ func normalizeAuditInput(input AuditInput) (AuditInput, error) {
 	if !validIDList(input.ResourceIDs) {
 		return AuditInput{}, ErrAuditInvalid
 	}
-	// Preserve transport order so primary resource IDs remain first in audit records.
+
 	return input, nil
 }
 

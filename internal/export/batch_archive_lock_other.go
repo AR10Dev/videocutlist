@@ -8,8 +8,6 @@ import (
 	"os"
 )
 
-// A process-local mutex cannot protect a shared output directory. Platforms
-// without the publication lock must refuse to create a batch archive.
 func acquireBatchArchiveLock(context.Context, string) (func(), error) {
 	return nil, errors.Join(ErrOutputUnavailable, errors.New("batch archive publication requires a process-shared filesystem lock"))
 }

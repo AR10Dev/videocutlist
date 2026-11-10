@@ -86,7 +86,6 @@ export function createExportQueue(deps: {
   });
   const currentBatchResult = useAtomValue(() => currentBatchResultAtom);
   const displayedBatch = (get: Atom.AtomContext, snapshot: ObservedBatch): Batch =>
-    // SAFETY: Shared observation schema-validates this readonly UI projection.
     projectCancellation(snapshot, get(cancelledBatchIDsAtom), get(cancelledChildJobIDsAtom));
   const currentBatchAtom = Atom.make((get) => {
     const result = get(currentBatchResultAtom);
@@ -279,7 +278,7 @@ export function createExportQueue(deps: {
     if (!current) {
       const active = snapshots.find((snapshot) => {
         const observed = registry.get(observeBatchSnapshot(snapshot.batchId));
-        // SAFETY: Shared observation schema-validates the readonly snapshot.
+
         return AsyncResult.isSuccess(observed) && isBatchActive(observed.value);
       });
       if (active) setBatchId(active.batchId);
@@ -338,7 +337,7 @@ export function createExportQueue(deps: {
           const key = idempotencyKeyForAttempt(registry.get(identity), body, () =>
             globalThis.crypto.randomUUID(),
           );
-          // Record before sending: interruption cannot establish whether Go admitted the retry.
+
           registry.set(identity, { key, body });
           yield* Effect.gen(function* () {
             const response = yield* runGeneratedRequest(
@@ -399,7 +398,7 @@ export function createExportQueue(deps: {
   };
   const beginSubmission = () => {
     registry.update(childJobContextEpoch, (epoch) => epoch + 1);
-    // A new client attempt releases old cancellation requests, not server jobs.
+
     registry.update(cancellationEpoch, (epoch) => epoch + 1);
     registry.get(cancellationContext);
   };

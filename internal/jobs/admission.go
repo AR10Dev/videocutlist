@@ -7,7 +7,6 @@ import (
 	"videocutlist/internal/jobs/model"
 )
 
-// LookupCommand reads an accepted command without reserving a fresh key.
 func (s *Scheduler) LookupCommand(ctx context.Context, command model.CommandAdmission) (model.CommandAdmissionResult, bool, error) {
 	ctx, cancel := s.requestContext(ctx)
 	defer cancel()
@@ -17,8 +16,6 @@ func (s *Scheduler) LookupCommand(ctx context.Context, command model.CommandAdmi
 	return s.jobs.storage.LookupCommand(ctx, command)
 }
 
-// SubmitCommand atomically records a command identity and its jobs. The
-// idempotency namespace is the deployment-local command scope plus key.
 func (s *Scheduler) SubmitCommand(ctx context.Context, command model.CommandAdmission, jobs []model.Job) (model.CommandAdmissionResult, error) {
 	ctx, cancel := s.requestContext(ctx)
 	defer cancel()

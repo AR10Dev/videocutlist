@@ -87,9 +87,7 @@ export function Timeline() {
     if (target.kind !== "playhead") workspace.preview.pausePlayback();
     try {
       (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    } catch {
-      // Window-level pointer handlers keep dragging available when capture is unsupported.
-    }
+    } catch {}
     if (timeline && !globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches)
       animate(timeline, { scaleY: 0.985 }, { duration: 0.1 });
   };

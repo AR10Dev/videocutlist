@@ -136,7 +136,7 @@ export function createPreviewController(
               break;
             case "pause":
               write("playing", false);
-              // Replacing an MSE source pauses while readiness is zero, not a user pause.
+
               if (!player.ended && player.readyState >= 2) setPlaybackIntent(false);
               break;
             case "ready":
@@ -184,7 +184,7 @@ export function createPreviewController(
       });
     }),
   );
-  // Registry disposal owns the stream; player detach interrupts its native scope.
+
   const watchedPosition = () => dependencies.playheadMs();
   const orderedSegments = () => dependencies.segments().filter(segmentIncluded).slice();
   const playbackBounds = (item: Media) =>

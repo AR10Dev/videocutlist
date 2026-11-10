@@ -1,4 +1,3 @@
-// Package assets generates bounded timeline assets from descriptor-resolved media.
 package assets
 
 import (
@@ -7,7 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image/png"
@@ -42,8 +41,6 @@ type Service struct {
 	mu         sync.Mutex
 }
 
-// ValidateSource reopens the indexed source so callers cannot use a stale
-// catalog fingerprint for a conditional asset response or cache hit.
 func (s *Service) ValidateSource(ctx context.Context, mediaID string) error {
 	if s.Scanner == nil || s.Media == nil {
 		return errors.New("asset source validation is not configured")
@@ -176,7 +173,7 @@ func validatePNG(data []byte) error {
 	if err != nil {
 		return fmt.Errorf("invalid thumbnail PNG: %w", err)
 	}
-	// Bound decoded memory as well as compressed subprocess output.
+
 	if int64(config.Width)*int64(config.Height) > 16<<20 {
 		return errors.New("thumbnail PNG exceeds pixel limit")
 	}
@@ -270,8 +267,7 @@ func (s *Service) publish(ctx context.Context, key, ext string, b []byte) (err e
 	name := f.Name()
 	published := false
 	defer func() {
-		// Once renamed, the temporary name is gone; cleanup is best-effort and
-		// must not turn a successful atomic publish into an error.
+
 		if removeErr := os.Remove(name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) && !published {
 			err = errors.Join(err, fmt.Errorf("remove temporary asset: %w", removeErr))
 		}
@@ -351,7 +347,6 @@ func (s *Service) evictLocked() error {
 	return nil
 }
 
-// SetMaxBytes applies the per-artifact limit to subsequent reads and publishes.
 func (s *Service) SetMaxBytes(maxBytes int64) error {
 	if maxBytes < 1 {
 		return errors.New("asset cache limit must be positive")

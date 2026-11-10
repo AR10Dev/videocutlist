@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/oapi-codegen/nullable"
 	"videocutlist/internal/httpapi/transport"
 	librarymedia "videocutlist/internal/library/media"
 )
@@ -45,9 +44,9 @@ func mediaPageToTransport(page librarymedia.MediaPage) (transport.MediaPage, err
 	}
 	mapped := transport.MediaPage{Items: items}
 	if page.NextCursor == nil {
-		mapped.NextCursor = nullable.NewNullNullable[string]()
+		mapped.NextCursor = transport.NewNullNullable[string]()
 	} else {
-		mapped.NextCursor = nullable.NewNullableWithValue(*page.NextCursor)
+		mapped.NextCursor = transport.NewNullableWithValue(*page.NextCursor)
 	}
 	return mapped, nil
 }
@@ -66,9 +65,9 @@ func folderPageToTransport(page librarymedia.FolderPage) (transport.FolderPage, 
 	}
 	mapped := transport.FolderPage{Folders: folders, Items: items}
 	if page.NextCursor == nil {
-		mapped.NextCursor = nullable.NewNullNullable[string]()
+		mapped.NextCursor = transport.NewNullNullable[string]()
 	} else {
-		mapped.NextCursor = nullable.NewNullableWithValue(*page.NextCursor)
+		mapped.NextCursor = transport.NewNullableWithValue(*page.NextCursor)
 	}
 	return mapped, nil
 }
@@ -82,12 +81,12 @@ func importJobToTransport(job librarymedia.ImportJob) transport.ImportJob {
 	}
 	if len(job.RootResults) > 0 {
 		rootResults := make(map[string]struct {
-			ErrorCode *transport.ImportJobRootResultsErrorCode `json:"errorCode,omitempty"`
+			ErrorCode *transport.ImportJobRootResultsErrorCode `json:"errorCode,omitzero"`
 			State     transport.ImportJobRootResultsState      `json:"state"`
 		}, len(job.RootResults))
 		for alias, result := range job.RootResults {
 			mappedResult := struct {
-				ErrorCode *transport.ImportJobRootResultsErrorCode `json:"errorCode,omitempty"`
+				ErrorCode *transport.ImportJobRootResultsErrorCode `json:"errorCode,omitzero"`
 				State     transport.ImportJobRootResultsState      `json:"state"`
 			}{State: transport.ImportJobRootResultsState(result.State)}
 			if result.ErrorCode != "" {

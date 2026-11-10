@@ -7,7 +7,8 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -110,7 +111,7 @@ func MediaGrantTools(service *MediaGrantService) []Tool {
 		tools = append(tools, Tool{
 			Name: "create_preview_link", Description: "Create a short-lived link to an authorized bounded MP4 preview.",
 			Permission: PermissionPreviewsCreate, InputSchema: previewSchema(),
-			Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				args, err := previewArguments(raw)
 				if err != nil {
 					return Resource{}, err
@@ -118,7 +119,7 @@ func MediaGrantTools(service *MediaGrantService) []Tool {
 				item, err := service.media.Get(ctx.Request.Context(), args.MediaID)
 				return Resource{MediaID: item.ID, RootID: item.RootID}, err
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				return service.createPreviewGrant(ctx, raw)
 			},
 		})
@@ -128,7 +129,7 @@ func MediaGrantTools(service *MediaGrantService) []Tool {
 			Name: "create_export_download_link", Description: "Create a short-lived artifact-scoped link to an authorized completed export.",
 			Permission: PermissionExportsDownload, InputSchema: downloadSchema(),
 			Resource: ownedJobResource(service.proposals, service.jobs, true),
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				return service.createExportGrant(ctx, raw)
 			},
 		})
@@ -136,7 +137,7 @@ func MediaGrantTools(service *MediaGrantService) []Tool {
 	return tools
 }
 
-func (s *MediaGrantService) createPreviewGrant(ctx Context, raw json.RawMessage) (ToolResult, error) {
+func (s *MediaGrantService) createPreviewGrant(ctx Context, raw jsontext.Value) (ToolResult, error) {
 	args, err := previewArguments(raw)
 	if err != nil {
 		return ToolResult{}, err
@@ -194,7 +195,7 @@ func (s *MediaGrantService) createPreviewGrant(ctx Context, raw json.RawMessage)
 	}), nil
 }
 
-func (s *MediaGrantService) createExportGrant(ctx Context, raw json.RawMessage) (ToolResult, error) {
+func (s *MediaGrantService) createExportGrant(ctx Context, raw jsontext.Value) (ToolResult, error) {
 	job, err := authorizeOwnedJob(ctx, s.proposals, s.jobs, raw, PermissionExportsDownload, true)
 	if err != nil {
 		return ToolResult{}, err

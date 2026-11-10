@@ -2,7 +2,7 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"slices"
 	"strings"
@@ -24,61 +24,58 @@ const (
 	cutlistOpLimit     = 100
 )
 
-// ProjectToolService is the project service surface needed for MCP tools.
-// Creation is validated before storage atomically commits the project and grant.
 type ProjectToolService interface {
 	projects.ProjectService
 	projects.ProjectListService
 	PrepareCreate(context.Context, string, projects.ProjectInput, []librarymedia.Media) (projects.PreparedProject, error)
 }
 
-// ProjectTools provides scoped project inspection and revision-checked cutlist edits.
 func ProjectTools(projects ProjectToolService, media MediaReader, credentials *CredentialStore) []Tool {
 	return []Tool{
 		{
 			Name: "list_projects", Description: "List authorized project summaries by opaque ID.", Permission: PermissionProjectsRead,
 			InputSchema: projectListSchema(),
-			Resource:    func(Context, json.RawMessage) (Resource, error) { return Resource{ProjectSummary: true}, nil },
-			Call:        func(ctx Context, raw json.RawMessage) (ToolResult, error) { return listProjects(ctx, projects, raw) },
+			Resource:    func(Context, jsontext.Value) (Resource, error) { return Resource{ProjectSummary: true}, nil },
+			Call:        func(ctx Context, raw jsontext.Value) (ToolResult, error) { return listProjects(ctx, projects, raw) },
 		},
 		{
 			Name: "get_project", Description: "Get one authorized project including its cutlist and revision.", Permission: PermissionProjectsRead,
 			InputSchema: projectGetSchema(),
-			Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				return projectResource(ctx, projects, media, raw)
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				return getProject(ctx, projects, media, raw)
 			},
 		},
 		{
 			Name: "create_project", Description: "Create a project from authorized media.", Permission: PermissionProjectsWrite,
 			InputSchema: projectCreateSchema(),
-			Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				return createProjectResource(ctx, media, raw)
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				return createProject(ctx, projects, media, credentials, raw)
 			},
 		},
 		{
 			Name: "update_cutlist", Description: "Apply revision-checked segment add, adjust, remove, or reorder operations.", Permission: PermissionProjectsWrite,
 			InputSchema: cutlistUpdateSchema(),
-			Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				args, err := decodeCutlistArgs(raw)
 				if err != nil {
 					return Resource{}, err
 				}
 				return projectResourceByID(ctx, projects, media, args.ProjectID)
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				return updateCutlist(ctx, projects, media, raw)
 			},
 		},
 	}
 }
 
-func listProjects(ctx Context, service ProjectToolService, raw json.RawMessage) (ToolResult, error) {
+func listProjects(ctx Context, service ProjectToolService, raw jsontext.Value) (ToolResult, error) {
 	args := struct {
 		Cursor *string `json:"cursor"`
 		Limit  *int    `json:"limit"`
@@ -125,7 +122,7 @@ func listProjects(ctx Context, service ProjectToolService, raw json.RawMessage) 
 	return ToolResult{Content: []ToolContent{{Type: "text", Text: "Projects listed."}}, StructuredContent: result}, nil
 }
 
-func projectResource(ctx Context, service projects.ProjectService, media MediaReader, raw json.RawMessage) (Resource, error) {
+func projectResource(ctx Context, service projects.ProjectService, media MediaReader, raw jsontext.Value) (Resource, error) {
 	id, err := projectIDArgument(raw)
 	if err != nil {
 		return Resource{}, err
@@ -145,7 +142,7 @@ func projectResourceByID(ctx Context, service projects.ProjectService, media Med
 	return Resource{ProjectID: project.ID, ProjectMedia: resources}, nil
 }
 
-func getProject(ctx Context, service projects.ProjectService, media MediaReader, raw json.RawMessage) (ToolResult, error) {
+func getProject(ctx Context, service projects.ProjectService, media MediaReader, raw jsontext.Value) (ToolResult, error) {
 	id, err := projectIDArgument(raw)
 	if err != nil {
 		return ToolResult{}, err
@@ -164,7 +161,7 @@ func getProject(ctx Context, service projects.ProjectService, media MediaReader,
 	return ToolResult{Content: []ToolContent{{Type: "text", Text: "Project retrieved."}}, StructuredContent: projectResult(project)}, nil
 }
 
-func createProjectResource(ctx Context, media MediaReader, raw json.RawMessage) (Resource, error) {
+func createProjectResource(ctx Context, media MediaReader, raw jsontext.Value) (Resource, error) {
 	args, err := decodeCreateProjectArgs(raw)
 	if err != nil {
 		return Resource{}, err
@@ -180,7 +177,7 @@ func createProjectResource(ctx Context, media MediaReader, raw json.RawMessage) 
 	return Resource{ProjectMedia: resources}, nil
 }
 
-func createProject(ctx Context, service ProjectToolService, media MediaReader, credentials *CredentialStore, raw json.RawMessage) (ToolResult, error) {
+func createProject(ctx Context, service ProjectToolService, media MediaReader, credentials *CredentialStore, raw jsontext.Value) (ToolResult, error) {
 	args, err := decodeCreateProjectArgs(raw)
 	if err != nil {
 		return ToolResult{}, err
@@ -257,7 +254,7 @@ type projectCommandToolService interface {
 	SaveCommand(context.Context, string, projects.ProjectInput, jobmodel.CommandAdmission) (projects.Project, bool, error)
 }
 
-func updateCutlist(ctx Context, service projects.ProjectService, media MediaReader, raw json.RawMessage) (ToolResult, error) {
+func updateCutlist(ctx Context, service projects.ProjectService, media MediaReader, raw jsontext.Value) (ToolResult, error) {
 	args, err := decodeCutlistArgs(raw)
 	if err != nil {
 		return ToolResult{}, err
@@ -327,7 +324,7 @@ type createProjectArgs struct {
 	CommandKey string   `json:"commandKey"`
 }
 
-func decodeCreateProjectArgs(raw json.RawMessage) (createProjectArgs, error) {
+func decodeCreateProjectArgs(raw jsontext.Value) (createProjectArgs, error) {
 	var args createProjectArgs
 	if err := decodeToolArguments(raw, &args); err != nil || !validProjectName(args.Name) || len(args.MediaIDs) == 0 || len(args.MediaIDs) > projectMediaLimit || !validOptionalCommandKey(args.CommandKey) {
 		return createProjectArgs{}, ErrInvalidInput
@@ -361,7 +358,7 @@ type cutlistOperation struct {
 	SegmentIDs []string      `json:"segmentIds"`
 }
 
-func decodeCutlistArgs(raw json.RawMessage) (cutlistArgs, error) {
+func decodeCutlistArgs(raw jsontext.Value) (cutlistArgs, error) {
 	var args cutlistArgs
 	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || args.ExpectedRevision < 1 || len(args.Operations) == 0 || len(args.Operations) > cutlistOpLimit || !validOptionalCommandKey(args.CommandKey) {
 		return cutlistArgs{}, ErrInvalidInput
@@ -454,7 +451,7 @@ func projectMedia(ctx context.Context, project projects.Project, media MediaRead
 	return resources, nil
 }
 
-func projectIDArgument(raw json.RawMessage) (string, error) {
+func projectIDArgument(raw jsontext.Value) (string, error) {
 	var args struct {
 		ID string `json:"id"`
 	}

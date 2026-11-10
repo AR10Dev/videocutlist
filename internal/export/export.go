@@ -1,4 +1,3 @@
-// Package export creates stream-copy MKV exports from already-open originals.
 package export
 
 import (
@@ -22,7 +21,6 @@ const (
 	maxAllocatedFilenameBytes = 255
 )
 
-// MaxExportOutputs is the shared separate-export artifact bound.
 const MaxExportOutputs = exportpolicy.MaxOutputs
 
 var (
@@ -41,10 +39,8 @@ type Request struct {
 	FilenameTemplate string `json:"filenameTemplate,omitempty"`
 	JobID            string `json:"-"`
 
-	// These fields are populated only by the server-side media resolver. They
-	// keep original paths out of durable/API request documents.
-	SourceRoot      string `json:"-"` // Canonical configured media root.
-	SourceRelative  string `json:"-"` // Slash-normalized path below SourceRoot.
+	SourceRoot      string `json:"-"`
+	SourceRelative  string `json:"-"`
 	SourceName      string `json:"-"`
 	SourceSizeBytes int64  `json:"-"`
 	SourceMtimeNS   int64  `json:"-"`
@@ -87,7 +83,6 @@ type Capabilities struct {
 	Strategies []StrategyCapability `json:"strategies"`
 }
 
-// Result deliberately contains only an output name, never a filesystem path.
 type Result struct {
 	Container         string            `json:"container"`
 	OutputName        string            `json:"outputName,omitempty"`
@@ -106,7 +101,7 @@ type Result struct {
 type Service struct {
 	FFmpegPath   string
 	FFprobePath  string
-	OutputDir    string // backwards-compatible default download destination
+	OutputDir    string
 	Destinations []Destination
 	Artifacts    *ArtifactStore
 	Retention    time.Duration
@@ -262,8 +257,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	defer prepared.remove(temporaryName)
 	defer func() {
 		if !temporaryOutputClosed {
-			// Best effort: when this cleanup runs, the temporary file is not
-			// published, and a cleanup failure must not replace the primary error.
+
 			_ = temporaryOutput.Close()
 		}
 	}()
@@ -274,12 +268,11 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	}
 	defer prepared.removeAll(workDirName)
 	defer func() {
-		// Best effort: these descriptors only guard temporary work data, so
-		// cleanup cannot safely change a result after output publication.
+
 		_ = workRoot.Close()
 	}()
 	defer func() {
-		// Best effort: preserve the primary export error if this cleanup fails.
+
 		_ = workDirectory.Close()
 	}()
 

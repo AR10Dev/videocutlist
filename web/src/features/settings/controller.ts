@@ -99,7 +99,7 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
     notice: "",
     session: 0,
   }).pipe(Atom.keepAlive);
-  // Disclosure is deliberately separate from preferences and secret-free command outcomes.
+
   const disclosure = Atom.make("").pipe(Atom.keepAlive);
   const mcpValue = useAtomValue(() => mcp);
   const mcpSettings = () => mcpValue().data;
@@ -283,7 +283,7 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
               }),
             ),
           );
-          // Never retain the one-time secret in an atom result or registry cache.
+
           if (!disposed && action.session === registry.get(mcp).session)
             registry.update(mcpDraft, (current) => ({
               ...current,
@@ -311,7 +311,7 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
           break;
         }
       }
-      // A failed refresh must not turn a completed mutation into a retryable mutation.
+
       yield* get.setResult(mcpLoad, {}).pipe(Effect.catch(() => Effect.succeed(undefined)));
       if (!disposed && settingsOpen())
         registry.update(mcp, (current) => ({

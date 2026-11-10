@@ -43,8 +43,6 @@ type ProjectItemError struct {
 func (e *ProjectItemError) Error() string        { return "project item " + e.ItemID + ": " + e.Code }
 func (e *ProjectItemError) Is(target error) bool { return target == ErrInvalidProject }
 
-// SelectProjectItems validates an optional item-ID selection atomically and
-// returns matching items in their document order.
 func SelectProjectItems(document model.Document, itemIDs []string) ([]model.ProjectItem, error) {
 	if len(itemIDs) == 0 {
 		return slices.Clone(document.Items), nil
@@ -137,8 +135,6 @@ func (p ProjectUseCase) Get(ctx context.Context, id string) (Project, error) {
 	return Project{ID: id, Document: document, Revision: record.Revision, UpdatedAt: record.UpdatedAt}, nil
 }
 
-// PrepareCreate validates a new project against media already resolved by the
-// caller, before any transaction that combines project and authorization writes.
 func (p ProjectUseCase) PrepareCreate(ctx context.Context, id string, input ProjectInput, resolved []librarymedia.Media) (PreparedProject, error) {
 	if input.Revision != 0 {
 		return PreparedProject{}, store.ErrRevisionConflict

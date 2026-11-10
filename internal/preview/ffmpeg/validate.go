@@ -2,7 +2,7 @@ package ffmpeg
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -15,7 +15,6 @@ import (
 	"videocutlist/internal/processio"
 )
 
-// ValidateFile accepts only the software-preview fMP4 profile before cache publication.
 func ValidateFile(ctx context.Context, ffprobePath string, file *os.File) error {
 	if ffprobePath == "" {
 		ffprobePath = "ffprobe"

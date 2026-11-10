@@ -1,10 +1,9 @@
-// Package export owns batch archive preparation and publication.
 package export
 
 import (
 	"archive/zip"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -35,9 +34,6 @@ type batchArchiveOutput struct {
 	position int
 }
 
-// DownloadBatch prepares a verified ZIP from completed browser-download outputs.
-// A shared filesystem lock serializes archive publication across processes while
-// cancellation removes unpublished temporary files.
 func (e BatchArchiveService) DownloadBatch(ctx context.Context, batchID string) (io.ReadCloser, string, error) {
 	if e.Service.Artifacts == nil || e.Jobs == nil || e.Downloads == nil {
 		return nil, "", jobqueue.ErrJobNotFound
@@ -88,8 +84,7 @@ func (e BatchArchiveService) DownloadBatch(ctx context.Context, batchID string) 
 }
 
 func (e BatchArchiveService) downloadBatchWithLock(ctx context.Context, batchID, archiveRoot string, outputs []batchArchiveOutput, expires time.Time) (io.ReadCloser, string, error) {
-	// One lock inode per output directory avoids leaving a lock file for every
-	// batch. It must remain in place so waiting processes lock the same inode.
+
 	unlock, err := acquireBatchArchiveLock(ctx, filepath.Join(archiveRoot, ".videocutlist-batches.lock"))
 	if err != nil {
 		return nil, "", err
@@ -107,8 +102,6 @@ func (e BatchArchiveService) downloadBatchWithLock(ctx context.Context, batchID,
 	return e.prepareBatchArchive(ctx, batchID, archiveRoot, outputs, expires)
 }
 
-// A second process has its own in-memory artifact store. Reuse the durable,
-// owner-verified manifest instead of publishing a second archive for that batch.
 func (e BatchArchiveService) openPublishedBatchArchive(ctx context.Context, batchID, archiveRoot string, count int) (io.ReadCloser, string, bool, error) {
 	manifestPath := filepath.Join(archiveRoot, ".videocutlist-export-"+batchID+".json")
 	data, err := os.ReadFile(manifestPath)
@@ -179,7 +172,7 @@ func (e BatchArchiveService) prepareBatchArchive(ctx context.Context, batchID, a
 	temporaryPath := temporary.Name()
 	published := false
 	defer func() {
-		// Atomic rename removes the temporary name after publication.
+
 		if published {
 			return
 		}

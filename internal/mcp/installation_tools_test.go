@@ -3,7 +3,8 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -45,7 +46,7 @@ func TestInstallationToolRedactsLocalDiagnostics(t *testing.T) {
 		CacheDir: "/private/secret/cache", ExportDir: "/private/secret/exports",
 	}
 	tool := InstallationTools(identity, info)[0]
-	result, err := tool.Call(Context{Request: httptest.NewRequest("POST", "/mcp", nil)}, json.RawMessage(`{}`))
+	result, err := tool.Call(Context{Request: httptest.NewRequest("POST", "/mcp", nil)}, jsontext.Value(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestInstallationToolMasksIdentityStorageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := InstallationTools(identity, InstallationToolInfo{})[0]
-	_, err = tool.Call(Context{Request: httptest.NewRequest("POST", "/mcp", nil)}, json.RawMessage(`{}`))
+	_, err = tool.Call(Context{Request: httptest.NewRequest("POST", "/mcp", nil)}, jsontext.Value(`{}`))
 	if err == nil {
 		t.Fatal("expected storage error")
 	}
@@ -97,7 +98,7 @@ func TestInstallationToolRequiresExistingReadPermission(t *testing.T) {
 	}
 	tools := InstallationTools(identity, InstallationToolInfo{})
 	transport := &Transport{config: TransportConfig{Credentials: &CredentialStore{}, Tools: tools}}
-	_, rpcErr := transport.callTool(httptest.NewRequest("POST", "/mcp", nil), json.RawMessage(`{"name":"get_installation","arguments":{}}`), Credential{Permissions: []Permission{PermissionMediaRead}})
+	_, rpcErr := transport.callTool(httptest.NewRequest("POST", "/mcp", nil), jsontext.Value(`{"name":"get_installation","arguments":{}}`), Credential{Permissions: []Permission{PermissionMediaRead}})
 	if rpcErr == nil || rpcErr.Message != "Unknown or unauthorized tool" {
 		t.Fatalf("restricted call error = %v", rpcErr)
 	}
@@ -113,7 +114,7 @@ func TestInstallationToolInputAndSanitizers(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := InstallationTools(identity, InstallationToolInfo{Version: "/private/version"})[0]
-	if _, err := tool.Call(Context{Request: httptest.NewRequest("POST", "/mcp", nil)}, json.RawMessage(`{"path":"secret"}`)); !errors.Is(err, ErrInvalidInput) {
+	if _, err := tool.Call(Context{Request: httptest.NewRequest("POST", "/mcp", nil)}, jsontext.Value(`{"path":"secret"}`)); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("unexpected tool arguments: %v", err)
 	}
 	if got := safeExecutableVersion([]byte("ffmpeg version 7.1.2 Copyright"), "ffmpeg"); got != "7.1.2" {

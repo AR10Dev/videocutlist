@@ -1,4 +1,3 @@
-// Package interchange converts bounded, path-free cut lists to and from text formats.
 package interchange
 
 import (
@@ -85,8 +84,7 @@ func ParseChapters(data []byte, durationMS int64) ([]model.Segment, error) {
 		end := int64(0)
 		titleOffset := len(fields[0])
 		if len(fields) >= 4 && fields[1] == "-->" {
-			// Canonical form is: start --> end title. The explicit end preserves
-			// gaps and a final segment that ends before media duration.
+
 			end, err = ParseTimestamp(fields[2])
 			if err != nil {
 				return nil, errInvalid
