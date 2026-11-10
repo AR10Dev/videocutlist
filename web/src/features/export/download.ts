@@ -54,8 +54,8 @@ function downloadWorker(mediaRoot: URL): Effect.Effect<ServiceWorker, Error> {
         new Error("Downloads require a secure browser context (HTTPS or localhost)."),
       );
     const scriptUrl = new URL(
-      `${mediaRoot.pathname.slice(0, mediaRoot.pathname.lastIndexOf("/media/v2/"))}/download-sw.js`,
-      window.location.origin,
+      "download-sw.js",
+      new URL(import.meta.env.BASE_URL, window.location.origin),
     );
     scriptUrl.searchParams.set("mediaRoot", mediaRoot.href);
     const scope = `${scriptUrl.pathname.slice(0, scriptUrl.pathname.lastIndexOf("download-sw.js"))}download-stream/`;
@@ -143,12 +143,11 @@ function streamDownload(
         decodeURIComponent(mediaRoot.pathname) !== mediaRoot.pathname
       )
         return yield* Effect.fail(new Error("Could not determine the configured download root."));
-      const rootPath = mediaRoot.pathname.slice(0, -"media/v2/".length);
       const worker = yield* downloadWorker(mediaRoot);
       const fiberSignal = yield* Effect.abortSignal;
       const messages = yield* Queue.unbounded<DownloadMessage>();
       const id = crypto.randomUUID();
-      const downloadUrl = new URL(`${rootPath}download-stream/${id}`, window.location.origin).href;
+      const downloadUrl = new URL(`download-stream/${id}`, worker.scriptURL).href;
       let posted = false;
       let completed = false;
       const channel = yield* Effect.acquireRelease(
@@ -158,7 +157,9 @@ function streamDownload(
             if (posted && !completed) {
               try {
                 channel.port1.postMessage({ type: "cancel" });
-              } catch {}
+              } catch {
+                // The worker may have closed its port after completing or rejecting the transfer.
+              }
             }
             channel.port1.onmessage = null;
             channel.port1.onmessageerror = null;

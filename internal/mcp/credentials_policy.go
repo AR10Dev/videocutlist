@@ -68,7 +68,9 @@ func (c Credential) Allows(permission Permission, resource Resource) bool {
 			return c.AllowsCreateProject(resource.ProjectMedia)
 		}
 		return c.allowsProjectResource(resource)
-	case PermissionExportsPrepare, PermissionExportsRun, PermissionExportsDownload:
+	case PermissionExportsRun:
+		return resource.ExportProposalList || c.allowsExportResource(resource)
+	case PermissionExportsPrepare, PermissionExportsDownload:
 		return c.allowsExportResource(resource)
 	case PermissionJobsRead, PermissionJobsCancel:
 		if resource.ProjectID != "" {

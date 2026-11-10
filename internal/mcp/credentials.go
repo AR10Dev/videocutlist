@@ -137,11 +137,12 @@ type MediaResource struct {
 }
 
 type Resource struct {
-	MediaID        string
-	RootID         string
-	ProjectID      string
-	ProjectMedia   []MediaResource
-	ProjectSummary bool
+	MediaID            string
+	RootID             string
+	ProjectID          string
+	ProjectMedia       []MediaResource
+	ProjectSummary     bool
+	ExportProposalList bool
 }
 
 type AuditInput struct {

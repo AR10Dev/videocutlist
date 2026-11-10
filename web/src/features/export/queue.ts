@@ -1,6 +1,6 @@
 import { onCleanup, type Accessor } from "solid-js";
 import { useAtomValue } from "@effect/atom-solid";
-import { Cause, Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -188,14 +188,17 @@ export function createExportQueue(deps: {
                 ),
             ),
           );
-          if (current()) refreshBatches();
         }).pipe(
-          Effect.tapError((error) =>
+          Effect.onExit((exit) =>
             Effect.sync(() => {
-              if (!current()) return;
-              mark(false);
+              if (Exit.isFailure(exit)) {
+                mark(false);
+                if (current() && !Cause.hasInterrupts(exit.cause))
+                  setExportStatus(
+                    requestErrorMessage(Cause.squash(exit.cause), "Cancellation failed."),
+                  );
+              }
               refreshBatches();
-              setExportStatus(error.message);
             }),
           ),
         );
