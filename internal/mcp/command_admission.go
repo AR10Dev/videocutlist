@@ -16,6 +16,7 @@ func mcpCommandAdmission(key, credentialID, operation, target string, payload an
 	if !model.ValidCommandKey(key) || !validCredentialID(credentialID) || operation == "" || target == "" {
 		return model.CommandAdmission{}, ErrInvalidInput
 	}
+
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return model.CommandAdmission{}, ErrInvalidInput

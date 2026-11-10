@@ -3,10 +3,9 @@ package preview
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 )
 
-// TranscodeSpec is already normalized; runners must not reinterpret its window.
 type TranscodeSpec struct {
 	MediaID     string
 	SizeBytes   int64
@@ -22,7 +21,6 @@ type TranscodeSpec struct {
 	EncoderImpl string
 }
 
-// PreviewKey is the frozen v1 cache identity; it intentionally contains no path.
 func PreviewKey(spec TranscodeSpec) string {
 	payload := struct {
 		V     int `json:"v"`

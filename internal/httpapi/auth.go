@@ -12,7 +12,6 @@ import (
 
 var ErrUnauthenticated = errors.New("unauthenticated")
 
-// Authenticator is the deployment access gate; it never creates an application identity.
 type Authenticator interface {
 	Authenticate(*http.Request) error
 }

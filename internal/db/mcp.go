@@ -15,8 +15,6 @@ var (
 	ErrMCPCredentialInactive = errors.New("mcp credential is no longer active")
 )
 
-// MCPCredentialRecord is the database representation of an MCP credential.
-// Its JSON and verifier fields are storage data, not application responses.
 type MCPCredentialRecord struct {
 	ID                string
 	TokenIdentifier   string
@@ -33,13 +31,11 @@ type MCPCredentialRecord struct {
 	UpdatedAt         string
 }
 
-// MCPProjectScopeUpdate carries a proposed application-calculated project scope.
 type MCPProjectScopeUpdate struct {
 	ProjectScopeJSON string
 	Changed          bool
 }
 
-// MCPAuditRecord contains persisted MCP audit data, including encoded resource IDs.
 type MCPAuditRecord struct {
 	ID              int64
 	CredentialID    string
@@ -50,7 +46,6 @@ type MCPAuditRecord struct {
 	OccurredAt      string
 }
 
-// MCPProposalRecord contains the persisted proposal document and transition fields.
 type MCPProposalRecord struct {
 	ID                 string
 	CredentialID       string
@@ -66,19 +61,16 @@ type MCPProposalRecord struct {
 	CreatedAt          string
 }
 
-// MCPProposalPageEntry is an ordered cursor row for pending proposal selection.
 type MCPProposalPageEntry struct {
 	ID        string
 	CreatedAt string
 }
 
-// MCPStorage owns MCP credential, audit, proposal, and project-plus-grant SQL.
 type MCPStorage struct {
 	db       *sql.DB
 	projects *ProjectStore
 }
 
-// NewMCPStorage constructs MCP persistence over an already migrated database.
 func NewMCPStorage(db *sql.DB) (*MCPStorage, error) {
 	if db == nil {
 		return nil, errors.New("mcp database is required")
@@ -232,8 +224,6 @@ func (s *MCPStorage) CreateProjectAndGrant(ctx context.Context, project ProjectR
 	return created, credential, nil
 }
 
-// CreateProjectAndGrantCommand atomically creates a project, grants it to the
-// creating credential, and records the MCP command receipt.
 func (s *MCPStorage) CreateProjectAndGrantCommand(ctx context.Context, project ProjectRecord, credentialID, now string, command model.CommandAdmission, decide func(MCPCredentialRecord) (MCPProjectScopeUpdate, error)) (created ProjectRecord, credential MCPCredentialRecord, replayed bool, err error) {
 	if project.ID == "" || project.Revision != 0 || command.Target != credentialID || command.Scope != "mcp:"+credentialID+":create_project" || command.Kind != "create_project" {
 		return ProjectRecord{}, MCPCredentialRecord{}, false, errors.New("new project ID, zero revision, and create-project command are required")

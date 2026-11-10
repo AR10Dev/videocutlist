@@ -13,8 +13,6 @@ func atomicNoReplacePublicationSupported() bool {
 	return platformAtomicNoReplacePublicationSupported()
 }
 
-// PublishOpenedNoReplace atomically renames a validated temporary file between
-// opened directories without replacing an existing destination entry.
 func PublishOpenedNoReplace(sourceDirectory, destinationDirectory *os.File, tempName, outputName string) error {
 	if sourceDirectory == nil || destinationDirectory == nil {
 		return errors.New("publication directories are not open")

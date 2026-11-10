@@ -3,7 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 	"time"
@@ -17,12 +17,10 @@ const (
 	recoveryCursorLimit = 512
 )
 
-// RecoveryJobRepository exposes only bounded credential-owned recovery pages.
 type RecoveryJobRepository interface {
 	ListCredentialRecoveryJobs(context.Context, string, string, string, int) ([]jobqueue.Job, error)
 }
 
-// RecoveryTools provides bounded, credential-owned MCP recovery listings.
 func RecoveryTools(proposals *ProposalService, jobs RecoveryJobRepository) []Tool {
 	if proposals == nil || proposals.Credentials == nil || jobs == nil {
 		return nil
@@ -31,11 +29,11 @@ func RecoveryTools(proposals *ProposalService, jobs RecoveryJobRepository) []Too
 		{
 			Name: "list_jobs", Description: "List this credential's current-scope detection and export jobs.", Permission: PermissionJobsRead,
 			InputSchema: recoveryListSchema(),
-			Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				_, err := recoveryListArguments(raw, ctx.Credential.ID, "j_")
 				return Resource{}, err
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				args, err := recoveryListArguments(raw, ctx.Credential.ID, "j_")
 				if err != nil {
 					return ToolResult{}, err
@@ -46,11 +44,11 @@ func RecoveryTools(proposals *ProposalService, jobs RecoveryJobRepository) []Too
 		{
 			Name: "list_export_proposals", Description: "List this credential's current-scope pending export proposals, including their expiry times.", Permission: PermissionExportsRun,
 			InputSchema: recoveryListSchema(),
-			Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				_, err := recoveryListArguments(raw, ctx.Credential.ID, "ep_")
 				return Resource{}, err
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				args, err := recoveryListArguments(raw, ctx.Credential.ID, "ep_")
 				if err != nil {
 					return ToolResult{}, err
@@ -66,7 +64,7 @@ type recoveryListArgs struct {
 	Limit  int
 }
 
-func recoveryListArguments(raw json.RawMessage, credentialID, idPrefix string) (recoveryListArgs, error) {
+func recoveryListArguments(raw jsontext.Value, credentialID, idPrefix string) (recoveryListArgs, error) {
 	if !validCredentialID(credentialID) {
 		return recoveryListArgs{}, ErrInvalidInput
 	}

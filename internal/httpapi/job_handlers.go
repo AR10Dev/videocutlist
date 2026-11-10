@@ -1,9 +1,8 @@
-// Package httpapi implements HTTP transport handlers.
 package httpapi
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"

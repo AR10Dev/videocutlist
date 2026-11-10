@@ -1,4 +1,3 @@
-// Package catalog adapts the media index and store to library media contracts.
 package catalog
 
 import (
@@ -69,8 +68,6 @@ func (m MediaCatalog) RootStatuses() map[string]index.RootStatus {
 	return m.Scanner.RootStatuses()
 }
 
-// Preview validates the current source identity before deriving a spec so a
-// changed file can never satisfy an older cache key (hit or miss).
 func (m MediaCatalog) Preview(ctx context.Context, request previewdomain.PreviewSpec) (previewdomain.TranscodeSpec, error) {
 	file, item, err := m.Scanner.Open(ctx, m.Store, request.MediaID)
 	if err != nil {

@@ -4,7 +4,7 @@ VideoCutList is a self-hosted web application for organizing video media, review
 
 ## Quick start (local source)
 
-Requirements: Go 1.26 or newer, Node.js 26.7.0, pnpm 10.34.5, FFmpeg, and FFprobe. From the repository root, install and build the frontend before starting the server:
+Requirements: Go 1.27.3 or newer, Node.js 26.11.1, pnpm 12.18.0, FFmpeg, and FFprobe. From the repository root, install and build the frontend before starting the server:
 
 ```sh
 pnpm --dir web install --frozen-lockfile

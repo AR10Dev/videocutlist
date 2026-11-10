@@ -1,10 +1,9 @@
-// Package store persists media index records in SQLite through database/sql.
 package store
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -24,7 +23,6 @@ func NewMediaStore(db *sql.DB) (*MediaStore, error) {
 	return &MediaStore{db: db}, nil
 }
 
-// Sync makes a successful root scan authoritative: absent rows become unavailable.
 func (s *MediaStore) Sync(ctx context.Context, alias string, records []index.Record) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -87,8 +85,6 @@ ON CONFLICT(id) DO UPDATE SET
 	return tx.Commit()
 }
 
-// RemoveRoots atomically makes records from removed roots unavailable without
-// exposing filesystem paths or deleting historical opaque IDs.
 func (s *MediaStore) RemoveRoots(ctx context.Context, aliases []string) (err error) {
 	if len(aliases) == 0 {
 		return nil
@@ -114,8 +110,6 @@ func (s *MediaStore) RemoveRoots(ctx context.Context, aliases []string) (err err
 	return tx.Commit()
 }
 
-// ReconcileRoots hides indexed media whose root aliases are absent from the
-// effective deployment configuration, including when no roots are configured.
 func (s *MediaStore) ReconcileRoots(ctx context.Context, configured map[string]string) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT root_alias FROM media WHERE available = 1`)
 	if err != nil {
@@ -151,8 +145,6 @@ func (s *MediaStore) Get(ctx context.Context, id string) (index.Record, error) {
 	return record, err
 }
 
-// Browse returns direct children of an opaque virtual folder. Paths stay inside
-// this package and are never serialized.
 func (s *MediaStore) Browse(ctx context.Context, folderID, cursor string, limit int) (folders []index.Folder, items []index.Media, next string, err error) {
 	if limit <= 0 {
 		limit = 100

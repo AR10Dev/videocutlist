@@ -1,11 +1,9 @@
 /.claude/
 
-# Local agent tooling
 /.agents/
 /.pi-lens.json
 /skills-lock.json
 
-# Local agent and review worktrees
 .worktrees/
 /pi-worktree-*/
 /review-*/
@@ -13,13 +11,11 @@
 .scratch/
 .cache/
 
-# Local Beads ticketing system and credential/runtime storage
 /.beads/
 /.beads.gate.lock
 /.beads-credential-key
 /.dolt/
 
-# Build output and dependency caches (including nested frontend assets)
 dist/
 node_modules/
 .pnpm-store/
@@ -34,7 +30,6 @@ coverage/
 /videocutlist
 /videocutlist.exe
 
-# Local environment credentials; keep example configuration versioned
 .env
 .env.*
 *.env
@@ -42,7 +37,6 @@ coverage/
 !.env.*.example
 !*.env.example
 
-# Local SQLite runtime data and sidecars
 *.db
 *.db-journal
 *.db-shm
@@ -56,21 +50,17 @@ coverage/
 *.sqlite3-shm
 *.sqlite3-wal
 
-# Local logs and incomplete generated files
 *.log
 *.tmp
 *.partial
 
-# Devenv
 .devenv*
 devenv.local.nix
 devenv.local.yaml
 .direnv/
 
-# Opt-in natural-media fixture (downloaded, never committed)
 test/fixtures/real-media/
 
-# Local Compose credentials, persistent state, outputs, and mounted originals
 /deployments/containers/videocutlist.env
 /deployments/containers/data/
 /deployments/containers/cache/

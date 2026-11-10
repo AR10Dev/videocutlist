@@ -3,7 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	detectiondomain "videocutlist/internal/detection"
@@ -16,7 +16,6 @@ import (
 
 const maxPreviewBase64Bytes = 512 << 10
 
-// PreviewDetectionTools exposes bounded, scoped preview generation and detection.
 func PreviewDetectionTools(media MediaReader, preview interface {
 	Start(context.Context, previewdomain.PreviewSpec) (previewdomain.PreviewResult, error)
 }, detection interface {
@@ -26,10 +25,10 @@ func PreviewDetectionTools(media MediaReader, preview interface {
 		return nil
 	}
 	return []Tool{
-		{Name: "create_preview", Description: "Create a bounded MP4 preview for authorized media.", Permission: PermissionPreviewsCreate, InputSchema: previewSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "create_preview", Description: "Create a bounded MP4 preview for authorized media.", Permission: PermissionPreviewsCreate, InputSchema: previewSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			item, err := previewMedia(ctx, media, raw)
 			return Resource{MediaID: item.ID, RootID: item.RootID}, err
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			args, err := previewArguments(raw)
 			if err != nil {
 				return ToolResult{}, err
@@ -53,7 +52,7 @@ func PreviewDetectionTools(media MediaReader, preview interface {
 			}
 			return toolData("Preview created.", map[string]any{"mimeType": "video/mp4", "data": base64.StdEncoding.EncodeToString(data), "startMs": result.StartMS, "durationMs": result.DurationMS, "offsetMs": result.OffsetMS}), nil
 		}},
-		{Name: "start_detection", Description: "Start authorized pause, black-frame, or scene-change detection and return candidates only.", Permission: PermissionDetectionRun, InputSchema: detectionSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "start_detection", Description: "Start authorized pause, black-frame, or scene-change detection and return candidates only.", Permission: PermissionDetectionRun, InputSchema: detectionSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			args, err := detectionArguments(raw)
 			if err != nil {
 				return Resource{}, err
@@ -68,7 +67,7 @@ func PreviewDetectionTools(media MediaReader, preview interface {
 			}
 			resource.MediaID, resource.RootID = item.ID, item.RootID
 			return resource, nil
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			args, err := detectionArguments(raw)
 			if err != nil {
 				return ToolResult{}, err
@@ -104,8 +103,8 @@ type previewArgs struct {
 	Mute     bool   `json:"mute"`
 }
 
-func previewArguments(raw json.RawMessage) (previewArgs, error) {
-	// Pointers distinguish omitted/null required fields from explicit 0/false.
+func previewArguments(raw jsontext.Value) (previewArgs, error) {
+
 	var input struct {
 		MediaID  string `json:"mediaId"`
 		CenterMS *int64 `json:"centerMs"`
@@ -123,7 +122,7 @@ func previewArguments(raw json.RawMessage) (previewArgs, error) {
 	return args, nil
 }
 
-func previewMedia(ctx Context, media MediaReader, raw json.RawMessage) (librarymedia.Media, error) {
+func previewMedia(ctx Context, media MediaReader, raw jsontext.Value) (librarymedia.Media, error) {
 	args, err := previewArguments(raw)
 	if err != nil {
 		return librarymedia.Media{}, err
@@ -143,7 +142,7 @@ type detectionArgs struct {
 	CommandKey      string              `json:"commandKey"`
 }
 
-func detectionArguments(raw json.RawMessage) (detectionArgs, error) {
+func detectionArguments(raw jsontext.Value) (detectionArgs, error) {
 	var args detectionArgs
 	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || !validSafeIdentifier(args.ProjectItemID) || args.MediaID == "" || !validMediaCursor(args.MediaID) || args.ProjectRevision < 1 || !validOptionalCommandKey(args.CommandKey) || detectiondomain.ValidateRequest(detectiondomain.Request{MediaID: args.MediaID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold}) != nil {
 		return detectionArgs{}, ErrInvalidInput

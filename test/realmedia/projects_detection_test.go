@@ -4,7 +4,7 @@ package realmedia
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"reflect"
@@ -15,8 +15,9 @@ import (
 
 type realMediaPage struct {
 	Items []struct {
-		ID, ETag   string
-		DurationMS int64 `json:"durationMs"`
+		ID         string `json:"id"`
+		ETag       string `json:"etag"`
+		DurationMS int64  `json:"durationMs"`
 	} `json:"items"`
 }
 
@@ -26,15 +27,20 @@ type realProject struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	Name          string `json:"name"`
 	Items         []struct {
-		ID       string                           `json:"id"`
-		MediaID  string                           `json:"mediaId"`
-		Segments []struct{ StartMS, EndMS int64 } `json:"segments"`
+		ID       string `json:"id"`
+		MediaID  string `json:"mediaId"`
+		Segments []struct {
+			StartMS int64 `json:"startMs"`
+			EndMS   int64 `json:"endMs"`
+		} `json:"segments"`
 	} `json:"items"`
 }
 
 type realJob struct {
-	ID, State, Kind string
-	Candidates      []struct {
+	ID         string `json:"id"`
+	State      string `json:"state"`
+	Kind       string `json:"kind"`
+	Candidates []struct {
 		ID              string `json:"id"`
 		MediaID         string `json:"mediaId"`
 		ProjectID       string `json:"projectId"`
@@ -55,7 +61,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	}
 	m := media.Items[0]
 	projectID := "p_real-media-project"
-	itemID := "i_" + "real-media-item-00000000" // 24-character opaque item ID
+	itemID := "i_" + "real-media-item-00000000"
 	payload := map[string]any{"revision": 0, "schemaVersion": 2, "name": "Real trailer", "items": []any{map[string]any{
 		"id": itemID, "mediaId": m.ID, "segments": []any{map[string]any{"startMs": 1000, "endMs": 3000, "label": "opening"}, map[string]any{"startMs": 5000, "endMs": 7000, "label": "second"}},
 	}}}
@@ -91,13 +97,13 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	var job realJob
 	response := p.requestCommand(t, http.MethodPost, "/api/v2/projects/"+projectID+"/detections", request)
 	assertCommandProjectRevision(t, response, project.Revision)
-	if response.StatusCode != http.StatusAccepted || json.NewDecoder(response.Body).Decode(&job) != nil {
+	if response.StatusCode != http.StatusAccepted || json.UnmarshalRead(response.Body, &job) != nil {
 		response.Body.Close()
 		t.Fatalf("black detection submission status=%d", response.StatusCode)
 	}
 	response.Body.Close()
 	waitFor(t, 45*time.Second, func() bool {
-		p.jsonNoFail(t, http.MethodGet, "/api/v2/jobs/"+job.ID, nil, http.StatusOK, &job)
+		p.json(t, http.MethodGet, "/api/v2/jobs/"+job.ID, nil, http.StatusOK, &job)
 		return job.State == "succeeded"
 	})
 	for _, candidate := range job.Candidates {
@@ -112,13 +118,13 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	var cancelled realJob
 	response = p.requestCommand(t, http.MethodPost, "/api/v2/projects/"+projectID+"/detections", cancelRequest)
 	assertCommandProjectRevision(t, response, project.Revision)
-	if response.StatusCode != http.StatusAccepted || json.NewDecoder(response.Body).Decode(&cancelled) != nil {
+	if response.StatusCode != http.StatusAccepted || json.UnmarshalRead(response.Body, &cancelled) != nil {
 		response.Body.Close()
 		t.Fatalf("cancellation detection submission status=%d", response.StatusCode)
 	}
 	response.Body.Close()
 	waitFor(t, 10*time.Second, func() bool {
-		p.jsonNoFail(t, http.MethodGet, "/api/v2/jobs/"+cancelled.ID, nil, http.StatusOK, &cancelled)
+		p.json(t, http.MethodGet, "/api/v2/jobs/"+cancelled.ID, nil, http.StatusOK, &cancelled)
 		return cancelled.State == "running"
 	})
 	ffmpegPID := ffmpegDescendant(t, p)
@@ -131,7 +137,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	_ = syscall.Kill(ffmpegPID, syscall.SIGCONT)
 	waitPIDExit(t, ffmpegPID)
 	waitFor(t, 45*time.Second, func() bool {
-		p.jsonNoFail(t, http.MethodGet, "/api/v2/jobs/"+cancelled.ID, nil, http.StatusOK, &cancelled)
+		p.json(t, http.MethodGet, "/api/v2/jobs/"+cancelled.ID, nil, http.StatusOK, &cancelled)
 		return cancelled.State == "cancelled"
 	})
 	badDetection := map[string]any{"mediaId": m.ID, "projectItemId": itemID, "projectRevision": project.Revision, "kind": "scene", "sourceFingerprint": "stale"}
@@ -143,7 +149,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 			RequestID string `json:"requestId"`
 		} `json:"error"`
 	}
-	if response.StatusCode != http.StatusConflict || json.NewDecoder(response.Body).Decode(&staleError) != nil || staleError.Error.Code != "stale_project" || staleError.Error.RequestID == "" || response.Header.Get("X-Request-ID") != staleError.Error.RequestID {
+	if response.StatusCode != http.StatusConflict || json.UnmarshalRead(response.Body, &staleError) != nil || staleError.Error.Code != "stale_project" || staleError.Error.RequestID == "" || response.Header.Get("X-Request-ID") != staleError.Error.RequestID {
 		response.Body.Close()
 		t.Fatalf("stale detection response status=%d error=%+v", response.StatusCode, staleError.Error)
 	}
@@ -173,10 +179,6 @@ func (p *process) raw(t *testing.T, method, path string, body []byte) *http.Resp
 }
 func (p *process) json(t *testing.T, method, path string, value any, status int, out any) {
 	t.Helper()
-	p.jsonNoFail(t, method, path, value, status, out)
-}
-func (p *process) jsonNoFail(t *testing.T, method, path string, value any, status int, out any) {
-	t.Helper()
 	var body []byte
 	if value != nil {
 		var err error
@@ -192,7 +194,7 @@ func (p *process) jsonNoFail(t *testing.T, method, path string, value any, statu
 		t.Fatalf("%s %s status=%d want=%d: %s", method, path, resp.StatusCode, status, data)
 	}
 	if out != nil && resp.StatusCode == http.StatusOK || out != nil && resp.StatusCode == http.StatusAccepted {
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		if err := json.UnmarshalRead(resp.Body, out); err != nil {
 			t.Fatal(err)
 		}
 	}

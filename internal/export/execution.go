@@ -2,7 +2,7 @@ package export
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -19,13 +19,12 @@ import (
 	settingsmodel "videocutlist/internal/settings/model"
 )
 
-// ExportSnapshot is the immutable, safe request stored for one batch child.
 type ExportSnapshot struct {
 	ProjectRevision int64                          `json:"projectRevision"`
 	MediaLabel      string                         `json:"mediaLabel"`
 	Item            model.ProjectItem              `json:"item"`
 	Source          SourceSnapshot                 `json:"source"`
-	RuntimeSettings *settingsmodel.RuntimeSettings `json:"runtimeSettings,omitempty"`
+	RuntimeSettings *settingsmodel.RuntimeSettings `json:"runtimeSettings,omitzero"`
 }
 
 type SourceSnapshot struct {
@@ -36,7 +35,6 @@ type SourceSnapshot struct {
 	DurationMS int64  `json:"durationMs"`
 }
 
-// Executor owns export preflight, source execution, and artifact downloads.
 type Executor struct {
 	Jobs     *jobs.JobsStore
 	Scanner  *index.Scanner
@@ -45,12 +43,10 @@ type Executor struct {
 	Settings *settingsmodel.RuntimeSettingsState
 }
 
-// ExportDownloadService opens one completed browser-download artifact.
 type ExportDownloadService interface {
 	Download(context.Context, string, int) (io.ReadCloser, string, error)
 }
 
-// Capabilities reports which export strategies support the resolved media source.
 func (e Executor) Capabilities(ctx context.Context, mediaID string) (capabilities Capabilities, err error) {
 	if e.Scanner == nil || e.Media == nil {
 		return Capabilities{}, errors.New("export capability media dependencies are required")
@@ -88,8 +84,6 @@ func (e Executor) Capabilities(ctx context.Context, mediaID string) (capabilitie
 	return Capabilities{Strategies: []StrategyCapability{{Strategy: "hybrid_smart_cut", Supported: len(reasons) == 0, Reasons: reasons}}}, nil
 }
 
-// PreflightItems validates export requirements for project-selected immutable items.
-// A nil override uses each item's persisted export options.
 func (e Executor) PreflightItems(ctx context.Context, items []model.ProjectItem, override *model.ExportOptions) (PreflightResult, error) {
 	if e.Scanner == nil || e.Media == nil {
 		return PreflightResult{}, errors.New("preflight media dependencies are required")
@@ -160,7 +154,6 @@ func (e Executor) service() Service {
 	return service
 }
 
-// Download opens an output only when its durable job result and artifact state permit it.
 func (e Executor) Download(ctx context.Context, jobID string, position int) (io.ReadCloser, string, error) {
 	if e.Service.Artifacts == nil || e.Jobs == nil {
 		return nil, "", jobqueue.ErrJobNotFound
@@ -220,7 +213,6 @@ func safeArtifactName(name string) bool {
 	return true
 }
 
-// RunSnapshot validates the resolved source identity before execution and JSON persistence.
 func (e Executor) RunSnapshot(ctx context.Context, id string, snapshot ExportSnapshot) (resultJSON string, err error) {
 	if e.Scanner == nil || e.Media == nil {
 		return "", errors.New("export source dependencies are required")
@@ -238,14 +230,11 @@ func (e Executor) RunSnapshot(ctx context.Context, id string, snapshot ExportSna
 	item.ExportOptions = item.ExportOptions.WithExportDefaults()
 	document := model.Document{SchemaVersion: model.ProjectSchemaVersion, Name: "Batch export", Items: []model.ProjectItem{item}}
 	options := item.ExportOptions
-	result, err := service.Run(ctx, file, document, Request{
-		Mode: options.Mode, Selection: options.Selection,
-		StreamIndexes: slices.Clone(options.StreamIndexes), CutStrategy: options.CutStrategy,
-		Container: options.Container, DestinationID: options.DestinationID,
-		FilenameTemplate: options.FilenameTemplate, JobID: id,
-		SourceRoot: location.RootPath, SourceRelative: location.RelativePath, SourceName: media.Name,
-		SourceSizeBytes: media.SizeBytes, SourceMtimeNS: media.MtimeNS,
-	})
+	request := requestForOptions(options)
+	request.JobID = id
+	request.SourceRoot, request.SourceRelative, request.SourceName = location.RootPath, location.RelativePath, media.Name
+	request.SourceSizeBytes, request.SourceMtimeNS = media.SizeBytes, media.MtimeNS
+	result, err := service.Run(ctx, file, document, request)
 	if err != nil {
 		return "", err
 	}

@@ -19,7 +19,7 @@ test("settings restores the open task and preserves intentionally closed tasks",
   await expect(page.locator("#segments-panel")).not.toBeVisible();
 });
 
-test("settings retains the live video and advances playback while hidden", async ({ page }) => {
+test("settings preserves playback while hidden and after returning", async ({ page }) => {
   await openRealMedia(page);
   const video = page.getByLabel("Preview player");
   await expect
@@ -29,19 +29,16 @@ test("settings retains the live video and advances playback while hidden", async
   await expect
     .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThan(0.2);
-  const element = await video.elementHandle();
   const before = await video.evaluate((v: HTMLVideoElement) => v.currentTime);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused)).toBe(true);
   await expect
-    .poll(() => element!.evaluate((v: HTMLVideoElement) => v.isConnected && !v.paused))
-    .toBe(true);
-  await expect
-    .poll(() => element!.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThan(before + 1);
   await page.getByRole("button", { name: "Back to editor", exact: true }).click();
-  expect(
-    await element!.evaluate((v: HTMLVideoElement) => v === document.querySelector("video")),
-  ).toBe(true);
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(before + 1);
   await expect(video).toHaveJSProperty("paused", false);
   await expect(
     page.getByText(

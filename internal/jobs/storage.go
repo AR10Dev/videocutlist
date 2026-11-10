@@ -8,8 +8,6 @@ import (
 	"videocutlist/internal/jobs/model"
 )
 
-// Persistence exposes cohesive durable job operations to the application scheduler.
-// Implementations own all SQL and transactional integrity.
 type Persistence interface {
 	CreateJob(context.Context, model.Job) (model.Job, error)
 	GetJob(context.Context, string) (model.Job, error)
@@ -28,7 +26,6 @@ type Persistence interface {
 	ActiveBatchMembers(context.Context, string) ([]string, error)
 }
 
-// JobsStore applies domain transition and batch-projection rules over durable storage.
 type JobsStore struct {
 	storage Persistence
 }

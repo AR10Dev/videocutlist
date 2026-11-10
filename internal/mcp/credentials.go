@@ -1,13 +1,10 @@
-// Package mcp contains the credential and authorization domain used by the
-// Streamable HTTP adapter. Deployment authentication remains the administrative
-// boundary; these credentials are scoped assistant credentials only.
 package mcp
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +28,6 @@ const (
 	tokenSecretBytes      = 32
 	credentialTokenPrefix = "vcl_"
 
-	// MaxAuditEntriesPerCredential bounds retained assistant activity history.
 	MaxAuditEntriesPerCredential = 1000
 )
 
@@ -50,7 +46,6 @@ var (
 	ErrInvalidInput                  = errors.New("invalid mcp input")
 )
 
-// Permission is an operation granted to a scoped credential.
 type Permission string
 
 const (
@@ -79,10 +74,8 @@ var knownPermissions = []Permission{
 	PermissionExportsDownload,
 }
 
-// KnownPermissions returns the complete grant inventory in display order.
 func KnownPermissions() []Permission { return slices.Clone(knownPermissions) }
 
-// MediaScopeKind identifies which media a credential can reference.
 type MediaScopeKind string
 
 const (
@@ -91,15 +84,12 @@ const (
 	MediaScopeMedia MediaScopeKind = "media"
 )
 
-// MediaScope contains only configured root IDs or opaque media IDs. It never
-// stores a filesystem path.
 type MediaScope struct {
 	Kind     MediaScopeKind `json:"kind"`
 	RootIDs  []string       `json:"rootIds,omitempty"`
 	MediaIDs []string       `json:"mediaIds,omitempty"`
 }
 
-// ProjectScopeKind identifies which projects a credential can reference.
 type ProjectScopeKind string
 
 const (
@@ -107,14 +97,11 @@ const (
 	ProjectScopeSelected ProjectScopeKind = "projects"
 )
 
-// ProjectScope contains only opaque project IDs.
 type ProjectScope struct {
 	Kind       ProjectScopeKind `json:"kind"`
 	ProjectIDs []string         `json:"projectIds,omitempty"`
 }
 
-// Credential is the safe, non-secret representation used by administrators and
-// the authorization layer. The token verifier is deliberately not a field here.
 type Credential struct {
 	ID                string       `json:"id"`
 	TokenIdentifier   string       `json:"tokenIdentifier"`
@@ -122,15 +109,13 @@ type Credential struct {
 	Permissions       []Permission `json:"permissions"`
 	MediaScope        MediaScope   `json:"mediaScope"`
 	ProjectScope      ProjectScope `json:"projectScope"`
-	ExpiresAt         *time.Time   `json:"expiresAt,omitempty"`
-	RevokedAt         *time.Time   `json:"revokedAt,omitempty"`
+	ExpiresAt         *time.Time   `json:"expiresAt,omitzero"`
+	RevokedAt         *time.Time   `json:"revokedAt,omitzero"`
 	UnattendedExports bool         `json:"unattendedExports"`
 	CreatedAt         time.Time    `json:"createdAt"`
-	LastUsedAt        *time.Time   `json:"lastUsedAt,omitempty"`
+	LastUsedAt        *time.Time   `json:"lastUsedAt,omitzero"`
 }
 
-// CredentialInput is the administrator-approved data used to create a
-// credential. ExpiresAt must be set unless AllowNonExpiring is explicitly true.
 type CredentialInput struct {
 	Name              string
 	Permissions       []Permission
@@ -141,21 +126,16 @@ type CredentialInput struct {
 	UnattendedExports bool
 }
 
-// CreatedCredential contains the one-time plaintext bearer secret. The store
-// never returns this secret again after Create returns.
 type CreatedCredential struct {
 	Credential
 	Secret string `json:"secret"`
 }
 
-// MediaResource is the authorization view of an indexed media item.
 type MediaResource struct {
 	ID     string
 	RootID string
 }
 
-// Resource identifies opaque resources involved in one operation. A project
-// operation must provide every project media item unless ProjectSummary is true.
 type Resource struct {
 	MediaID        string
 	RootID         string
@@ -164,8 +144,6 @@ type Resource struct {
 	ProjectSummary bool
 }
 
-// AuditInput is intentionally limited to operation names, outcomes, opaque
-// resource IDs, and an optional opaque job ID. It cannot carry paths or content.
 type AuditInput struct {
 	Operation   string
 	Outcome     string
@@ -173,7 +151,6 @@ type AuditInput struct {
 	JobID       string
 }
 
-// AuditEntry is a bounded, safe activity record.
 type AuditEntry struct {
 	ID           int64     `json:"id"`
 	CredentialID string    `json:"credentialId"`
@@ -184,8 +161,6 @@ type AuditEntry struct {
 	OccurredAt   time.Time `json:"occurredAt"`
 }
 
-// CredentialRepository persists credentials and bounded audit history. Grant
-// callbacks apply MCP policy and receive no SQL handle.
 type CredentialRepository interface {
 	CreateCredential(context.Context, store.MCPCredentialRecord) error
 	GetCredential(context.Context, string) (store.MCPCredentialRecord, error)
@@ -199,7 +174,6 @@ type CredentialRepository interface {
 	ListAudit(context.Context, string, int64, int) ([]store.MCPAuditRecord, error)
 }
 
-// CredentialStore applies credential and authorization policy over a repository.
 type CredentialStore struct {
 	repository CredentialRepository
 	now        func() time.Time
@@ -209,7 +183,6 @@ func NewCredentialStore(repository CredentialRepository) (*CredentialStore, erro
 	return NewCredentialStoreWithClock(repository, time.Now)
 }
 
-// NewCredentialStoreWithClock uses an injected clock for deterministic expiry tests.
 func NewCredentialStoreWithClock(repository CredentialRepository, now func() time.Time) (*CredentialStore, error) {
 	if repository == nil {
 		return nil, errors.New("mcp credential repository is required")
@@ -220,9 +193,6 @@ func NewCredentialStoreWithClock(repository CredentialRepository, now func() tim
 	return &CredentialStore{repository: repository, now: now}, nil
 }
 
-// Create generates a high-entropy bearer token and persists only its SHA-256
-// verifier plus a non-secret lookup identifier. The token has 256 bits of
-// randomness, so this verifier is not used for password-like low-entropy input.
 func (s *CredentialStore) Create(ctx context.Context, input CredentialInput) (CreatedCredential, error) {
 	normalized, err := normalizeCredentialInput(input, s.currentTime())
 	if err != nil {
@@ -276,8 +246,6 @@ func (s *CredentialStore) Create(ctx context.Context, input CredentialInput) (Cr
 	return CreatedCredential{Credential: credential, Secret: secret}, nil
 }
 
-// Get returns safe credential metadata, including revoked and expired records
-// for administrative status views.
 func (s *CredentialStore) Get(ctx context.Context, id string) (Credential, error) {
 	if !validCredentialID(id) {
 		return Credential{}, ErrCredentialNotFound
@@ -289,7 +257,6 @@ func (s *CredentialStore) Get(ctx context.Context, id string) (Credential, error
 	return cloneCredential(record.Credential), nil
 }
 
-// GetActive rechecks revocation and expiry for a session invocation.
 func (s *CredentialStore) GetActive(ctx context.Context, id string) (Credential, error) {
 	credential, err := s.Get(ctx, id)
 	if err != nil {
@@ -301,8 +268,6 @@ func (s *CredentialStore) GetActive(ctx context.Context, id string) (Credential,
 	return credential, nil
 }
 
-// List returns bounded safe metadata in opaque-ID order. A non-empty cursor is
-// exclusive and must be a credential ID returned by an earlier page.
 func (s *CredentialStore) List(ctx context.Context, cursor string, limit int) ([]Credential, *string, error) {
 	if cursor != "" && !validCredentialID(cursor) {
 		return nil, nil, ErrCredentialNotFound
@@ -327,8 +292,6 @@ func (s *CredentialStore) List(ctx context.Context, cursor string, limit int) ([
 	return credentials, nil, nil
 }
 
-// GrantProject adds one newly created project to a selected scope without
-// changing the credential's media scope. An all-project scope needs no change.
 func (s *CredentialStore) GrantProject(ctx context.Context, credentialID, projectID string) (Credential, error) {
 	if !validCredentialID(credentialID) || !validSafeIdentifier(projectID) {
 		return Credential{}, ErrCredentialNotFound
@@ -440,7 +403,6 @@ func (s *CredentialStore) projectGrant(storageRecord store.MCPCredentialRecord, 
 	return store.MCPProjectScopeUpdate{ProjectScopeJSON: string(scope), Changed: true}, nil
 }
 
-// Revoke marks a credential revoked. It is idempotent and cannot be reversed.
 func (s *CredentialStore) Revoke(ctx context.Context, id string) (Credential, error) {
 	if !validCredentialID(id) {
 		return Credential{}, ErrCredentialNotFound
@@ -459,8 +421,6 @@ func (s *CredentialStore) Revoke(ctx context.Context, id string) (Credential, er
 	return cloneCredential(record.Credential), nil
 }
 
-// RecordAudit appends a bounded safe audit entry. It does not accept arbitrary
-// details, paths, token material, or conversational content.
 func (s *CredentialStore) RecordAudit(ctx context.Context, credentialID string, input AuditInput) (AuditEntry, error) {
 	if !validCredentialID(credentialID) {
 		return AuditEntry{}, ErrCredentialNotFound
@@ -491,12 +451,10 @@ func (s *CredentialStore) RecordAudit(ctx context.Context, credentialID string, 
 	return auditEntryFromStorageRecord(record)
 }
 
-// ListAudit returns the newest bounded audit entries for a credential.
 func (s *CredentialStore) ListAudit(ctx context.Context, credentialID string, limit int) ([]AuditEntry, error) {
 	return s.ListAuditBefore(ctx, credentialID, 0, limit)
 }
 
-// ListAuditBefore returns entries older than beforeID when beforeID is nonzero.
 func (s *CredentialStore) ListAuditBefore(ctx context.Context, credentialID string, beforeID int64, limit int) ([]AuditEntry, error) {
 	if !validCredentialID(credentialID) || beforeID < 0 {
 		return nil, ErrCredentialNotFound

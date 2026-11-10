@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/oapi-codegen/nullable"
 	"videocutlist/internal/httpapi/transport"
 	"videocutlist/internal/projects"
 	"videocutlist/internal/projects/model"
@@ -13,9 +12,9 @@ import (
 func writeProjectPageJSON(writer http.ResponseWriter, requestID string, page projects.ProjectPage) {
 	mapped := transport.ProjectPage{Items: mapProjectSummaries(page.Items)}
 	if page.NextCursor == nil {
-		mapped.NextCursor = nullable.NewNullNullable[string]()
+		mapped.NextCursor = transport.NewNullNullable[string]()
 	} else {
-		mapped.NextCursor = nullable.NewNullableWithValue(*page.NextCursor)
+		mapped.NextCursor = transport.NewNullableWithValue(*page.NextCursor)
 	}
 	for i, summary := range page.Items {
 		revision, ok := projectRevisionToTransport(summary.Revision)
@@ -39,10 +38,9 @@ func mapProjectSummaries(items []projects.ProjectSummary) []transport.ProjectSum
 	return mapped
 }
 
-// projectItemResponse shadows only exportOptions so the legacy zero value remains omitted.
 type projectItemResponse struct {
 	transport.ProjectItem
-	ExportOptions *transport.ProjectExportOptions `json:"exportOptions,omitempty"`
+	ExportOptions *transport.ProjectExportOptions `json:"exportOptions,omitzero"`
 }
 
 type projectResponse struct {

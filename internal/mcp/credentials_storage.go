@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -169,16 +169,7 @@ func auditEntryFromStorageRecord(record store.MCPAuditRecord) (AuditEntry, error
 }
 
 func decodeJSON(raw string, destination any) error {
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(destination); err != nil {
-		return err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return errors.New("trailing JSON data")
-	}
-	return nil
+	return json.Unmarshal([]byte(raw), destination, json.RejectUnknownMembers(true))
 }
 
 func validCredentialName(value string) bool {

@@ -8,9 +8,9 @@ DATA_DIR ?= .cache/videocutlist
 
 .PHONY: build check clean clean-deps clean-all generate-go-api web-install e2e format lint run smoke test test-unit test-podman test-real-media
 
-# Regenerate Go transport types from the shared OpenAPI source.
 generate-go-api:
 	$(GO) tool oapi-codegen -config api/oapi-codegen.yaml api/api.openapi.yaml
+	$(GO) run ./cmd/jsonv2gen internal/httpapi/transport/openapi.gen.go
 
 build:
 	$(PNPM) --dir web run build
@@ -18,7 +18,6 @@ build:
 	cp -a web/dist internal/web/webassets/dist
 	$(GO) build -tags embed_frontend -o videocutlist ./cmd/videocutlist
 
-# Remove reproducible output only; preserve dependencies and application data.
 clean:
 	rm -rf -- web/dist internal/web/webassets/dist \
 		web/test-results web/playwright-report web/blob-report \
@@ -26,11 +25,9 @@ clean:
 		web/node_modules/.vite web/node_modules/.vite-temp node_modules/.vite
 	rm -f -- videocutlist videocutlist.exe *.test *.tsbuildinfo web/*.tsbuildinfo
 
-# Reinstall with make web-install after removing repository-local dependencies.
 clean-deps: clean
 	rm -rf -- node_modules web/node_modules .pnpm-store
 
-# Run only with development servers/tests stopped. Never remove application data.
 clean-all: clean-deps
 	rm -rf -- .devenv .direnv test/fixtures/real-media \
 		.cache/real-ui .cache/real-ui.* .cache/ui-repro .cache/ui-repro-vite.log
@@ -67,7 +64,6 @@ test: test-unit e2e
 
 test-unit:
 	$(GO) test $(GO_PACKAGES)
-	$(PNPM) --dir web run test:lint
 
 test-podman:
 	./scripts/deploy-podman-local.sh --smoke-test

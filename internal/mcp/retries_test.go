@@ -3,7 +3,8 @@ package mcp
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -117,7 +118,7 @@ func (f *retryFixture) open() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.scheduler, err = jobservice.NewScheduler(f.jobs, jobservice.SchedulerConfig{QueueCapacity: 16, WorkerLimit: 1}, func(context.Context, jobmodel.Job) error { return nil })
+	f.scheduler, err = jobservice.NewScheduler(f.jobs, jobservice.SchedulerConfig{QueueCapacity: 16, WorkerLimit: 1}, func(context.Context, jobmodel.Job) jobservice.JobOutcome { return jobservice.JobOutcome{} })
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -184,14 +185,58 @@ func callRetryTool(credential Credential, tool Tool, raw string) (ToolResult, er
 		return ToolResult{}, errors.New("tool is not configured")
 	}
 	ctx := Context{Request: httptest.NewRequest("POST", "/mcp", nil), Credential: credential}
-	resource, err := tool.Resource(ctx, json.RawMessage(raw))
+	resource, err := tool.Resource(ctx, jsontext.Value(raw))
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if !credential.Allows(tool.Permission, resource) {
 		return ToolResult{}, ErrResourceDenied
 	}
-	return tool.Call(ctx, json.RawMessage(raw))
+	return tool.Call(ctx, jsontext.Value(raw))
+}
+
+func concurrentRetryID(t *testing.T, credential Credential, tool Tool, arguments, resource string) string {
+	t.Helper()
+	const calls = 6
+	ids := make(chan string, calls)
+	errs := make(chan error, calls)
+	var wg sync.WaitGroup
+	for range calls {
+		wg.Go(func() {
+			result, err := callRetryTool(credential, tool, arguments)
+			if err != nil {
+				errs <- err
+				return
+			}
+			id, ok := result.StructuredContent["id"].(string)
+			if !ok || id == "" {
+				errs <- fmt.Errorf("result has no id: %#v", result.StructuredContent)
+				return
+			}
+			ids <- id
+		})
+	}
+	wg.Wait()
+	close(ids)
+	close(errs)
+	var failures []error
+	for err := range errs {
+		failures = append(failures, err)
+	}
+	if err := errors.Join(failures...); err != nil {
+		t.Fatalf("concurrent %s retries: %v", resource, err)
+	}
+	var id string
+	for got := range ids {
+		if id != "" && id != got {
+			t.Fatalf("concurrent retries created different %s IDs: %q and %q", resource, id, got)
+		}
+		id = got
+	}
+	if id == "" {
+		t.Fatalf("concurrent retries returned no %s ID", resource)
+	}
+	return id
 }
 
 func retryProjectID(t *testing.T, result ToolResult) string {
@@ -270,36 +315,8 @@ func TestMCPCreateProjectCommandConcurrentRestartMismatchAndIsolation(t *testing
 	f := newRetryFixture(t)
 	tool := retryTool(f.projectTools, "create_project")
 	arguments := createProjectArguments("same-key", "Concurrent project")
-	const workers = 6
-	ids := make(chan string, workers)
-	errs := make(chan error, workers)
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			result, err := callRetryTool(f.credential, tool, arguments)
-			if err != nil {
-				errs <- err
-				return
-			}
-			ids <- result.StructuredContent["id"].(string)
-		}()
-	}
-	wg.Wait()
-	close(ids)
-	close(errs)
-	for err := range errs {
-		t.Fatal(err)
-	}
-	var projectID string
-	for id := range ids {
-		if projectID != "" && projectID != id {
-			t.Fatalf("concurrent retries created different projects: %q and %q", projectID, id)
-		}
-		projectID = id
-	}
-	if projectID == "" || f.projectCount() != 1 || f.receiptCount() != 1 {
+	projectID := concurrentRetryID(t, f.credential, tool, arguments, "project")
+	if f.projectCount() != 1 || f.receiptCount() != 1 {
 		t.Fatalf("project=%q projects=%d receipts=%d", projectID, f.projectCount(), f.receiptCount())
 	}
 
@@ -488,35 +505,7 @@ func TestMCPStartDetectionCommandConcurrentRestartOwnershipAndScope(t *testing.T
 	projectID, itemID := createRetryProject(t, f)
 	tool := retryTool(f.detectTools, "start_detection")
 	arguments := fmt.Sprintf(`{"projectId":%q,"projectItemId":%q,"mediaId":%q,"projectRevision":1,"kind":"scene","commandKey":"detect-key"}`, projectID, itemID, retryMediaID)
-	const workers = 6
-	ids := make(chan string, workers)
-	errs := make(chan error, workers)
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			result, err := callRetryTool(f.credential, tool, arguments)
-			if err != nil {
-				errs <- err
-				return
-			}
-			ids <- result.StructuredContent["id"].(string)
-		}()
-	}
-	wg.Wait()
-	close(ids)
-	close(errs)
-	for err := range errs {
-		t.Fatal(err)
-	}
-	var jobID string
-	for id := range ids {
-		if jobID != "" && jobID != id {
-			t.Fatalf("concurrent retries created different jobs: %q and %q", jobID, id)
-		}
-		jobID = id
-	}
+	jobID := concurrentRetryID(t, f.credential, tool, arguments, "job")
 	if f.jobCount() != 1 {
 		t.Fatalf("concurrent retries created %d jobs", f.jobCount())
 	}
@@ -528,7 +517,6 @@ func TestMCPStartDetectionCommandConcurrentRestartOwnershipAndScope(t *testing.T
 		t.Fatalf("MCP detection ownership lost: got %q want %q", job.CredentialID, f.credential.ID)
 	}
 
-	// A committed job remains replayable after a later project revision, but only while its item/media remain owned.
 	current, err := f.project.Get(t.Context(), projectID)
 	if err != nil {
 		t.Fatal(err)

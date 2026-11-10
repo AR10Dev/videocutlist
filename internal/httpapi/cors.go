@@ -36,21 +36,14 @@ var mcpCORSPolicy = corsPolicy{
 	exposedHeaders: mcpExposedHeaders,
 }
 
-// CORS permits only configured exact origins. It handles valid preflights
-// without reaching downstream authentication or application handlers.
 func CORS(allowedOrigins []string, next http.Handler) http.Handler {
 	return cors(allowedOrigins, next, restCORSPolicy)
 }
 
-// MCPCORS applies the MCP Streamable HTTP CORS policy. MCP clients need
-// protocol and session headers that are deliberately not accepted by REST.
 func MCPCORS(allowedOrigins []string, next http.Handler) http.Handler {
 	return cors(allowedOrigins, next, mcpCORSPolicy)
 }
 
-// HostGuard rejects DNS-rebound authorities even when the browser sends no
-// Origin header. Call it after TrustedProxy so the forwarded authority has
-// already been checked against the transport peer.
 func HostGuard(listenPort int, publicBaseURL string, next http.Handler) http.Handler {
 	allowed := map[string]struct{}{}
 	if listenPort > 0 {
@@ -83,8 +76,7 @@ func HostGuard(listenPort int, publicBaseURL string, next http.Handler) http.Han
 		return false
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A loopback client can forge forwarded headers under the default proxy
-		// trust setting; validating the raw Host as well prevents that bypass.
+
 		if !permitted(r.Host, r) {
 			rejectOrigin(w, r)
 			return
@@ -152,7 +144,7 @@ func rejectOrigin(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusForbidden, "origin_forbidden", "Request origin is not allowed.", id)
 		return
 	}
-	// MCP retains its transport protocol; it never receives a REST envelope.
+
 	w.WriteHeader(http.StatusForbidden)
 }
 

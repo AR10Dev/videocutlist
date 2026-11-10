@@ -64,7 +64,7 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
         get,
       ): ReturnType<typeof preflightRequest> => {
         if (get(preflightKey) !== request.key) return Effect.interrupt;
-        // Function atoms read once; observe the key to interrupt, never replay, a mutation.
+
         get.subscribe(preflightKey, (key) => {
           if (key !== request.key) registry.set(preflightCommand, Atom.Interrupt);
         });
@@ -78,7 +78,7 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
       intent.mode !== "automatic" && intent.key === get(preflightKey)
         ? get(preflightCommand)
         : get(automaticPreflight);
-    // Native results retain previous successes during refresh; obsolete checks must not render.
+
     return result.waiting
       ? AsyncResult.initial<ExportPreflight | undefined, unknown>(true)
       : result;
@@ -101,7 +101,7 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
   };
   const suspendAutomaticPreflight = () => {
     registry.set(preflightIntent, { mode: "submission" });
-    // Evaluate the dependency change now, releasing the old mutation before a fresh check.
+
     registry.get(automaticPreflight);
     registry.set(preflightCommand, Atom.Reset);
   };

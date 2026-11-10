@@ -13,7 +13,6 @@ interface SnapshotFrame {
 
 class RetryableSnapshotError extends Error {}
 
-/** Decode SSE frames across arbitrary UTF-8 chunk and line boundaries. */
 function readFrames(body: ReadableStream<Uint8Array>): Stream.Stream<SnapshotFrame, Error> {
   return Stream.suspend(() => {
     const decoder = new TextDecoder();
@@ -27,11 +26,11 @@ function readFrames(body: ReadableStream<Uint8Array>): Stream.Stream<SnapshotFra
     return Stream.fromReadableStream({
       evaluate: () => body,
       onError: (cause) => new RetryableSnapshotError("Snapshot connection failed.", { cause }),
-      // Release before the response scope cancels the source, including a pending read.
+
       releaseLockOnEnd: true,
     }).pipe(
       Stream.map((chunk) => decoder.decode(chunk, { stream: true })),
-      // Flush UTF-8 and dispatch the final unterminated event only on normal EOF.
+
       Stream.concat(Stream.suspend(() => Stream.make(decoder.decode() + "\n\n"))),
       Stream.flatMap((text) => {
         const error = parser.feed(text);
@@ -43,7 +42,6 @@ function readFrames(body: ReadableStream<Uint8Array>): Stream.Stream<SnapshotFra
   });
 }
 
-/** Observe safe job/batch snapshots; closing this stream only releases its request and reader. */
 export function observeSnapshots<A extends { readonly state: string }, I>(
   api: ApiClient,
   path: string,
@@ -67,7 +65,7 @@ export function observeSnapshots<A extends { readonly state: string }, I>(
             try: async (signal) => {
               const requestSignal = AbortSignal.any([signal, controller.signal]);
               const response = await api.request(path, { headers, signal: requestSignal });
-              // A native/test transport can resolve after interruption; release its late body.
+
               if (requestSignal.aborted) {
                 await response.body?.cancel().catch(() => undefined);
                 throw new DOMException("Observation closed.", "AbortError");
@@ -88,7 +86,6 @@ export function observeSnapshots<A extends { readonly state: string }, I>(
         if (!response.body)
           return yield* Effect.fail(new Error("The snapshot stream response had no body."));
 
-        // Stream.retry resets on output: this marker resets even an empty successful connection.
         return Stream.make(undefined).pipe(
           Stream.concat(
             readFrames(response.body).pipe(

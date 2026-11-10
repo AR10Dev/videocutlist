@@ -1,4 +1,3 @@
-// Package contextio provides cancellation-aware I/O.
 package contextio
 
 import (
@@ -6,7 +5,6 @@ import (
 	"io"
 )
 
-// NewReader checks cancellation before each read; it cannot interrupt a read in progress.
 func NewReader(ctx context.Context, reader io.Reader) io.Reader {
 	return contextReader{ctx: ctx, reader: reader}
 }

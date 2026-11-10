@@ -9,7 +9,6 @@ const (
 	DefaultGridMS   = int64(500)
 )
 
-// WindowConfig controls preview geometry in integer milliseconds.
 type WindowConfig struct {
 	BeforeMS int64
 	AfterMS  int64
@@ -17,20 +16,16 @@ type WindowConfig struct {
 	GridMS   int64
 }
 
-// DefaultWindowConfig is the frozen software preview default.
 func DefaultWindowConfig() WindowConfig {
 	return WindowConfig{BeforeMS: DefaultBeforeMS, AfterMS: DefaultAfterMS, MaxMS: DefaultMaxMS, GridMS: DefaultGridMS}
 }
 
-// Window is the normalized source range and exact selected offset within it.
 type Window struct {
 	StartMS    int64
 	DurationMS int64
 	OffsetMS   int64
 }
 
-// Normalize clamps the selection, grids its cache center, and shifts at media
-// boundaries without moving the selected timestamp outside the returned range.
 func Normalize(centerMS, mediaDurationMS int64, cfg WindowConfig) (Window, error) {
 	if mediaDurationMS < 0 {
 		return Window{}, fmt.Errorf("media duration must be non-negative")
@@ -59,10 +54,10 @@ func Normalize(centerMS, mediaDurationMS int64, cfg WindowConfig) (Window, error
 	if start > mediaDurationMS-duration {
 		start = mediaDurationMS - duration
 	}
-	// The exact click is retained even when its cache bucket starts earlier.
+
 	offset := centerMS - start
 	if offset < 0 {
-		// This only happens if a far-away bucket was shifted at the start edge.
+
 		start = centerMS
 		offset = 0
 	}

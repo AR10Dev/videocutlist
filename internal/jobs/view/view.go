@@ -1,9 +1,8 @@
-// Package view owns stable public job projections and their observation use case.
 package view
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -26,7 +25,7 @@ type Job struct {
 	State           string                                    `json:"state"`
 	Revision        int64                                     `json:"revision"`
 	Progress        float64                                   `json:"progress"`
-	Result          *JobResult                                `json:"result,omitempty"`
+	Result          *JobResult                                `json:"result,omitzero"`
 	Warnings        []string                                  `json:"warnings,omitempty"`
 	WarningDetails  []exporter.Finding                        `json:"warningDetails,omitempty"`
 	Strategy        string                                    `json:"strategy,omitempty"`
@@ -35,19 +34,18 @@ type Job struct {
 	Mode            string                                    `json:"mode,omitempty"`
 	Selection       string                                    `json:"selection,omitempty"`
 	SelectedStreams []int                                     `json:"selectedStreams,omitempty"`
-	Verified        bool                                      `json:"verified,omitempty"`
-	ErrorCode       *string                                   `json:"errorCode,omitempty"`
+	Verified        bool                                      `json:"verified,omitzero"`
+	ErrorCode       *string                                   `json:"errorCode,omitzero"`
 	CreatedAt       time.Time                                 `json:"createdAt"`
 	UpdatedAt       time.Time                                 `json:"updatedAt"`
 	MediaID         string                                    `json:"mediaId,omitempty"`
 	ProjectID       string                                    `json:"projectId,omitempty"`
-	ProjectRevision int64                                     `json:"projectRevision,omitempty"`
+	ProjectRevision int64                                     `json:"projectRevision,omitzero"`
 	Kind            model.DetectionKind                       `json:"kind,omitempty"`
 	Candidates      []model.Candidate                         `json:"candidates,omitempty"`
 	RootResults     map[string]librarymedia.RootLibraryStatus `json:"rootResults,omitempty"`
 }
 
-// SnapshotCursor returns a resource-scoped identifier for a persisted job revision.
 func (job Job) SnapshotCursor() string { return fmt.Sprintf("%s:%d", job.ID, job.Revision) }
 
 type AppliedStrategy struct {

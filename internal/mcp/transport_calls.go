@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"io"
 	"net/http"
 	"strings"
 	jobs "videocutlist/internal/jobs"
@@ -107,8 +107,7 @@ func (t *Transport) server(r *http.Request) *sdk.Server {
 			server.AddTool(&sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, t.callAssociatedTool)
 		}
 	}
-	// Intercept calls before SDK tool lookup to keep unavailable and denied
-	// tools indistinguishable, while preserving resource checks and safe errors.
+
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
 			if method == "tools/call" {
@@ -249,14 +248,12 @@ func (t *Transport) sdkCall(ctx context.Context, req *sdk.CallToolRequest, assoc
 	return out, nil
 }
 
-func (t *Transport) callTool(r *http.Request, raw json.RawMessage, credential Credential) (ToolResult, *jsonrpc.Error) {
+func (t *Transport) callTool(r *http.Request, raw jsontext.Value, credential Credential) (ToolResult, *jsonrpc.Error) {
 	var params struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
+		Name      string         `json:"name"`
+		Arguments jsontext.Value `json:"arguments"`
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&params) != nil || params.Name == "" || len(params.Name) > 128 || decoder.Decode(new(any)) != io.EOF {
+	if json.Unmarshal(raw, &params, json.RejectUnknownMembers(true)) != nil || params.Name == "" || len(params.Name) > 128 {
 		return ToolResult{}, &jsonrpc.Error{Code: -32602, Message: "Invalid params"}
 	}
 	for _, tool := range t.config.Tools {
@@ -293,7 +290,7 @@ func (t *Transport) callTool(r *http.Request, raw json.RawMessage, credential Cr
 			t.recordAudit(r, credentialID, tool.Name, toolErrorCode(err), resource, "")
 			return toolError(err), nil
 		}
-		// The tool call may have committed a mutation even when its response cannot be encoded or exceeds the result limit.
+
 		t.recordAudit(r, credentialID, tool.Name, "success", resource, resultJobID(result))
 		encoded, err := json.Marshal(result)
 		if err != nil || len(encoded) > maxResultBytes {

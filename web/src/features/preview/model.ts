@@ -26,7 +26,6 @@ export const newSegmentId = () => {
 
 const defaultSegmentName = /^Segment (\d+)$/;
 
-/** Return the next collision-free default name for one media item's segments. */
 export const nextSegmentName = (segments: Segment[]) => {
   const names = new Set(
     segments.flatMap((segment) => (typeof segment.label === "string" ? [segment.label] : [])),
@@ -55,7 +54,6 @@ const legacySegmentId = (scope: string, segment: Segment) => {
   return `s_legacy_${(hash >>> 0).toString(36)}`;
 };
 
-/** Add browser metadata while keeping old project segments readable. */
 export const normalizeSegments = (segments: Segment[], scope = "media") => {
   const used = new Set<string>();
   return segments.map((segment, index) => {
@@ -161,7 +159,6 @@ const headersToDiagnostics = (headers: Headers, elapsedMs: number): PreviewDiagn
   elapsedMs,
 });
 
-/** Native events report facts; observing position never issues a native seek or play. */
 export function observePreviewPlayer(
   player: HTMLVideoElement,
   observe: (
@@ -202,12 +199,10 @@ export function observePreviewPlayer(
   );
 }
 
-/** Authenticated native preview transport; the stream scope supplies cancellation. */
 export const previewMediaRequest =
   (api: NativeMediaApiClient, mediaId: string, params: URLSearchParams) => (signal: AbortSignal) =>
     api.mediaRequest(`media/${encodeURIComponent(mediaId)}/preview?${params}`, { signal });
 
-/** The workspace stream scope owns this adapter. Disposing it releases the reader, MSE listeners and URL. */
 export function streamPreview(
   video: HTMLVideoElement,
   request: (signal: AbortSignal) => Promise<Response>,
@@ -330,7 +325,7 @@ export function streamPreview(
         const readWindow = (windowRequest: typeof request) =>
           Effect.gen(function* () {
             const started = performance.now();
-            // Some request implementations ignore abortion. Their late bodies still need disposal.
+
             const response = yield* Effect.tryPromise({
               try: async (signal) => {
                 const response = await windowRequest(signal);
@@ -379,7 +374,6 @@ export function streamPreview(
                   previewOffsetMs = diagnostics.offsetMs;
                 } else {
                   sourceBuffer.timestampOffset = (diagnostics.startMs - initial.startMs) / 1000;
-                  // The final normalized window can overlap; MSE replaces those future frames.
                 }
                 if (!disposed)
                   onDiagnostics({
@@ -400,7 +394,7 @@ export function streamPreview(
                 while (sourceBuffer.updating || queued.length > 0) yield* Effect.sleep(10);
               }),
             );
-            // Keep one window ahead without downloading an entire long video into memory.
+
             while (
               nextRequest &&
               (!shouldPlay() || (endMs - initial!.startMs) / 1000 - video.currentTime > 8)

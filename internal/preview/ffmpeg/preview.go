@@ -1,4 +1,3 @@
-// Package ffmpeg runs the fixed software preview transcode safely.
 package ffmpeg
 
 import (
@@ -23,8 +22,6 @@ const (
 	softwareProfile = "software-h264-baseline-l31-v2"
 )
 
-// Timing records lifecycle milestones without adding fields to the frozen
-// PreviewRunner contract. OnTiming receives snapshots at spawn, first byte, and completion.
 type Timing struct {
 	SpawnedAt        time.Time
 	FirstByteAt      time.Time
@@ -33,7 +30,6 @@ type Timing struct {
 	Total            time.Duration
 }
 
-// Runner starts one software fMP4 preview process.
 type Runner struct {
 	Path        string
 	GracePeriod time.Duration
@@ -41,8 +37,6 @@ type Runner struct {
 	OnTiming    func(Timing)
 }
 
-// BuildPreviewArgs builds a fixed argument array. It deliberately has no
-// source path argument: Start provides the validated file as inherited fd 3.
 func BuildPreviewArgs(spec preview.TranscodeSpec) ([]string, error) {
 	if spec.StartMS < 0 || spec.DurationMS < 1 || spec.Width < 1 || spec.Height < 1 || spec.Width > 1280 || spec.Height > 720 || spec.FPS < 1 || spec.FPS > 30 {
 		return nil, errors.New("invalid preview spec")
@@ -71,7 +65,6 @@ func BuildPreviewArgs(spec preview.TranscodeSpec) ([]string, error) {
 
 func milliseconds(value int64) string { return fmt.Sprintf("%d.%03d", value/1000, value%1000) }
 
-// Start transcodes an already-open original, never a client-provided path.
 func (r Runner) Start(ctx context.Context, source *os.File, spec preview.TranscodeSpec) (*preview.RunningPreview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -173,7 +166,7 @@ type timingState struct {
 func (s *timingState) firstByte() {
 	s.mu.Lock()
 	if !s.timing.FirstByteAt.IsZero() {
-		// Later reads are ordinary chunks, not lifecycle milestones.
+
 		s.mu.Unlock()
 		return
 	}

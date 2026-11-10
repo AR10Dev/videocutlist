@@ -43,7 +43,6 @@ token=$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("he
 printf 'VIDEOCUTLIST_BEARER_TOKEN=%s\n' "$token" >>"$work/videocutlist.env"
 mkdir "$work/data" "$work/cache" "$work/exports" "$work/media"
 podman unshare chown 10001:10001 "$work/data" "$work/cache" "$work/exports" "$work/media"
-# Generate a real, small audio/video source using the image's own FFmpeg.
 podman run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --volume "$work/media:/fixture" --entrypoint ffmpeg "$image" \
   -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=25 \
@@ -59,7 +58,6 @@ VIDEOCUTLIST_HOST_PORT=$(node --input-type=module -e '
   });
 ')
 export VIDEOCUTLIST_HOST_PORT
-# Never inherit paths pointing to the operator's real media or application data.
 export VIDEOCUTLIST_BIND_ADDRESS=127.0.0.1 VIDEOCUTLIST_DATA_DIR="$work/data"
 export VIDEOCUTLIST_CACHE_DIR="$work/cache" VIDEOCUTLIST_EXPORT_DIR="$work/exports"
 export VIDEOCUTLIST_MEDIA_DIR="$work/media"

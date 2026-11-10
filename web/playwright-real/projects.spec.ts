@@ -1,5 +1,5 @@
 import type { Project } from "../src/generated/effect-api";
-import { addMediaWithSegments, loadProject } from "./actions";
+import { addMediaWithSegments, loadProject, waitForProjectSave } from "./actions";
 import { connectContext, expect, test } from "./fixtures";
 
 test("saves real cuts and restores them after a process restart", async ({
@@ -13,11 +13,7 @@ test("saves real cuts and restores them after a process restart", async ({
   await page.getByRole("button", { name: "Project menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Project tools", exact: true }).click();
   await page.getByLabel("Project name").fill("Restart persistence");
-  const savedResponse = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" &&
-      /\/api\/v2\/projects\/[^/]+$/.test(new URL(response.url()).pathname),
-  );
+  const savedResponse = waitForProjectSave(page);
   await page.getByRole("button", { name: "Save project", exact: true }).click();
   const response = await savedResponse;
   expect(response.status()).toBe(200);

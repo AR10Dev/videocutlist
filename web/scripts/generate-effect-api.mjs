@@ -141,8 +141,12 @@ try {
     throw new Error("Waveform unexpectedly entered the JSON API generation");
   const importEnd = generated.indexOf("\n// non-recursive definitions");
   if (importEnd < 0) throw new Error("Unexpected HttpApi output; refusing to add Waveform codec");
-  generated = `${generated.slice(0, importEnd)}\n// Native media component codec; its route remains outside the JSON API.\n${waveformCodec}\n${generated.slice(importEnd)}`;
-  // Effect Struct decoders ignore extra keys by default; preserve OpenAPI closed-object rules.
+  generated =
+    `${generated.slice(0, importEnd)}\n${waveformCodec}\n${generated.slice(importEnd)}`.replace(
+      /^\/\/ (?:non-recursive definitions|schemas)\n/gm,
+      "",
+    );
+
   const generatedApiClose = ".add(DefaultGroup) {}";
   if (generated.split(generatedApiClose).length !== 2) {
     throw new Error("Unexpected HttpApi output; refusing to omit strict JSON codec options.");
@@ -151,7 +155,7 @@ try {
     generatedApiClose,
     `.annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" })\n  .annotate(HttpApi.SuccessParseOptions, { onExcessProperty: "error" })\n  ${generatedApiClose}`,
   );
-  // Format generation explicitly; normal lint/format runs ignore generated files.
+
   const formatted = execFileSync("pnpm", ["exec", "oxfmt", "--stdin-filepath", "effect-api.ts"], {
     cwd: webRoot,
     input: generated,

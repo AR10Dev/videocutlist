@@ -5,7 +5,8 @@ package realmedia
 import (
 	"bufio"
 	"crypto/sha256"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
@@ -43,7 +44,7 @@ func assertRealStreamSnapshot(t *testing.T, response *http.Response, resourceFie
 			data = value
 		}
 	}
-	var snapshot map[string]json.RawMessage
+	var snapshot map[string]jsontext.Value
 	if event != "snapshot" || json.Unmarshal([]byte(data), &snapshot) != nil {
 		t.Fatalf("invalid initial SSE snapshot event=%q data=%q", event, data)
 	}
@@ -93,7 +94,7 @@ func isTemporaryArtifact(info os.FileInfo) bool {
 	}
 	name := info.Name()
 	if name == ".videocutlist-batches.lock" {
-		// The shared flock inode persists so all publishers lock the same file.
+
 		return false
 	}
 	return strings.HasSuffix(name, ".partial") ||
@@ -141,7 +142,7 @@ func TestProductionExportsPreserveSource(t *testing.T) {
 			ID string `json:"id"`
 		} `json:"jobs"`
 	}
-	if response.StatusCode != http.StatusAccepted || json.NewDecoder(response.Body).Decode(&submitted) != nil || len(submitted.Jobs) != 1 || submitted.BatchID == "" {
+	if response.StatusCode != http.StatusAccepted || json.UnmarshalRead(response.Body, &submitted) != nil || len(submitted.Jobs) != 1 || submitted.BatchID == "" {
 		response.Body.Close()
 		t.Fatalf("export submission status=%d value=%+v", response.StatusCode, submitted)
 	}

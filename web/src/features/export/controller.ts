@@ -512,7 +512,7 @@ export function createExportController(deps: {
           const key = idempotencyKeyForAttempt(retry, submissionBody, () =>
             globalThis.crypto.randomUUID(),
           );
-          // Record before sending: interruption cannot establish whether Go admitted the batch.
+
           registry.set(uncertainExportAtom, {
             key,
             projectId: context.projectId,
@@ -560,7 +560,7 @@ export function createExportController(deps: {
             );
             return;
           }
-          // The generated createExport endpoint has already decoded this response.
+
           const submission = response.value;
           registry.set(uncertainExportAtom, undefined);
           if (!continueIfCurrent()) return;

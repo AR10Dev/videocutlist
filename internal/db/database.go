@@ -14,8 +14,6 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// OpenDatabase opens the single-host SQLite store and applies Goose migrations.
-// Development databases created before the Goose baseline must be reset.
 func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" {
 		return nil, errors.New("database path is required")
@@ -35,7 +33,7 @@ func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	db.SetMaxOpenConns(1) // ponytail: one host/user; increase only after measured DB contention.
+	db.SetMaxOpenConns(1)
 	if err := migrations.Apply(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}

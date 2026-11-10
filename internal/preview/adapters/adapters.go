@@ -1,4 +1,3 @@
-// Package adapters connects preview ports to cache and media infrastructure.
 package adapters
 
 import (

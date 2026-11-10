@@ -6,7 +6,8 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net"
 	"net/http"
@@ -173,7 +174,7 @@ func invokeGrantTool(t *testing.T, tools []Tool, name string, credential Credent
 	t.Helper()
 	for _, tool := range tools {
 		if tool.Name == name {
-			result, err := tool.Call(Context{Request: httptest.NewRequest(http.MethodPost, "/mcp", nil), Credential: credential}, json.RawMessage(raw))
+			result, err := tool.Call(Context{Request: httptest.NewRequest(http.MethodPost, "/mcp", nil), Credential: credential}, jsontext.Value(raw))
 			if err != nil {
 				t.Fatalf("call %s: %v", name, err)
 			}
@@ -520,14 +521,14 @@ func TestMediaGrantExportRevalidatesOwnerPermissionAndArtifactState(t *testing.T
 	}
 	exportTools := MediaGrantTools(service)
 	mint := func() error {
-		_, err := exportTools[0].Call(Context{Request: httptest.NewRequest(http.MethodPost, "/mcp", nil), Credential: fixture.credential}, json.RawMessage(`{"jobId":"j_000000000001","position":0}`))
+		_, err := exportTools[0].Call(Context{Request: httptest.NewRequest(http.MethodPost, "/mcp", nil), Credential: fixture.credential}, jsontext.Value(`{"jobId":"j_000000000001","position":0}`))
 		return err
 	}
 	recoveryTools := RecoveryTools(proposalService, jobs)
 	listRecoveryJobs := func() error {
 		for _, tool := range recoveryTools {
 			if tool.Name == "list_jobs" {
-				_, err := tool.Call(Context{Request: httptest.NewRequest(http.MethodPost, "/mcp", nil), Credential: fixture.credential}, json.RawMessage(`{}`))
+				_, err := tool.Call(Context{Request: httptest.NewRequest(http.MethodPost, "/mcp", nil), Credential: fixture.credential}, jsontext.Value(`{}`))
 				return err
 			}
 		}

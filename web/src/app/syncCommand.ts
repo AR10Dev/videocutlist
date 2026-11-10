@@ -1,7 +1,6 @@
 import * as Atom from "effect/reactivity/Atom";
 import type * as Registry from "effect/reactivity/AtomRegistry";
 
-/** A runtime-owned native command atom with synchronous typed results. */
 export function syncCommand<Input, Output>(
   registry: Registry.AtomRegistry,
   run: (input: Input) => Output,

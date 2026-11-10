@@ -1,10 +1,9 @@
-// Package probe runs ffprobe with a fixed, machine-readable query.
 package probe
 
 import (
 	"bufio"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -22,12 +21,11 @@ const maxOutputBytes = 1 << 20
 
 var ErrOutputTooLarge = errors.New("ffprobe output exceeds limit")
 
-// Metadata is the stable subset of ffprobe output used by the projects.
 type Metadata struct {
 	DurationMS   int64    `json:"durationMs"`
 	Container    string   `json:"container"`
-	Video        *Video   `json:"video,omitempty"`
-	Audio        *Audio   `json:"audio,omitempty"`
+	Video        *Video   `json:"video,omitzero"`
+	Audio        *Audio   `json:"audio,omitzero"`
 	VideoStreams int      `json:"videoStreams"`
 	AudioStreams int      `json:"audioStreams"`
 	Streams      []Stream `json:"streams"`
@@ -39,10 +37,10 @@ type Stream struct {
 	Codec        string   `json:"codec"`
 	Language     string   `json:"language,omitempty"`
 	Disposition  []string `json:"disposition,omitempty"`
-	Width        int      `json:"width,omitempty"`
-	Height       int      `json:"height,omitempty"`
+	Width        int      `json:"width,omitzero"`
+	Height       int      `json:"height,omitzero"`
 	AvgFrameRate string   `json:"avgFrameRate,omitempty"`
-	Channels     int      `json:"channels,omitempty"`
+	Channels     int      `json:"channels,omitzero"`
 }
 
 type Video struct {
@@ -58,7 +56,6 @@ type Audio struct {
 	Channels int    `json:"channels"`
 }
 
-// Runner allows the indexer to probe an already-open media descriptor.
 type Runner interface {
 	ProbeFile(context.Context, *os.File) (Metadata, error)
 }
@@ -71,21 +68,14 @@ func (c Client) Probe(ctx context.Context, filename string) (Metadata, error) {
 	return c.run(ctx, filename, nil)
 }
 
-// ProbeFile passes source as child descriptor 3 so FFprobe never reopens a
-// pathname after the media resolver has checked it.
-// FrameTimes returns video frame timestamps in milliseconds from an open descriptor.
 func (c Client) FrameTimes(ctx context.Context, source *os.File) ([]int64, error) {
 	return c.frameTimestamps(ctx, source, false)
 }
 
-// Keyframes returns video keyframe timestamps in milliseconds from an open descriptor.
 func (c Client) Keyframes(ctx context.Context, source *os.File) ([]int64, error) {
 	return c.frameTimestamps(ctx, source, true)
 }
 
-// FFprobe's CSV query emits one timestamp per line. Consume it as it arrives:
-// a fixed stdout cap would reject ordinary long recordings, while decoding the
-// entire JSON response would keep both the response and its frames in memory.
 func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes bool) ([]int64, error) {
 	if source == nil {
 		return nil, errors.New("ffprobe source is required")
@@ -111,18 +101,17 @@ func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes 
 		return nil, fmt.Errorf("ffprobe frames: %w", err)
 	}
 	const maxFrameLineBytes = 64 << 10
-	const maxFrameTimestamps = 1 << 23 // 64 MiB of int64 timestamps at most.
+	const maxFrameTimestamps = 1 << 23
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 128), maxFrameLineBytes)
 	result := make([]int64, 0)
 	var parseErr error
 	for scanner.Scan() {
-		// FFprobe 5.x emits empty separator lines after H.264 side data.
+
 		if scanner.Text() == "" {
 			continue
 		}
-		// FFprobe appends side-data descriptions (such as H.264 SEI) as
-		// additional CSV fields even when only the timestamp was requested.
+
 		timestamp, _, _ := strings.Cut(scanner.Text(), ",")
 		value, err := strconv.ParseFloat(timestamp, 64)
 		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > float64(math.MaxInt64)/1000 {

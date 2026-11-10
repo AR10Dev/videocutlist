@@ -3,7 +3,6 @@ import { createApiClient, resolveBrowserConfiguration } from "../../api";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { createExportDownload, downloadExport } from "./download";
 
-/** Prepare one authenticated archive without exposing server paths. */
 export function BatchDownload(props: { batchId: string; outputCount: number }) {
   const configuration = resolveBrowserConfiguration();
   const api = createApiClient(configuration);

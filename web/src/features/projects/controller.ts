@@ -207,7 +207,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
       const error = validateSegments(item.timeline.present.segments, item.media.durationMs);
       if (error) return yield* Effect.fail(new Error(`${item.media.name}: ${error}`));
     }
-    // Serialize before yielding: later edits must not alter the submitted document.
+
     const payload = {
       revision: snapshot.revision,
       schemaVersion: 2 as const,
@@ -259,14 +259,14 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
         deps.setDirty(true);
         captureRecovery();
         registry.update(pendingSave, (kind) => kind ?? "auto");
-        // The queued document supersedes any debounce that has not fired yet.
+
         registry.set(autosaveCommand, Atom.Interrupt);
         deps.setStatus("Project saved; newer edits remain unsaved.");
       }
     });
     return project;
   });
-  // Only this mounted command sends PUTs. Requests coalesce while it drains newer intent.
+
   const saveCommand = runtime.fn(() =>
     Effect.gen(function* () {
       yield* Effect.yieldNow;
@@ -354,7 +354,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     request.project === deps.projectId() &&
     request.context === deps.contextKey() &&
     request.media === deps.selected()?.id;
-  // The mounted native command interrupts superseded reads; context guards also reject edits.
+
   const performLoad = (request: LoadRequest) =>
     Effect.gen(function* () {
       cancelAutosave();
@@ -453,7 +453,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
       media: deps.selected()?.id,
     });
   };
-  // Composed imports own their restoration fiber, so closing tools interrupts media reads too.
+
   const loadProjectEffect = (id: string, imported?: Project) =>
     Effect.suspend(() => {
       if (disposed) return Effect.void;

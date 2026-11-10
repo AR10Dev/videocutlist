@@ -10,7 +10,6 @@ import (
 	previewcache "videocutlist/internal/preview/cache"
 )
 
-// MediaGrantArtifactFile is a safely opened artifact descriptor suitable for HTTP range serving.
 type MediaGrantArtifactFile interface {
 	io.ReadCloser
 	io.ReadSeeker
@@ -36,7 +35,6 @@ type previewMediaGrantLookup struct {
 	validator previewcache.Validator
 }
 
-// NewPreviewMediaGrantLookup exposes only complete cache entries through the existing source validator.
 func NewPreviewMediaGrantLookup(catalog PreviewGrantCatalog, cache PreviewGrantCache, validator previewcache.Validator) (PreviewMediaGrantLookup, error) {
 	if catalog == nil || cache == nil || validator == nil {
 		return nil, errors.New("preview grant lookup dependencies are required")

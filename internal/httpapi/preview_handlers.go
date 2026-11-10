@@ -1,4 +1,3 @@
-// Package httpapi implements HTTP transport handlers.
 package httpapi
 
 import (

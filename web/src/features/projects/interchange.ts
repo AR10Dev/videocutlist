@@ -8,7 +8,7 @@ import {
 } from "../../api";
 
 export type InterchangeFormat = "csv" | "chapters";
-// 10,000 legal rows with 200 four-byte runes per label remain below this cap.
+
 export const MAX_INTERCHANGE_ATTACHMENT_BYTES = 16 << 20;
 
 export function readInterchangeFile(file: Blob): Effect.Effect<string, Error> {
@@ -38,7 +38,7 @@ export function readInterchangeFile(file: Blob): Effect.Effect<string, Error> {
           ),
           Effect.map((text) => text + decoder.decode()),
         ),
-      // Effect's native stream finalizer releases the reader; cancel the unlocked source on failure.
+
       (stream, exit) =>
         Exit.isFailure(exit)
           ? Effect.promise(() => stream.cancel().catch(() => undefined))
@@ -89,7 +89,7 @@ export function readInterchangeAttachment(
                 `projects/${encodeURIComponent(projectId)}/interchange/${format}?${query}`,
                 { signal },
               );
-              // Native/test transports may resolve after abort; do not leak that late body.
+
               if (signal.aborted) {
                 await response.body?.cancel().catch(() => undefined);
                 throw new DOMException("Download cancelled.", "AbortError");
@@ -140,7 +140,6 @@ export function readInterchangeAttachment(
   });
 }
 
-/** Native download handoff: retain the URL through the next browser task. */
 export function downloadInterchangeAttachment(attachment: { blob: Blob; filename: string }) {
   return Effect.acquireUseRelease(
     Effect.try(() => URL.createObjectURL(attachment.blob)),
@@ -151,7 +150,7 @@ export function downloadInterchangeAttachment(attachment: { blob: Blob; filename
         anchor.download = attachment.filename;
         anchor.click();
       }),
-    // Finalizers are uninterruptible: even close immediately after click must allow handoff.
+
     (url) =>
       Effect.callback<void>((resume) => {
         const timer = setTimeout(() => resume(Effect.void), 0);

@@ -8,8 +8,6 @@ import {
   type ClientConfiguration,
 } from "../../api";
 
-/** Pre-workspace exception: native command atoms use the outer provider's registry.
- * It outlives disposable workspace providers and never persists authentication. */
 export function createAccessBootstrap(
   registry: AtomRegistry.AtomRegistry,
   configuration: ClientConfiguration,
@@ -18,7 +16,7 @@ export function createAccessBootstrap(
   const required = Atom.keepAlive(Atom.make(false));
   let candidate = "";
   let disposed = false;
-  // The command input/output is void: credentials are consumed, not retained in command data.
+
   const verification = Atom.fn(() =>
     Effect.suspend(() => {
       const token = candidate;

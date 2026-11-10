@@ -11,7 +11,6 @@ import (
 	"github.com/prometheus/common/expfmt"
 )
 
-// Metrics owns a per-server registry; labels are bounded at the HTTP boundary.
 type Metrics struct {
 	registry             *prometheus.Registry
 	http                 *prometheus.CounterVec
@@ -64,7 +63,6 @@ func NewMetrics() *Metrics {
 	return m
 }
 
-// TerminalFinalization records the whole finalization attempt, including reads and retries.
 func (m *Metrics) TerminalFinalization(duration time.Duration, failed bool) {
 	m.terminalFinalization.Observe(duration.Seconds())
 	if failed {
@@ -72,7 +70,6 @@ func (m *Metrics) TerminalFinalization(duration time.Duration, failed bool) {
 	}
 }
 
-// DatabasePool records database/sql pool statistics; wait duration is seconds.
 func (m *Metrics) DatabasePool(stats sql.DBStats) {
 	m.pool[0].Set(float64(stats.WaitCount))
 	m.pool[1].Set(stats.WaitDuration.Seconds())
@@ -107,8 +104,6 @@ func (m *Metrics) Add(name string, amount uint64) {
 	}
 }
 
-// WritePrometheus gathers only this server's collectors and writes the standard
-// text format without changing the existing metric names or summary series.
 func (m *Metrics) WritePrometheus(writer io.Writer) error {
 	families, err := m.registry.Gather()
 	if err != nil {

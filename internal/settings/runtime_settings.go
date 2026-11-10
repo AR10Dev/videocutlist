@@ -8,8 +8,6 @@ import (
 	settingsmodel "videocutlist/internal/settings/model"
 )
 
-// RuntimeSettings returns the validated environment values that may be
-// persisted and changed by the runtime settings API.
 func (c Config) RuntimeSettings() settingsmodel.RuntimeSettings {
 	destinations := make([]settingsmodel.RuntimeDestination, len(c.Destinations))
 	for i, destination := range c.Destinations {
@@ -18,7 +16,6 @@ func (c Config) RuntimeSettings() settingsmodel.RuntimeSettings {
 	return settingsmodel.RuntimeSettings{MediaRoots: c.MediaRoots, Destinations: destinations, ExportLimit: c.ExportLimit, CacheMaxBytes: c.CacheMaxBytes, PreviewGlobalLimit: c.PreviewGlobalLimit, PreviewBeforeMS: c.PreviewBeforeMS, PreviewAfterMS: c.PreviewAfterMS, PreviewMaxMS: c.PreviewMaxMS, PreviewGridMS: c.PreviewGridMS, MediaMaxFiles: c.MediaMaxFiles, MediaMaxDepth: c.MediaMaxDepth, MCPEnabled: c.MCPEnabled}
 }
 
-// ApplyRuntimeSettings replaces the mutable runtime portion of Config.
 func (c *Config) ApplyRuntimeSettings(settings settingsmodel.RuntimeSettings) error {
 	if err := settingsmodel.ValidateRuntimeSettings(settings); err != nil {
 		return err

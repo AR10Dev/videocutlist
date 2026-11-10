@@ -81,7 +81,7 @@ export function createEditorController(deps: {
   const boundaryErrors = () => interaction().boundaryErrors;
   const labelDrafts = () => interaction().labelDrafts;
   const labelErrors = () => interaction().labelErrors;
-  // History, drafts and drag observations live until the workspace registry is disposed.
+
   const timelineAtom =
     deps.timelineAtom ??
     Atom.keepAlive(
@@ -113,7 +113,6 @@ export function createEditorController(deps: {
     },
     () => new Error("Unable to update the editor timeline."),
   );
-  // Local synchronous edits use runtime-owned command atoms; asynchronous work stays in Effect commands.
 
   const setEditorStatus = (status: string) => {
     registry.update(interactionAtom, (value) => ({ ...value, status }));
@@ -291,9 +290,7 @@ export function createEditorController(deps: {
     deps.markDirty();
     deps.onSegmentCommitted?.();
   };
-  /** Start a fresh range when the user presses Start after a completed cut.
-   * Boundary inputs intentionally continue to use setMarker so existing cuts can be edited.
-   */
+
   const startSegmentAt = (value: number) => {
     const nextValue = Math.round(value);
     if (!Number.isFinite(nextValue) || nextValue < 0 || nextValue > duration())

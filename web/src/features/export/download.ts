@@ -6,7 +6,6 @@ import { onCleanup } from "solid-js";
 import type { Authentication, StreamingApiClient } from "../../api";
 import type { ServerState } from "../../app/server";
 
-/** One command per view: the native atom owns the transfer fiber and its result. */
 export function createExportDownload(
   server: Pick<ServerState, "runtime" | "registry">,
   start: () => Effect.Effect<void, Error>,
@@ -156,13 +155,10 @@ function streamDownload(
         Effect.sync(() => new MessageChannel()),
         (channel: MessageChannel) =>
           Effect.sync(() => {
-            // A failed or interrupted page fiber must stop the worker's upstream fetch.
             if (posted && !completed) {
               try {
                 channel.port1.postMessage({ type: "cancel" });
-              } catch {
-                // The worker may already have closed its end of the channel.
-              }
+              } catch {}
             }
             channel.port1.onmessage = null;
             channel.port1.onmessageerror = null;
@@ -221,7 +217,6 @@ function streamDownload(
   );
 }
 
-/** Stream an authenticated export through a same-origin download-only service worker. */
 export function downloadExport(
   api: DownloadApi,
   path: string,

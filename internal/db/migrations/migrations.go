@@ -1,4 +1,3 @@
-// Package migrations owns the application's embedded Goose schema history.
 package migrations
 
 import (
@@ -15,8 +14,6 @@ import (
 //go:embed *.sql
 var schema embed.FS
 
-// Apply initializes a fresh development database or applies pending Goose migrations.
-// Pre-Goose databases are deliberately unsupported; the operator must reset them.
 func Apply(ctx context.Context, db *sql.DB) error {
 	var legacy bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS (

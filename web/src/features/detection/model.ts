@@ -35,7 +35,6 @@ export type CandidateAcceptance = {
 const validSources = new Set<DetectionKind>(["silence", "black", "scene"]);
 const fieldsOf = (candidate: Candidate) => candidate as CandidateFields;
 
-/** Return a scene point, including the one-millisecond shape used by old jobs. */
 export function candidatePointMs(candidate: Candidate): number | undefined {
   if (candidate.source !== "scene") return undefined;
   const fields = fieldsOf(candidate);

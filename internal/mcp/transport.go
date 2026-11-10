@@ -2,7 +2,7 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,11 +35,10 @@ type Tool struct {
 	Name, Description string
 	InputSchema       map[string]any
 	Permission        Permission
-	Resource          func(Context, json.RawMessage) (Resource, error)
-	Call              func(Context, json.RawMessage) (ToolResult, error)
+	Resource          func(Context, jsontext.Value) (Resource, error)
+	Call              func(Context, jsontext.Value) (ToolResult, error)
 }
 
-// Context is the authenticated, scoped identity supplied to a tool call.
 type Context struct {
 	Request    *http.Request
 	Credential Credential
@@ -47,7 +46,7 @@ type Context struct {
 type ToolResult struct {
 	Content           []ToolContent  `json:"content"`
 	StructuredContent map[string]any `json:"structuredContent,omitempty"`
-	IsError           bool           `json:"isError,omitempty"`
+	IsError           bool           `json:"isError,omitzero"`
 }
 type ToolContent struct {
 	Type string `json:"type"`
@@ -68,7 +67,6 @@ type TransportConfig struct {
 	Logger                                                *log.Logger
 }
 
-// Transport owns MCP admission, application cancellation, and session shutdown.
 type Transport struct {
 	config               TransportConfig
 	allowed              map[string]struct{}
@@ -161,8 +159,7 @@ func NewTransport(config TransportConfig) (*Transport, error) {
 	}
 	t.handler = sdk.NewStreamableHTTPHandler(t.server, &sdk.StreamableHTTPOptions{
 		JSONResponse: true, SessionTimeout: config.SessionTTL, MaxRequestBodyBytes: maxRequestBytes,
-		// Our host guard below permits the explicitly configured public authority
-		// for trusted reverse proxies without allowing arbitrary localhost Hosts.
+
 		DisableLocalhostProtection: t.publicAuthority != "",
 	})
 	return t, nil
@@ -174,9 +171,6 @@ func (t *Transport) isShuttingDown() bool {
 	return t.shuttingDown
 }
 
-// Shutdown rejects new MCP requests, cancels admitted application calls, waits
-// for their actual exit, and then closes SDK sessions. The caller supplies the
-// bounded cleanup deadline; context-ignoring tools remain charged until exit.
 func (t *Transport) Shutdown(ctx context.Context) error {
 	t.mu.Lock()
 	t.shuttingDown = true
@@ -293,11 +287,8 @@ func (t *Transport) enabled() bool {
 	return t.config.Enabled
 }
 
-// ServeHTTP enforces application security and budgets; the SDK owns JSON-RPC,
-// protocol negotiation, discovery, pagination and the transport lifecycle.
 func (t *Transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// This defer is registered before the session lease; it closes dispatchDone
-	// only after all inner admission and numeric-ID defers have released ownership.
+
 	var admission *sessionAdmission
 	defer func() {
 		if admission != nil && admission.association != nil {

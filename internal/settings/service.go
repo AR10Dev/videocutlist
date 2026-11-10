@@ -2,7 +2,8 @@ package config
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,14 +20,11 @@ var (
 	ErrDeploymentSettingsReadOnly = errors.New("deployment settings are read-only")
 )
 
-// DeploymentDocument tracks omitted versus explicitly supplied deployment fields.
-// Clients may echo redacted metadata but cannot replace server-owned paths.
 type DeploymentDocument struct {
-	MediaRoots   json.RawMessage `json:"mediaRoots"`
-	Destinations json.RawMessage `json:"destinations"`
+	MediaRoots   jsontext.Value `json:"mediaRoots"`
+	Destinations jsontext.Value `json:"destinations"`
 }
 
-// RuntimeSettingsPersistence is the settings service's storage boundary.
 type RuntimeSettingsPersistence interface {
 	Seed(context.Context, settingsmodel.RuntimeSettings) (settingsmodel.RuntimeSettingsRecord, error)
 	Get(context.Context) (settingsmodel.RuntimeSettingsRecord, error)
@@ -44,8 +42,6 @@ func NewRuntimeService(repository RuntimeSettingsPersistence, state *settingsmod
 	return &RuntimeService{store: repository, state: state, apply: apply}
 }
 
-// BootstrapRuntimeSettings inserts defaults and refreshes deployment-owned roots
-// and destinations without moving those policy decisions into storage.
 func BootstrapRuntimeSettings(ctx context.Context, repository RuntimeSettingsPersistence, defaults settingsmodel.RuntimeSettings) (settingsmodel.RuntimeSettingsRecord, error) {
 	record, err := repository.Seed(ctx, defaults)
 	if err != nil {
@@ -91,7 +87,7 @@ func (s *RuntimeService) Update(ctx context.Context, revision int64, settings se
 	record, err := s.store.Update(ctx, revision, settings)
 	if err != nil {
 		if s.apply != nil {
-			// A cancelled request must not prevent restoration of the live state.
+
 			rollback, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if rollbackErr := s.apply(rollback, previous.Settings); rollbackErr != nil {
@@ -106,7 +102,7 @@ func (s *RuntimeService) Update(ctx context.Context, revision int64, settings se
 	return record, nil
 }
 
-func jsonEqual(raw json.RawMessage, value any) bool {
+func jsonEqual(raw jsontext.Value, value any) bool {
 	var got, want any
 	encoded, err := json.Marshal(value)
 	if err != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal(encoded, &want) != nil {
@@ -115,8 +111,8 @@ func jsonEqual(raw json.RawMessage, value any) bool {
 	return reflect.DeepEqual(got, want)
 }
 
-func destinationsMatch(raw json.RawMessage, previous []settingsmodel.RuntimeDestination) bool {
-	var got []map[string]json.RawMessage
+func destinationsMatch(raw jsontext.Value, previous []settingsmodel.RuntimeDestination) bool {
+	var got []map[string]jsontext.Value
 	if json.Unmarshal(raw, &got) != nil || len(got) != len(previous) {
 		return false
 	}

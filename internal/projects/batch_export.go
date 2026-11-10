@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"regexp"
 	"slices"
@@ -180,7 +180,7 @@ func (b BatchExportUseCase) Snapshot(ctx context.Context, batchID string) (Batch
 	if b.Jobs == nil {
 		return Batch{}, "", errors.New("batch export jobs are required")
 	}
-	// ponytail: three retries bound snapshot reads; reconnect if the batch keeps changing.
+
 	for range 3 {
 		before, err := b.Jobs.BatchCursor(ctx, batchID)
 		if err != nil {

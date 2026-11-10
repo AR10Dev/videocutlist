@@ -19,7 +19,6 @@ export function normalizedAssetViewport(
   return { startMs: start, durationMs: end - start };
 }
 
-/** Samples the visible interval within a render-width-derived, fixed work budget. */
 export function visibleAssetRanges(viewport: AssetViewport, mediaDurationMs: number): AssetRange[] {
   const visible = normalizedAssetViewport(viewport, mediaDurationMs);
   const width = Number.isFinite(viewport.widthPx) ? Math.max(1, viewport.widthPx ?? 1) : 960;

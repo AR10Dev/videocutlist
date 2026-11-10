@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// acquireBatchArchiveLock uses an inode that is never unlinked. Flock releases
-// automatically if the process exits, so a crashed publisher cannot strand it.
 func acquireBatchArchiveLock(ctx context.Context, path string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

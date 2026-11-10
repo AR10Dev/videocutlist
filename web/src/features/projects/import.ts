@@ -12,7 +12,6 @@ import {
   readInterchangeFile,
 } from "./interchange";
 
-/** One tools session owns import/export; interruption is local, not server rollback. */
 export function createProjectToolsSession(
   workspace: Pick<
     WorkspaceController,

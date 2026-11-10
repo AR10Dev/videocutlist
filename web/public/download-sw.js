@@ -1,5 +1,3 @@
-// This worker controls only its registered deployment-root download path.
-// Credentials and upstream URLs remain transient and never enter navigation URLs or storage.
 const prefix = new URL(self.registration.scope);
 const mediaRoot = configuredMediaRoot();
 const downloads = new Map();
@@ -228,7 +226,7 @@ function streamDownload(record) {
       stop("Download cancelled.");
     },
   });
-  // Do not echo the upstream disposition: its name can contain untrusted paths.
+
   const asciiName = name.replace(/[^\x20-\x7e]|["\\/;]/g, "_") || "download";
   const encodedName = encodeURIComponent(name).replace(
     /['()*]/g,

@@ -23,7 +23,6 @@ export function createConfirmation() {
   };
   onCleanup(() => finish(false));
   const confirm: Confirm = (next) => {
-    // Never replace a pending decision with a different destructive action.
     if (resolve) return Promise.resolve(false);
     returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : undefined;

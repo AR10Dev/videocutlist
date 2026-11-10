@@ -9,7 +9,6 @@ import (
 
 var ErrMCPMediaGrantNotFound = errors.New("mcp media grant not found")
 
-// MCPMediaGrantRecord stores only a grant verifier and its artifact binding.
 type MCPMediaGrantRecord struct {
 	Verifier      string
 	CredentialID  string

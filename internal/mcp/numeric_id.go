@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"math/big"
@@ -12,9 +13,6 @@ import (
 	"strings"
 )
 
-// serveSDK preserves numeric request IDs exactly. The pinned SDK decodes IDs
-// through float64, which rounds large integers. Only the transport ID is adapted;
-// the SDK still parses and handles the protocol. Remove when upstream preserves IDs.
 func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		t.handler.ServeHTTP(w, r)
@@ -49,7 +47,7 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Parse error", http.StatusBadRequest)
 		return
 	}
-	fields := make(map[string]json.RawMessage)
+	fields := make(map[string]jsontext.Value)
 	if json.Unmarshal(data, &fields) != nil {
 		http.Error(w, "Parse error", http.StatusBadRequest)
 		return
@@ -59,8 +57,7 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid request ID", http.StatusBadRequest)
 		return
 	}
-	// Inspect only the method to reserve a bounded lane for SDK cancellation;
-	// the SDK still validates and dispatches the JSON-RPC request.
+
 	var method string
 	_ = json.Unmarshal(fields["method"], &method)
 	if method == "notifications/cancelled" {
@@ -79,11 +76,10 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 		writeBusy(w)
 		return
 	}
-	// Numeric cancellation references use the same transient adapter as the active
-	// request, so the SDK can cancel the request it actually received.
+
 	scope := credentialID + "\x00" + r.Header.Get("Mcp-Session-Id")
 	if method == "notifications/cancelled" {
-		var params map[string]json.RawMessage
+		var params map[string]jsontext.Value
 		if json.Unmarshal(fields["params"], &params) == nil {
 			requestID := bytes.TrimSpace(params["requestId"])
 			if len(requestID) > 0 && requestID[0] != '"' {
@@ -103,7 +99,7 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 		t.dispatchSDK(w, r, method)
 		return
 	}
-	// String IDs and notifications can pass through unchanged.
+
 	if len(id) == 0 || id[0] == '"' || bytes.Equal(id, []byte("null")) {
 		r.Body = io.NopCloser(bytes.NewReader(data))
 		t.dispatchSDK(w, r, method)
@@ -152,7 +148,7 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 	r.ContentLength = int64(len(data))
 	response := &numericIDResponse{ResponseWriter: w}
 	t.dispatchSDK(response, r, method)
-	result := make(map[string]json.RawMessage)
+	result := make(map[string]jsontext.Value)
 	output := response.body.Bytes()
 	if response.overflow {
 		http.Error(w, "Response exceeded the server limit", http.StatusInternalServerError)
@@ -173,18 +169,15 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(output)
 }
 
-// canonicalNumericID maps JSON number spellings to one exact value key without
-// converting through floating point or expanding powers of ten. The wire token
-// is bounded by the MCP request-ID limit, which also bounds exponent parsing.
 func canonicalNumericID(raw []byte) (string, bool) {
 	if len(raw) == 0 || len(raw) > 128 {
 		return "", false
 	}
-	var number json.Number
-	if err := json.Unmarshal(raw, &number); err != nil || number == "" {
+	value := jsontext.Value(raw)
+	if !value.IsValid() || value.Kind() != jsontext.KindNumber {
 		return "", false
 	}
-	token := string(number)
+	token := string(raw)
 	negative := strings.HasPrefix(token, "-")
 	if negative {
 		token = token[1:]

@@ -23,7 +23,7 @@ export async function connectContext(context: BrowserContext, app: App) {
 }
 
 export const test = base.extend<{ app: App }>({
-  // oxlint-disable-next-line no-empty-pattern -- Playwright requires destructured fixture dependencies.
+  // oxlint-disable-next-line no-empty-pattern
   app: async ({}, use, testInfo) => {
     const directory = await mkdtemp(resolve(tmpdir(), "videocutlist-e2e-app-"));
     let app: App | undefined;

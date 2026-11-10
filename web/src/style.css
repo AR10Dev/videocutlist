@@ -4,8 +4,6 @@
 }
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
-/* The workbench layer owns layout; daisyUI owns control appearance.
-   --border belongs to daisyUI (a width); our divider color has its own token. */
 @layer base {
   :root {
     --surface: var(--color-base-100);
@@ -1192,7 +1190,6 @@
   }
 }
 
-/* Detection and export use a quiet control-room hierarchy inside the task rail. */
 @layer workbench {
   .section-kicker {
     display: block;

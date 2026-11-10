@@ -1,4 +1,3 @@
-// Package jobs owns durable background work decisions and state transitions.
 package jobs
 
 import (
@@ -53,7 +52,6 @@ func (s *JobsStore) Fail(ctx context.Context, id, code string) (model.Job, error
 	return s.transition(ctx, id, model.JobRunning, model.JobFailed, emptyString(), optionalString(code))
 }
 
-// FailWithResult records partial results before publishing a failed job.
 func (s *JobsStore) FailWithResult(ctx context.Context, id, result, code string) (model.Job, error) {
 	return s.transition(ctx, id, model.JobRunning, model.JobFailed, optionalString(result), optionalString(code))
 }
@@ -62,7 +60,6 @@ func (s *JobsStore) transition(ctx context.Context, id string, from, to model.Jo
 	return s.storage.TransitionJob(ctx, id, from, to, resultJSON, errorCode)
 }
 
-// Batch returns the domain-derived state and progress; storage owns only the counts.
 func (s *JobsStore) Batch(ctx context.Context, batchID string) (model.JobState, float64, error) {
 	counts, err := s.storage.BatchJobCounts(ctx, batchID)
 	if err != nil {
@@ -94,8 +91,6 @@ func (s *JobsStore) ListByBatch(ctx context.Context, batchID string) ([]model.Jo
 	return s.storage.ListJobsByBatch(ctx, batchID)
 }
 
-// BatchCursor returns a deterministic digest of the ordered child snapshot.
-// It identifies a snapshot, not an event history.
 func (s *JobsStore) BatchCursor(ctx context.Context, batchID string) (string, error) {
 	entries, err := s.storage.BatchCursorSnapshot(ctx, batchID)
 	if err != nil {

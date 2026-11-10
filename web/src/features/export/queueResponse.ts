@@ -21,7 +21,6 @@ export function idempotencyKeyForAttempt<Body>(
 export const isBatchActive = (batch: Batch | undefined) =>
   Boolean(batch && (isActiveState(batch.state) || batch.jobs.some(isJobActive)));
 
-/** Decode independently so one malformed entry never becomes an observation seed. */
 export function decodeBatchSeeds(entries: readonly unknown[]) {
   return entries.flatMap((entry) => {
     try {

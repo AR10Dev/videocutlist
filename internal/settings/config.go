@@ -1,8 +1,7 @@
-// Package config loads the process configuration from VIDEOCUTLIST_* variables.
 package config
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net"
 	"net/url"
@@ -35,8 +34,6 @@ const (
 
 const minimumBearerTokenBytes = 32
 
-// Config contains process settings only; filesystem access and service setup
-// belong to their respective packages.
 type Config struct {
 	ListenAddress      string
 	Port               int
@@ -68,7 +65,6 @@ type Config struct {
 	PreviewGridMS      int
 }
 
-// Load reads and validates VIDEOCUTLIST_* environment variables.
 func Load() (Config, error) {
 	return load(os.LookupEnv)
 }

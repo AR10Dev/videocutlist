@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 
 	store "videocutlist/internal/db"
@@ -31,7 +31,6 @@ func (e *DetectionUseCase) Submit(ctx context.Context, projectID, idempotencyKey
 	return e.submit(ctx, projectID, idempotencyKey, "detection-submit", "detection-submit", false, request)
 }
 
-// SubmitMCP admits an MCP detection command in a credential-owned namespace.
 func (e *DetectionUseCase) SubmitMCP(ctx context.Context, credentialID, projectID, commandKey string, request detection.Request) (detection.Job, error) {
 	if credentialID == "" {
 		return detection.Job{}, errors.New("mcp credential is required")

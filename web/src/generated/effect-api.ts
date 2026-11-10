@@ -8,7 +8,6 @@ import {
   HttpApiSecurity,
   OpenApi,
 } from "effect/http-api";
-// Native media component codec; its route remains outside the JSON API.
 export type Waveform = {
   readonly startMs: number;
   readonly durationMs: number;
@@ -16,30 +15,24 @@ export type Waveform = {
 } & { readonly [x: string]: Schema.Json };
 export const Waveform = Schema.StructWithRest(
   Schema.Struct({
-    startMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+    startMs: Schema.Int.check(
       Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
     ),
-    durationMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(120000).annotate({
-          expected: "a value less than or equal to 120000",
-        }),
-      ),
+    durationMs: Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    ).check(
+      Schema.isLessThanOrEqualTo(120000).annotate({
+        expected: "a value less than or equal to 120000",
+      }),
+    ),
     peaks: Schema.Array(
-      Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(0).annotate({
-            expected: "a value greater than or equal to 0",
-          }),
-        )
-        .check(
-          Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
-        ),
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
+        }),
+      ).check(
+        Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
+      ),
     )
       .check(Schema.isMinLength(16).annotate({ expected: "a value with a length of at least 16" }))
       .check(
@@ -49,41 +42,27 @@ export const Waveform = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "Waveform" });
 
-// non-recursive definitions
-export type MediaPage = {
-  readonly items: ReadonlyArray<
-    {
-      readonly id: string;
-      readonly name: string;
-      readonly durationMs: number;
-      readonly sizeBytes: number;
-      readonly container: string;
-      readonly streams: { readonly [x: string]: Schema.Json };
-      readonly etag: string;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly nextCursor?: string | null;
+export type Media = {
+  readonly id: string;
+  readonly name: string;
+  readonly durationMs: number;
+  readonly sizeBytes: number;
+  readonly container: string;
+  readonly streams: { readonly [x: string]: Schema.Json };
+  readonly etag: string;
 } & { readonly [x: string]: Schema.Json };
-export const MediaPage = Schema.StructWithRest(
+export const Media = Schema.StructWithRest(
   Schema.Struct({
-    items: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          id: Schema.String,
-          name: Schema.String,
-          durationMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-          sizeBytes: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-          container: Schema.String,
-          streams: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-          etag: Schema.String,
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-    nextCursor: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    id: Schema.String,
+    name: Schema.String,
+    durationMs: Schema.Int,
+    sizeBytes: Schema.Int,
+    container: Schema.String,
+    streams: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+    etag: Schema.String,
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "MediaPage" });
+).annotate({ identifier: "Media" });
 export type Error = {
   readonly error: {
     readonly code: string;
@@ -100,53 +79,18 @@ export const Error = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "Error" });
-export type FolderPage = {
-  readonly folders: ReadonlyArray<
-    { readonly id: string; readonly label: string } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly items: ReadonlyArray<
-    {
-      readonly id: string;
-      readonly name: string;
-      readonly durationMs: number;
-      readonly sizeBytes: number;
-      readonly container: string;
-      readonly streams: { readonly [x: string]: Schema.Json };
-      readonly etag: string;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly nextCursor?: string | null;
-} & { readonly [x: string]: Schema.Json };
-export const FolderPage = Schema.StructWithRest(
-  Schema.Struct({
-    folders: Schema.Array(
-      Schema.StructWithRest(Schema.Struct({ id: Schema.String, label: Schema.String }), [
-        Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-      ]),
-    ),
-    items: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          id: Schema.String,
-          name: Schema.String,
-          durationMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-          sizeBytes: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-          container: Schema.String,
-          streams: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-          etag: Schema.String,
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-    nextCursor: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-  }),
+export type FolderNode = { readonly id: string; readonly label: string } & {
+  readonly [x: string]: Schema.Json;
+};
+export const FolderNode = Schema.StructWithRest(
+  Schema.Struct({ id: Schema.String, label: Schema.String }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "FolderPage" });
-export type LibraryStatus = {
+).annotate({ identifier: "FolderNode" });
+export type RootLibraryStatus = {
   readonly state: "unconfigured" | "scanning" | "ready_empty" | "ready_with_media" | "failed";
-  readonly message: string;
+  readonly errorCode?: "scan_limit" | "cancelled" | "scan_failed";
 } & { readonly [x: string]: Schema.Json };
-export const LibraryStatus = Schema.StructWithRest(
+export const RootLibraryStatus = Schema.StructWithRest(
   Schema.Struct({
     state: Schema.Literals([
       "unconfigured",
@@ -155,10 +99,10 @@ export const LibraryStatus = Schema.StructWithRest(
       "ready_with_media",
       "failed",
     ]),
-    message: Schema.String,
+    errorCode: Schema.optionalKey(Schema.Literals(["scan_limit", "cancelled", "scan_failed"])),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "LibraryStatus" });
+).annotate({ identifier: "RootLibraryStatus" });
 export type ImportJob = {
   readonly id: string;
   readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -176,21 +120,17 @@ export type ImportJob = {
 export const ImportJob = Schema.StructWithRest(
   Schema.Struct({
     id: Schema.String.check(
-      Schema.isPattern(new RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
         expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
       }),
     ),
     state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-    progress: Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(0).annotate({
-          expected: "a value greater than or equal to 0",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
-      ),
-    indexed: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+    progress: Schema.Finite.check(
+      Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
+    ).check(
+      Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
+    ),
+    indexed: Schema.Int.check(
       Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
     ),
     rootResults: Schema.optionalKey(
@@ -212,527 +152,138 @@ export const ImportJob = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "ImportJob" });
-export type Media = {
+export type ExportStrategyCapability = {
+  readonly strategy: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
+  readonly supported: boolean;
+  readonly reasons: ReadonlyArray<
+    | "unsupported_container"
+    | "unsupported_filename_extension"
+    | "unsupported_video_codec"
+    | "non_constant_frame_rate"
+    | "non_constant_frame_timestamps"
+  >;
+} & { readonly [x: string]: Schema.Json };
+export const ExportStrategyCapability = Schema.StructWithRest(
+  Schema.Struct({
+    strategy: Schema.Literals(["stream_copy_preferred", "precise_reencode", "hybrid_smart_cut"]),
+    supported: Schema.Boolean,
+    reasons: Schema.Array(
+      Schema.Literals([
+        "unsupported_container",
+        "unsupported_filename_extension",
+        "unsupported_video_codec",
+        "non_constant_frame_rate",
+        "non_constant_frame_timestamps",
+      ]),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "ExportStrategyCapability" });
+export type ProjectSummary = {
   readonly id: string;
   readonly name: string;
-  readonly durationMs: number;
-  readonly sizeBytes: number;
-  readonly container: string;
-  readonly streams: { readonly [x: string]: Schema.Json };
-  readonly etag: string;
+  readonly revision: number;
+  readonly updatedAt: string;
 } & { readonly [x: string]: Schema.Json };
-export const Media = Schema.StructWithRest(
+export const ProjectSummary = Schema.StructWithRest(
   Schema.Struct({
     id: Schema.String,
     name: Schema.String,
-    durationMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    sizeBytes: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    container: Schema.String,
-    streams: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-    etag: Schema.String,
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "Media" });
-export type ExportCapabilities = {
-  readonly strategies: ReadonlyArray<
-    {
-      readonly strategy: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
-      readonly supported: boolean;
-      readonly reasons: ReadonlyArray<
-        | "unsupported_container"
-        | "unsupported_filename_extension"
-        | "unsupported_video_codec"
-        | "non_constant_frame_rate"
-        | "non_constant_frame_timestamps"
-      >;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-} & { readonly [x: string]: Schema.Json };
-export const ExportCapabilities = Schema.StructWithRest(
-  Schema.Struct({
-    strategies: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          strategy: Schema.Literals([
-            "stream_copy_preferred",
-            "precise_reencode",
-            "hybrid_smart_cut",
-          ]),
-          supported: Schema.Boolean,
-          reasons: Schema.Array(
-            Schema.Literals([
-              "unsupported_container",
-              "unsupported_filename_extension",
-              "unsupported_video_codec",
-              "non_constant_frame_rate",
-              "non_constant_frame_timestamps",
-            ]),
-          ),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
+    revision: Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
     ),
+    updatedAt: Schema.String.annotate({ format: "date-time" }),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "ExportCapabilities" });
-export type ProjectPage = {
-  readonly items: ReadonlyArray<
-    {
-      readonly id: string;
-      readonly name: string;
-      readonly revision: number;
-      readonly updatedAt: string;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly nextCursor: string | null;
-} & { readonly [x: string]: Schema.Json };
-export const ProjectPage = Schema.StructWithRest(
-  Schema.Struct({
-    items: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          id: Schema.String,
-          name: Schema.String,
-          revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-            Schema.isGreaterThanOrEqualTo(1).annotate({
-              expected: "a value greater than or equal to 1",
-            }),
-          ),
-          updatedAt: Schema.String.annotate({ format: "date-time" }),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-    nextCursor: Schema.Union([Schema.String, Schema.Null]),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "ProjectPage" });
+).annotate({ identifier: "ProjectSummary" });
 export type ProjectImportInput = { readonly content: string };
 export const ProjectImportInput = Schema.Struct({
   content: Schema.String.annotate({
     description: "UTF-8 project-file content limited to 1 MiB in bytes.",
   }),
 }).annotate({ identifier: "ProjectImportInput" });
-export type ProjectImportResult = {
-  readonly sourceFormat: "legacy" | "v2";
-  readonly mediaId?: string;
-  readonly document: {
-    readonly revision: number;
-    readonly schemaVersion: 2;
-    readonly name: string;
-    readonly items: ReadonlyArray<{
-      readonly id: string;
-      readonly mediaId: string;
-      readonly segments: ReadonlyArray<{
-        readonly id?: string;
-        readonly startMs: number;
-        readonly endMs: number;
-        readonly label?: string;
-        readonly included?: boolean;
-      }>;
-      readonly editorState?: {
-        readonly playheadMs: number;
-        readonly zoom: number;
-        readonly muted: boolean;
-      } & { readonly [x: string]: Schema.Json };
-      readonly exportOptions: {
-        readonly mode?: "merge" | "separate";
-        readonly selection?: "segments" | "gaps";
-        readonly streamIndexes?: ReadonlyArray<number>;
-        readonly cutStrategy?: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
-        readonly container?: "mkv" | "mp4" | "mov";
-        readonly destinationId?: string;
-        readonly filenameTemplate?: string;
-      };
-    }>;
-  };
+export type Segment = {
+  readonly id?: string;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly label?: string;
+  readonly included?: boolean;
 };
-export const ProjectImportResult = Schema.Struct({
-  sourceFormat: Schema.Literals(["legacy", "v2"]),
-  mediaId: Schema.optionalKey(
-    Schema.String.annotate({ description: "Present only when the source format is legacy." }).check(
-      Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
-        expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
-      }),
-    ),
-  ),
-  document: Schema.Struct({
-    revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-      Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
-    ),
-    schemaVersion: Schema.Literal(2),
-    name: Schema.String.check(
+export const Segment = Schema.Struct({
+  id: Schema.optionalKey(
+    Schema.String.check(
       Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
     ).check(
-      Schema.isMaxCodePoints(120).annotate({ expected: "a string with at most 120 code points" }),
+      Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     ),
-    items: Schema.Array(
-      Schema.Struct({
-        id: Schema.String.check(
-          Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
-            expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
-          }),
-        ),
-        mediaId: Schema.String.check(
-          Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
-            expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
-          }),
-        ),
-        segments: Schema.Array(
-          Schema.Struct({
-            id: Schema.optionalKey(
-              Schema.String.check(
-                Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
-              ).check(
-                Schema.isMaxCodePoints(128).annotate({
-                  expected: "a string with at most 128 code points",
-                }),
-              ),
-            ),
-            startMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            ),
-            endMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-              Schema.isGreaterThanOrEqualTo(1).annotate({
-                expected: "a value greater than or equal to 1",
-              }),
-            ),
-            label: Schema.optionalKey(
-              Schema.String.check(
-                Schema.isMaxCodePoints(200).annotate({
-                  expected: "a string with at most 200 code points",
-                }),
-              ),
-            ),
-            included: Schema.optionalKey(Schema.Boolean.annotate({ default: true })),
-          }),
-        ),
-        editorState: Schema.optionalKey(
-          Schema.StructWithRest(
-            Schema.Struct({
-              playheadMs: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ).check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-              zoom: Schema.Number.check(
-                Schema.isFinite().annotate({ expected: "a finite number" }),
-              ).check(Schema.isGreaterThan(0).annotate({ expected: "a value greater than 0" })),
-              muted: Schema.Boolean,
-            }),
-            [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-          ),
-        ),
-        exportOptions: Schema.Struct({
-          mode: Schema.optionalKey(Schema.Literals(["merge", "separate"])),
-          selection: Schema.optionalKey(Schema.Literals(["segments", "gaps"])),
-          streamIndexes: Schema.optionalKey(
-            Schema.Array(
-              Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-            ).check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
-          ),
-          cutStrategy: Schema.optionalKey(
-            Schema.Literals(["stream_copy_preferred", "precise_reencode", "hybrid_smart_cut"]),
-          ),
-          container: Schema.optionalKey(Schema.Literals(["mkv", "mp4", "mov"])),
-          destinationId: Schema.optionalKey(
-            Schema.String.check(
-              Schema.isMaxCodePoints(64).annotate({
-                expected: "a string with at most 64 code points",
-              }),
-            ),
-          ),
-          filenameTemplate: Schema.optionalKey(
-            Schema.String.annotate({
-              description:
-                "At most 160 UTF-8 bytes. Standard maxLength counts Unicode characters rather than bytes, so the server enforces this bound.",
-            }),
-          ),
-        }),
-      }),
-    ).check(Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" })),
-  }),
-}).annotate({ identifier: "ProjectImportResult" });
-export type Project = {
-  readonly id: string;
-  readonly updatedAt: string;
-  readonly revision: number;
-  readonly schemaVersion: 2;
-  readonly name: string;
-  readonly items: ReadonlyArray<{
-    readonly id: string;
-    readonly mediaId: string;
-    readonly segments: ReadonlyArray<{
-      readonly id?: string;
-      readonly startMs: number;
-      readonly endMs: number;
-      readonly label?: string;
-      readonly included?: boolean;
-    }>;
-    readonly editorState?: {
-      readonly playheadMs: number;
-      readonly zoom: number;
-      readonly muted: boolean;
-    } & { readonly [x: string]: Schema.Json };
-    readonly exportOptions: {
-      readonly mode?: "merge" | "separate";
-      readonly selection?: "segments" | "gaps";
-      readonly streamIndexes?: ReadonlyArray<number>;
-      readonly cutStrategy?: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
-      readonly container?: "mkv" | "mp4" | "mov";
-      readonly destinationId?: string;
-      readonly filenameTemplate?: string;
-    };
-  }>;
-};
-export const Project = Schema.Struct({
-  id: Schema.String,
-  updatedAt: Schema.String.annotate({ format: "date-time" }),
-  revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-    Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
   ),
-  schemaVersion: Schema.Literal(2),
-  name: Schema.String.check(
-    Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
-  ).check(
-    Schema.isMaxCodePoints(120).annotate({ expected: "a string with at most 120 code points" }),
-  ),
-  items: Schema.Array(
-    Schema.Struct({
-      id: Schema.String.check(
-        Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
-          expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
-        }),
-      ),
-      mediaId: Schema.String.check(
-        Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
-          expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
-        }),
-      ),
-      segments: Schema.Array(
-        Schema.Struct({
-          id: Schema.optionalKey(
-            Schema.String.check(
-              Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
-            ).check(
-              Schema.isMaxCodePoints(128).annotate({
-                expected: "a string with at most 128 code points",
-              }),
-            ),
-          ),
-          startMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-            Schema.isGreaterThanOrEqualTo(0).annotate({
-              expected: "a value greater than or equal to 0",
-            }),
-          ),
-          endMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-            Schema.isGreaterThanOrEqualTo(1).annotate({
-              expected: "a value greater than or equal to 1",
-            }),
-          ),
-          label: Schema.optionalKey(
-            Schema.String.check(
-              Schema.isMaxCodePoints(200).annotate({
-                expected: "a string with at most 200 code points",
-              }),
-            ),
-          ),
-          included: Schema.optionalKey(Schema.Boolean.annotate({ default: true })),
-        }),
-      ),
-      editorState: Schema.optionalKey(
-        Schema.StructWithRest(
-          Schema.Struct({
-            playheadMs: Schema.Number.check(
-              Schema.isInt().annotate({ expected: "an integer" }),
-            ).check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            ),
-            zoom: Schema.Number.check(
-              Schema.isFinite().annotate({ expected: "a finite number" }),
-            ).check(Schema.isGreaterThan(0).annotate({ expected: "a value greater than 0" })),
-            muted: Schema.Boolean,
-          }),
-          [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-        ),
-      ),
-      exportOptions: Schema.Struct({
-        mode: Schema.optionalKey(Schema.Literals(["merge", "separate"])),
-        selection: Schema.optionalKey(Schema.Literals(["segments", "gaps"])),
-        streamIndexes: Schema.optionalKey(
-          Schema.Array(
-            Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            ),
-          ).check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
-        ),
-        cutStrategy: Schema.optionalKey(
-          Schema.Literals(["stream_copy_preferred", "precise_reencode", "hybrid_smart_cut"]),
-        ),
-        container: Schema.optionalKey(Schema.Literals(["mkv", "mp4", "mov"])),
-        destinationId: Schema.optionalKey(
-          Schema.String.check(
-            Schema.isMaxCodePoints(64).annotate({
-              expected: "a string with at most 64 code points",
-            }),
-          ),
-        ),
-        filenameTemplate: Schema.optionalKey(
-          Schema.String.annotate({
-            description:
-              "At most 160 UTF-8 bytes. Standard maxLength counts Unicode characters rather than bytes, so the server enforces this bound.",
-          }),
-        ),
-      }),
-    }),
-  ).check(Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" })),
-}).annotate({ identifier: "Project" });
-export type ProjectInput = {
-  readonly revision: number;
-  readonly schemaVersion: 2;
-  readonly name: string;
-  readonly items: ReadonlyArray<{
-    readonly id: string;
-    readonly mediaId: string;
-    readonly segments: ReadonlyArray<{
-      readonly id?: string;
-      readonly startMs: number;
-      readonly endMs: number;
-      readonly label?: string;
-      readonly included?: boolean;
-    }>;
-    readonly editorState?: {
-      readonly playheadMs: number;
-      readonly zoom: number;
-      readonly muted: boolean;
-    } & { readonly [x: string]: Schema.Json };
-    readonly exportOptions: {
-      readonly mode?: "merge" | "separate";
-      readonly selection?: "segments" | "gaps";
-      readonly streamIndexes?: ReadonlyArray<number>;
-      readonly cutStrategy?: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
-      readonly container?: "mkv" | "mp4" | "mov";
-      readonly destinationId?: string;
-      readonly filenameTemplate?: string;
-    };
-  }>;
-};
-export const ProjectInput = Schema.Struct({
-  revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+  startMs: Schema.Int.check(
     Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
   ),
-  schemaVersion: Schema.Literal(2),
-  name: Schema.String.check(
-    Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
-  ).check(
-    Schema.isMaxCodePoints(120).annotate({ expected: "a string with at most 120 code points" }),
+  endMs: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
   ),
-  items: Schema.Array(
-    Schema.Struct({
-      id: Schema.String.check(
-        Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
-          expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
+  label: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isMaxCodePoints(200).annotate({ expected: "a string with at most 200 code points" }),
+    ),
+  ),
+  included: Schema.optionalKey(Schema.Boolean.annotate({ default: true })),
+}).annotate({ identifier: "Segment" });
+export type UIState = {
+  readonly playheadMs: number;
+  readonly zoom: number;
+  readonly muted: boolean;
+} & { readonly [x: string]: Schema.Json };
+export const UIState = Schema.StructWithRest(
+  Schema.Struct({
+    playheadMs: Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
+    ),
+    zoom: Schema.Finite.check(
+      Schema.isGreaterThan(0).annotate({ expected: "a value greater than 0" }),
+    ),
+    muted: Schema.Boolean,
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "UIState" });
+export type ProjectExportOptions = {
+  readonly mode?: "merge" | "separate";
+  readonly selection?: "segments" | "gaps";
+  readonly streamIndexes?: ReadonlyArray<number>;
+  readonly cutStrategy?: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
+  readonly container?: "mkv" | "mp4" | "mov";
+  readonly destinationId?: string;
+  readonly filenameTemplate?: string;
+};
+export const ProjectExportOptions = Schema.Struct({
+  mode: Schema.optionalKey(Schema.Literals(["merge", "separate"])),
+  selection: Schema.optionalKey(Schema.Literals(["segments", "gaps"])),
+  streamIndexes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
         }),
       ),
-      mediaId: Schema.String.check(
-        Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
-          expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
-        }),
-      ),
-      segments: Schema.Array(
-        Schema.Struct({
-          id: Schema.optionalKey(
-            Schema.String.check(
-              Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
-            ).check(
-              Schema.isMaxCodePoints(128).annotate({
-                expected: "a string with at most 128 code points",
-              }),
-            ),
-          ),
-          startMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-            Schema.isGreaterThanOrEqualTo(0).annotate({
-              expected: "a value greater than or equal to 0",
-            }),
-          ),
-          endMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-            Schema.isGreaterThanOrEqualTo(1).annotate({
-              expected: "a value greater than or equal to 1",
-            }),
-          ),
-          label: Schema.optionalKey(
-            Schema.String.check(
-              Schema.isMaxCodePoints(200).annotate({
-                expected: "a string with at most 200 code points",
-              }),
-            ),
-          ),
-          included: Schema.optionalKey(Schema.Boolean.annotate({ default: true })),
-        }),
-      ),
-      editorState: Schema.optionalKey(
-        Schema.StructWithRest(
-          Schema.Struct({
-            playheadMs: Schema.Number.check(
-              Schema.isInt().annotate({ expected: "an integer" }),
-            ).check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            ),
-            zoom: Schema.Number.check(
-              Schema.isFinite().annotate({ expected: "a finite number" }),
-            ).check(Schema.isGreaterThan(0).annotate({ expected: "a value greater than 0" })),
-            muted: Schema.Boolean,
-          }),
-          [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-        ),
-      ),
-      exportOptions: Schema.Struct({
-        mode: Schema.optionalKey(Schema.Literals(["merge", "separate"])),
-        selection: Schema.optionalKey(Schema.Literals(["segments", "gaps"])),
-        streamIndexes: Schema.optionalKey(
-          Schema.Array(
-            Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            ),
-          ).check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
-        ),
-        cutStrategy: Schema.optionalKey(
-          Schema.Literals(["stream_copy_preferred", "precise_reencode", "hybrid_smart_cut"]),
-        ),
-        container: Schema.optionalKey(Schema.Literals(["mkv", "mp4", "mov"])),
-        destinationId: Schema.optionalKey(
-          Schema.String.check(
-            Schema.isMaxCodePoints(64).annotate({
-              expected: "a string with at most 64 code points",
-            }),
-          ),
-        ),
-        filenameTemplate: Schema.optionalKey(
-          Schema.String.annotate({
-            description:
-              "At most 160 UTF-8 bytes. Standard maxLength counts Unicode characters rather than bytes, so the server enforces this bound.",
-          }),
-        ),
-      }),
+    ).check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
+  ),
+  cutStrategy: Schema.optionalKey(
+    Schema.Literals(["stream_copy_preferred", "precise_reencode", "hybrid_smart_cut"]),
+  ),
+  container: Schema.optionalKey(Schema.Literals(["mkv", "mp4", "mov"])),
+  destinationId: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isMaxCodePoints(64).annotate({ expected: "a string with at most 64 code points" }),
+    ),
+  ),
+  filenameTemplate: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "At most 160 UTF-8 bytes. Standard maxLength counts Unicode characters rather than bytes, so the server enforces this bound.",
     }),
-  ).check(Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" })),
-}).annotate({ identifier: "ProjectInput" });
+  ),
+}).annotate({ identifier: "ProjectExportOptions" });
 export type DetectionInput = {
   readonly mediaId: string;
   readonly projectItemId: string;
@@ -747,123 +298,71 @@ export const DetectionInput = Schema.StructWithRest(
   Schema.Struct({
     mediaId: Schema.String,
     projectItemId: Schema.String,
-    projectRevision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+    projectRevision: Schema.Int.check(
       Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
     ),
     kind: Schema.Literals(["silence", "black", "scene"]),
     sourceFingerprint: Schema.optionalKey(Schema.String),
-    noiseDb: Schema.optionalKey(
-      Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" })),
-    ),
+    noiseDb: Schema.optionalKey(Schema.Finite),
     minDurationMs: Schema.optionalKey(
-      Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+      Schema.Int.check(
         Schema.isGreaterThanOrEqualTo(0).annotate({
           expected: "a value greater than or equal to 0",
         }),
       ),
     ),
     sceneThreshold: Schema.optionalKey(
-      Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(0).annotate({
-            expected: "a value greater than or equal to 0",
-          }),
-        )
-        .check(
-          Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
-        ),
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
+        }),
+      ).check(
+        Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
+      ),
     ),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "DetectionInput" });
-export type DetectionJob = {
+export type DetectionRangeCandidate = {
   readonly id: string;
-  readonly type: "detection";
-  readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   readonly mediaId: string;
   readonly projectId: string;
   readonly projectRevision: number;
-  readonly kind: "silence" | "black" | "scene";
-  readonly candidates?: ReadonlyArray<
-    | {
-        readonly id: string;
-        readonly mediaId: string;
-        readonly projectId: string;
-        readonly projectRevision: number;
-        readonly startMs: number;
-        readonly endMs: number;
-        readonly source: "silence" | "black";
-      }
-    | {
-        readonly id: string;
-        readonly mediaId: string;
-        readonly projectId: string;
-        readonly projectRevision: number;
-        readonly pointMs: number;
-        readonly source: "scene";
-      }
-  >;
-  readonly errorCode?: string;
-} & { readonly [x: string]: Schema.Json };
-export const DetectionJob = Schema.StructWithRest(
-  Schema.Struct({
-    id: Schema.String,
-    type: Schema.Literal("detection"),
-    state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-    mediaId: Schema.String,
-    projectId: Schema.String,
-    projectRevision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    kind: Schema.Literals(["silence", "black", "scene"]),
-    candidates: Schema.optionalKey(
-      Schema.Array(
-        Schema.Union(
-          [
-            Schema.Struct({
-              id: Schema.String,
-              mediaId: Schema.String,
-              projectId: Schema.String,
-              projectRevision: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ),
-              startMs: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ).check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-              endMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                Schema.isGreaterThanOrEqualTo(1).annotate({
-                  expected: "a value greater than or equal to 1",
-                }),
-              ),
-              source: Schema.Literals(["silence", "black"]),
-            }),
-            Schema.Struct({
-              id: Schema.String,
-              mediaId: Schema.String,
-              projectId: Schema.String,
-              projectRevision: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ),
-              pointMs: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ).check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-              source: Schema.Literal("scene"),
-            }),
-          ],
-          { mode: "oneOf" },
-        ),
-      ),
-    ),
-    errorCode: Schema.optionalKey(Schema.String),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "DetectionJob" });
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly source: "silence" | "black";
+};
+export const DetectionRangeCandidate = Schema.Struct({
+  id: Schema.String,
+  mediaId: Schema.String,
+  projectId: Schema.String,
+  projectRevision: Schema.Int,
+  startMs: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
+  ),
+  endMs: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+  ),
+  source: Schema.Literals(["silence", "black"]),
+}).annotate({ identifier: "DetectionRangeCandidate" });
+export type DetectionPointCandidate = {
+  readonly id: string;
+  readonly mediaId: string;
+  readonly projectId: string;
+  readonly projectRevision: number;
+  readonly pointMs: number;
+  readonly source: "scene";
+};
+export const DetectionPointCandidate = Schema.Struct({
+  id: Schema.String,
+  mediaId: Schema.String,
+  projectId: Schema.String,
+  projectRevision: Schema.Int,
+  pointMs: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
+  ),
+  source: Schema.Literal("scene"),
+}).annotate({ identifier: "DetectionPointCandidate" });
 export type ExportSubmissionInput = {
   readonly projectRevision: number;
   readonly itemIds?: ReadonlyArray<string>;
@@ -885,781 +384,6 @@ export const ExportSubmissionInput = Schema.Struct({
       .check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
   ),
 }).annotate({ identifier: "ExportSubmissionInput" });
-export type BatchExportSubmission = {
-  readonly batchId: string;
-  readonly jobs: ReadonlyArray<
-    {
-      readonly id: string;
-      readonly batchId?: string;
-      readonly projectItemId?: string;
-      readonly mediaLabel?: string;
-      readonly mediaId?: string;
-      readonly projectId?: string;
-      readonly projectRevision?: number;
-      readonly kind?: string;
-      readonly type: "export" | "detection" | "library_scan";
-      readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-      readonly revision: number;
-      readonly progress?: number;
-      readonly result?: {
-        readonly container?: "mkv" | "mp4" | "mov";
-        readonly outputName?: string;
-        readonly outputNames?: ReadonlyArray<string>;
-        readonly outputFailures?: ReadonlyArray<{
-          readonly segment: number;
-          readonly code: string;
-          readonly message: string;
-        }>;
-        readonly sizeBytes: number;
-        readonly retainUntil: string;
-        readonly destinationId?: string;
-        readonly destinationKind?: "download" | "archive" | "source_adjacent";
-        readonly appliedStrategies?: ReadonlyArray<{
-          readonly segment: number;
-          readonly outputName?: string;
-          readonly strategy: string;
-        }>;
-      };
-      readonly strategy?: string;
-      readonly container?: "mkv" | "mp4" | "mov";
-      readonly mode?: "merge" | "separate";
-      readonly selection?: "segments" | "gaps";
-      readonly selectedStreams?: ReadonlyArray<number>;
-      readonly appliedStrategy?: string;
-      readonly warnings?: ReadonlyArray<string>;
-      readonly warningDetails?: ReadonlyArray<
-        {
-          readonly severity: string;
-          readonly code: string;
-          readonly message: string;
-          readonly streamIndex?: number;
-        } & { readonly [x: string]: Schema.Json }
-      >;
-      readonly verified?: boolean;
-      readonly errorCode?: string;
-      readonly createdAt: string;
-      readonly updatedAt: string;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-} & { readonly [x: string]: Schema.Json };
-export const BatchExportSubmission = Schema.StructWithRest(
-  Schema.Struct({
-    batchId: Schema.String,
-    jobs: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          id: Schema.String,
-          batchId: Schema.optionalKey(Schema.String),
-          projectItemId: Schema.optionalKey(Schema.String),
-          mediaLabel: Schema.optionalKey(Schema.String),
-          mediaId: Schema.optionalKey(Schema.String),
-          projectId: Schema.optionalKey(Schema.String),
-          projectRevision: Schema.optionalKey(
-            Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-          ),
-          kind: Schema.optionalKey(Schema.String),
-          type: Schema.Literals(["export", "detection", "library_scan"]),
-          state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-          revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-            Schema.isGreaterThanOrEqualTo(1).annotate({
-              expected: "a value greater than or equal to 1",
-            }),
-          ),
-          progress: Schema.optionalKey(
-            Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-              .check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              )
-              .check(
-                Schema.isLessThanOrEqualTo(1).annotate({
-                  expected: "a value less than or equal to 1",
-                }),
-              ),
-          ),
-          result: Schema.optionalKey(
-            Schema.Struct({
-              container: Schema.optionalKey(
-                Schema.Literals(["mkv", "mp4", "mov"]).annotate({
-                  description: "Published output container.",
-                }),
-              ),
-              outputName: Schema.optionalKey(
-                Schema.String.annotate({
-                  description: "Published merged-export filename, never a filesystem path.",
-                }),
-              ),
-              outputNames: Schema.optionalKey(
-                Schema.Array(Schema.String).annotate({
-                  description: "Published separate-export filenames, never filesystem paths.",
-                }),
-              ),
-              outputFailures: Schema.optionalKey(
-                Schema.Array(
-                  Schema.Struct({
-                    segment: Schema.Number.check(
-                      Schema.isInt().annotate({ expected: "an integer" }),
-                    ).check(
-                      Schema.isGreaterThanOrEqualTo(1).annotate({
-                        expected: "a value greater than or equal to 1",
-                      }),
-                    ),
-                    code: Schema.String,
-                    message: Schema.String,
-                  }),
-                ).annotate({
-                  description: "Per-segment failures when a separate export partially succeeds.",
-                }),
-              ),
-              sizeBytes: Schema.Number.annotate({ format: "int64" })
-                .check(Schema.isInt().annotate({ expected: "an integer" }))
-                .check(
-                  Schema.isGreaterThanOrEqualTo(0).annotate({
-                    expected: "a value greater than or equal to 0",
-                  }),
-                ),
-              retainUntil: Schema.String.annotate({ format: "date-time" }),
-              destinationId: Schema.optionalKey(Schema.String),
-              destinationKind: Schema.optionalKey(
-                Schema.Literals(["download", "archive", "source_adjacent"]),
-              ),
-              appliedStrategies: Schema.optionalKey(
-                Schema.Array(
-                  Schema.Struct({
-                    segment: Schema.Number.check(
-                      Schema.isInt().annotate({ expected: "an integer" }),
-                    ).check(
-                      Schema.isGreaterThanOrEqualTo(1).annotate({
-                        expected: "a value greater than or equal to 1",
-                      }),
-                    ),
-                    outputName: Schema.optionalKey(
-                      Schema.String.annotate({
-                        description: "Published separate-export filename, never a filesystem path.",
-                      }),
-                    ),
-                    strategy: Schema.String,
-                  }),
-                ).annotate({
-                  description:
-                    "Strategy used for each selected segment; outputName identifies separately published outputs.",
-                }),
-              ),
-            }).annotate({ description: "Present only when an export job succeeded." }),
-          ),
-          strategy: Schema.optionalKey(
-            Schema.String.annotate({ description: "Requested cut strategy." }),
-          ),
-          container: Schema.optionalKey(
-            Schema.Literals(["mkv", "mp4", "mov"]).annotate({
-              description: "Requested output container.",
-            }),
-          ),
-          mode: Schema.optionalKey(
-            Schema.Literals(["merge", "separate"]).annotate({
-              description: "Requested output arrangement.",
-            }),
-          ),
-          selection: Schema.optionalKey(
-            Schema.Literals(["segments", "gaps"]).annotate({
-              description: "Requested ranges (included cuts or gaps between cuts).",
-            }),
-          ),
-          selectedStreams: Schema.optionalKey(
-            Schema.Array(
-              Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-            ).annotate({ description: "Resolved stream indexes used by the export job." }),
-          ),
-          appliedStrategy: Schema.optionalKey(
-            Schema.String.annotate({
-              description:
-                "Strategy used by every selected segment; omitted when segments use different strategies. See result.appliedStrategies for per-segment values.",
-            }),
-          ),
-          warnings: Schema.optionalKey(Schema.Array(Schema.String)),
-          warningDetails: Schema.optionalKey(
-            Schema.Array(
-              Schema.StructWithRest(
-                Schema.Struct({
-                  severity: Schema.String,
-                  code: Schema.String,
-                  message: Schema.String,
-                  streamIndex: Schema.optionalKey(
-                    Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                      Schema.isGreaterThanOrEqualTo(0).annotate({
-                        expected: "a value greater than or equal to 0",
-                      }),
-                    ),
-                  ),
-                }),
-                [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-              ),
-            ),
-          ),
-          verified: Schema.optionalKey(
-            Schema.Boolean.annotate({
-              description: "False when the output requires human inspection.",
-            }),
-          ),
-          errorCode: Schema.optionalKey(
-            Schema.String.annotate({
-              description: "Stable export failure code; present only when state is failed.",
-            }),
-          ),
-          createdAt: Schema.String.annotate({ format: "date-time" }),
-          updatedAt: Schema.String.annotate({ format: "date-time" }),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "BatchExportSubmission" });
-export type BatchPage = {
-  readonly items: ReadonlyArray<
-    {
-      readonly batchId: string;
-      readonly projectId?: string;
-      readonly projectRevision?: number;
-      readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-      readonly progress: number;
-      readonly jobs: ReadonlyArray<
-        {
-          readonly id: string;
-          readonly batchId?: string;
-          readonly projectItemId?: string;
-          readonly mediaLabel?: string;
-          readonly mediaId?: string;
-          readonly projectId?: string;
-          readonly projectRevision?: number;
-          readonly kind?: string;
-          readonly type: "export" | "detection" | "library_scan";
-          readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-          readonly revision: number;
-          readonly progress?: number;
-          readonly result?: {
-            readonly container?: "mkv" | "mp4" | "mov";
-            readonly outputName?: string;
-            readonly outputNames?: ReadonlyArray<string>;
-            readonly outputFailures?: ReadonlyArray<{
-              readonly segment: number;
-              readonly code: string;
-              readonly message: string;
-            }>;
-            readonly sizeBytes: number;
-            readonly retainUntil: string;
-            readonly destinationId?: string;
-            readonly destinationKind?: "download" | "archive" | "source_adjacent";
-            readonly appliedStrategies?: ReadonlyArray<{
-              readonly segment: number;
-              readonly outputName?: string;
-              readonly strategy: string;
-            }>;
-          };
-          readonly strategy?: string;
-          readonly container?: "mkv" | "mp4" | "mov";
-          readonly mode?: "merge" | "separate";
-          readonly selection?: "segments" | "gaps";
-          readonly selectedStreams?: ReadonlyArray<number>;
-          readonly appliedStrategy?: string;
-          readonly warnings?: ReadonlyArray<string>;
-          readonly warningDetails?: ReadonlyArray<
-            {
-              readonly severity: string;
-              readonly code: string;
-              readonly message: string;
-              readonly streamIndex?: number;
-            } & { readonly [x: string]: Schema.Json }
-          >;
-          readonly verified?: boolean;
-          readonly errorCode?: string;
-          readonly createdAt: string;
-          readonly updatedAt: string;
-        } & { readonly [x: string]: Schema.Json }
-      >;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly nextCursor: string | null;
-} & { readonly [x: string]: Schema.Json };
-export const BatchPage = Schema.StructWithRest(
-  Schema.Struct({
-    items: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          batchId: Schema.String,
-          projectId: Schema.optionalKey(Schema.String),
-          projectRevision: Schema.optionalKey(
-            Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-              Schema.isGreaterThanOrEqualTo(1).annotate({
-                expected: "a value greater than or equal to 1",
-              }),
-            ),
-          ),
-          state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-          progress: Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-            .check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            )
-            .check(
-              Schema.isLessThanOrEqualTo(1).annotate({
-                expected: "a value less than or equal to 1",
-              }),
-            ),
-          jobs: Schema.Array(
-            Schema.StructWithRest(
-              Schema.Struct({
-                id: Schema.String,
-                batchId: Schema.optionalKey(Schema.String),
-                projectItemId: Schema.optionalKey(Schema.String),
-                mediaLabel: Schema.optionalKey(Schema.String),
-                mediaId: Schema.optionalKey(Schema.String),
-                projectId: Schema.optionalKey(Schema.String),
-                projectRevision: Schema.optionalKey(
-                  Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-                ),
-                kind: Schema.optionalKey(Schema.String),
-                type: Schema.Literals(["export", "detection", "library_scan"]),
-                state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-                revision: Schema.Number.check(
-                  Schema.isInt().annotate({ expected: "an integer" }),
-                ).check(
-                  Schema.isGreaterThanOrEqualTo(1).annotate({
-                    expected: "a value greater than or equal to 1",
-                  }),
-                ),
-                progress: Schema.optionalKey(
-                  Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-                    .check(
-                      Schema.isGreaterThanOrEqualTo(0).annotate({
-                        expected: "a value greater than or equal to 0",
-                      }),
-                    )
-                    .check(
-                      Schema.isLessThanOrEqualTo(1).annotate({
-                        expected: "a value less than or equal to 1",
-                      }),
-                    ),
-                ),
-                result: Schema.optionalKey(
-                  Schema.Struct({
-                    container: Schema.optionalKey(
-                      Schema.Literals(["mkv", "mp4", "mov"]).annotate({
-                        description: "Published output container.",
-                      }),
-                    ),
-                    outputName: Schema.optionalKey(
-                      Schema.String.annotate({
-                        description: "Published merged-export filename, never a filesystem path.",
-                      }),
-                    ),
-                    outputNames: Schema.optionalKey(
-                      Schema.Array(Schema.String).annotate({
-                        description: "Published separate-export filenames, never filesystem paths.",
-                      }),
-                    ),
-                    outputFailures: Schema.optionalKey(
-                      Schema.Array(
-                        Schema.Struct({
-                          segment: Schema.Number.check(
-                            Schema.isInt().annotate({ expected: "an integer" }),
-                          ).check(
-                            Schema.isGreaterThanOrEqualTo(1).annotate({
-                              expected: "a value greater than or equal to 1",
-                            }),
-                          ),
-                          code: Schema.String,
-                          message: Schema.String,
-                        }),
-                      ).annotate({
-                        description:
-                          "Per-segment failures when a separate export partially succeeds.",
-                      }),
-                    ),
-                    sizeBytes: Schema.Number.annotate({ format: "int64" })
-                      .check(Schema.isInt().annotate({ expected: "an integer" }))
-                      .check(
-                        Schema.isGreaterThanOrEqualTo(0).annotate({
-                          expected: "a value greater than or equal to 0",
-                        }),
-                      ),
-                    retainUntil: Schema.String.annotate({ format: "date-time" }),
-                    destinationId: Schema.optionalKey(Schema.String),
-                    destinationKind: Schema.optionalKey(
-                      Schema.Literals(["download", "archive", "source_adjacent"]),
-                    ),
-                    appliedStrategies: Schema.optionalKey(
-                      Schema.Array(
-                        Schema.Struct({
-                          segment: Schema.Number.check(
-                            Schema.isInt().annotate({ expected: "an integer" }),
-                          ).check(
-                            Schema.isGreaterThanOrEqualTo(1).annotate({
-                              expected: "a value greater than or equal to 1",
-                            }),
-                          ),
-                          outputName: Schema.optionalKey(
-                            Schema.String.annotate({
-                              description:
-                                "Published separate-export filename, never a filesystem path.",
-                            }),
-                          ),
-                          strategy: Schema.String,
-                        }),
-                      ).annotate({
-                        description:
-                          "Strategy used for each selected segment; outputName identifies separately published outputs.",
-                      }),
-                    ),
-                  }).annotate({ description: "Present only when an export job succeeded." }),
-                ),
-                strategy: Schema.optionalKey(
-                  Schema.String.annotate({ description: "Requested cut strategy." }),
-                ),
-                container: Schema.optionalKey(
-                  Schema.Literals(["mkv", "mp4", "mov"]).annotate({
-                    description: "Requested output container.",
-                  }),
-                ),
-                mode: Schema.optionalKey(
-                  Schema.Literals(["merge", "separate"]).annotate({
-                    description: "Requested output arrangement.",
-                  }),
-                ),
-                selection: Schema.optionalKey(
-                  Schema.Literals(["segments", "gaps"]).annotate({
-                    description: "Requested ranges (included cuts or gaps between cuts).",
-                  }),
-                ),
-                selectedStreams: Schema.optionalKey(
-                  Schema.Array(
-                    Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                      Schema.isGreaterThanOrEqualTo(0).annotate({
-                        expected: "a value greater than or equal to 0",
-                      }),
-                    ),
-                  ).annotate({ description: "Resolved stream indexes used by the export job." }),
-                ),
-                appliedStrategy: Schema.optionalKey(
-                  Schema.String.annotate({
-                    description:
-                      "Strategy used by every selected segment; omitted when segments use different strategies. See result.appliedStrategies for per-segment values.",
-                  }),
-                ),
-                warnings: Schema.optionalKey(Schema.Array(Schema.String)),
-                warningDetails: Schema.optionalKey(
-                  Schema.Array(
-                    Schema.StructWithRest(
-                      Schema.Struct({
-                        severity: Schema.String,
-                        code: Schema.String,
-                        message: Schema.String,
-                        streamIndex: Schema.optionalKey(
-                          Schema.Number.check(
-                            Schema.isInt().annotate({ expected: "an integer" }),
-                          ).check(
-                            Schema.isGreaterThanOrEqualTo(0).annotate({
-                              expected: "a value greater than or equal to 0",
-                            }),
-                          ),
-                        ),
-                      }),
-                      [
-                        Schema.Record(
-                          Schema.String,
-                          Schema.Json.annotate({ expected: "JSON value" }),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                verified: Schema.optionalKey(
-                  Schema.Boolean.annotate({
-                    description: "False when the output requires human inspection.",
-                  }),
-                ),
-                errorCode: Schema.optionalKey(
-                  Schema.String.annotate({
-                    description: "Stable export failure code; present only when state is failed.",
-                  }),
-                ),
-                createdAt: Schema.String.annotate({ format: "date-time" }),
-                updatedAt: Schema.String.annotate({ format: "date-time" }),
-              }),
-              [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-            ),
-          ),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-    nextCursor: Schema.Union([Schema.String, Schema.Null]),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "BatchPage" });
-export type Batch = {
-  readonly batchId: string;
-  readonly projectId?: string;
-  readonly projectRevision?: number;
-  readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-  readonly progress: number;
-  readonly jobs: ReadonlyArray<
-    {
-      readonly id: string;
-      readonly batchId?: string;
-      readonly projectItemId?: string;
-      readonly mediaLabel?: string;
-      readonly mediaId?: string;
-      readonly projectId?: string;
-      readonly projectRevision?: number;
-      readonly kind?: string;
-      readonly type: "export" | "detection" | "library_scan";
-      readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-      readonly revision: number;
-      readonly progress?: number;
-      readonly result?: {
-        readonly container?: "mkv" | "mp4" | "mov";
-        readonly outputName?: string;
-        readonly outputNames?: ReadonlyArray<string>;
-        readonly outputFailures?: ReadonlyArray<{
-          readonly segment: number;
-          readonly code: string;
-          readonly message: string;
-        }>;
-        readonly sizeBytes: number;
-        readonly retainUntil: string;
-        readonly destinationId?: string;
-        readonly destinationKind?: "download" | "archive" | "source_adjacent";
-        readonly appliedStrategies?: ReadonlyArray<{
-          readonly segment: number;
-          readonly outputName?: string;
-          readonly strategy: string;
-        }>;
-      };
-      readonly strategy?: string;
-      readonly container?: "mkv" | "mp4" | "mov";
-      readonly mode?: "merge" | "separate";
-      readonly selection?: "segments" | "gaps";
-      readonly selectedStreams?: ReadonlyArray<number>;
-      readonly appliedStrategy?: string;
-      readonly warnings?: ReadonlyArray<string>;
-      readonly warningDetails?: ReadonlyArray<
-        {
-          readonly severity: string;
-          readonly code: string;
-          readonly message: string;
-          readonly streamIndex?: number;
-        } & { readonly [x: string]: Schema.Json }
-      >;
-      readonly verified?: boolean;
-      readonly errorCode?: string;
-      readonly createdAt: string;
-      readonly updatedAt: string;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-} & { readonly [x: string]: Schema.Json };
-export const Batch = Schema.StructWithRest(
-  Schema.Struct({
-    batchId: Schema.String,
-    projectId: Schema.optionalKey(Schema.String),
-    projectRevision: Schema.optionalKey(
-      Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      ),
-    ),
-    state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-    progress: Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(0).annotate({
-          expected: "a value greater than or equal to 0",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
-      ),
-    jobs: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          id: Schema.String,
-          batchId: Schema.optionalKey(Schema.String),
-          projectItemId: Schema.optionalKey(Schema.String),
-          mediaLabel: Schema.optionalKey(Schema.String),
-          mediaId: Schema.optionalKey(Schema.String),
-          projectId: Schema.optionalKey(Schema.String),
-          projectRevision: Schema.optionalKey(
-            Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-          ),
-          kind: Schema.optionalKey(Schema.String),
-          type: Schema.Literals(["export", "detection", "library_scan"]),
-          state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-          revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-            Schema.isGreaterThanOrEqualTo(1).annotate({
-              expected: "a value greater than or equal to 1",
-            }),
-          ),
-          progress: Schema.optionalKey(
-            Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-              .check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              )
-              .check(
-                Schema.isLessThanOrEqualTo(1).annotate({
-                  expected: "a value less than or equal to 1",
-                }),
-              ),
-          ),
-          result: Schema.optionalKey(
-            Schema.Struct({
-              container: Schema.optionalKey(
-                Schema.Literals(["mkv", "mp4", "mov"]).annotate({
-                  description: "Published output container.",
-                }),
-              ),
-              outputName: Schema.optionalKey(
-                Schema.String.annotate({
-                  description: "Published merged-export filename, never a filesystem path.",
-                }),
-              ),
-              outputNames: Schema.optionalKey(
-                Schema.Array(Schema.String).annotate({
-                  description: "Published separate-export filenames, never filesystem paths.",
-                }),
-              ),
-              outputFailures: Schema.optionalKey(
-                Schema.Array(
-                  Schema.Struct({
-                    segment: Schema.Number.check(
-                      Schema.isInt().annotate({ expected: "an integer" }),
-                    ).check(
-                      Schema.isGreaterThanOrEqualTo(1).annotate({
-                        expected: "a value greater than or equal to 1",
-                      }),
-                    ),
-                    code: Schema.String,
-                    message: Schema.String,
-                  }),
-                ).annotate({
-                  description: "Per-segment failures when a separate export partially succeeds.",
-                }),
-              ),
-              sizeBytes: Schema.Number.annotate({ format: "int64" })
-                .check(Schema.isInt().annotate({ expected: "an integer" }))
-                .check(
-                  Schema.isGreaterThanOrEqualTo(0).annotate({
-                    expected: "a value greater than or equal to 0",
-                  }),
-                ),
-              retainUntil: Schema.String.annotate({ format: "date-time" }),
-              destinationId: Schema.optionalKey(Schema.String),
-              destinationKind: Schema.optionalKey(
-                Schema.Literals(["download", "archive", "source_adjacent"]),
-              ),
-              appliedStrategies: Schema.optionalKey(
-                Schema.Array(
-                  Schema.Struct({
-                    segment: Schema.Number.check(
-                      Schema.isInt().annotate({ expected: "an integer" }),
-                    ).check(
-                      Schema.isGreaterThanOrEqualTo(1).annotate({
-                        expected: "a value greater than or equal to 1",
-                      }),
-                    ),
-                    outputName: Schema.optionalKey(
-                      Schema.String.annotate({
-                        description: "Published separate-export filename, never a filesystem path.",
-                      }),
-                    ),
-                    strategy: Schema.String,
-                  }),
-                ).annotate({
-                  description:
-                    "Strategy used for each selected segment; outputName identifies separately published outputs.",
-                }),
-              ),
-            }).annotate({ description: "Present only when an export job succeeded." }),
-          ),
-          strategy: Schema.optionalKey(
-            Schema.String.annotate({ description: "Requested cut strategy." }),
-          ),
-          container: Schema.optionalKey(
-            Schema.Literals(["mkv", "mp4", "mov"]).annotate({
-              description: "Requested output container.",
-            }),
-          ),
-          mode: Schema.optionalKey(
-            Schema.Literals(["merge", "separate"]).annotate({
-              description: "Requested output arrangement.",
-            }),
-          ),
-          selection: Schema.optionalKey(
-            Schema.Literals(["segments", "gaps"]).annotate({
-              description: "Requested ranges (included cuts or gaps between cuts).",
-            }),
-          ),
-          selectedStreams: Schema.optionalKey(
-            Schema.Array(
-              Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-            ).annotate({ description: "Resolved stream indexes used by the export job." }),
-          ),
-          appliedStrategy: Schema.optionalKey(
-            Schema.String.annotate({
-              description:
-                "Strategy used by every selected segment; omitted when segments use different strategies. See result.appliedStrategies for per-segment values.",
-            }),
-          ),
-          warnings: Schema.optionalKey(Schema.Array(Schema.String)),
-          warningDetails: Schema.optionalKey(
-            Schema.Array(
-              Schema.StructWithRest(
-                Schema.Struct({
-                  severity: Schema.String,
-                  code: Schema.String,
-                  message: Schema.String,
-                  streamIndex: Schema.optionalKey(
-                    Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                      Schema.isGreaterThanOrEqualTo(0).annotate({
-                        expected: "a value greater than or equal to 0",
-                      }),
-                    ),
-                  ),
-                }),
-                [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-              ),
-            ),
-          ),
-          verified: Schema.optionalKey(
-            Schema.Boolean.annotate({
-              description: "False when the output requires human inspection.",
-            }),
-          ),
-          errorCode: Schema.optionalKey(
-            Schema.String.annotate({
-              description: "Stable export failure code; present only when state is failed.",
-            }),
-          ),
-          createdAt: Schema.String.annotate({ format: "date-time" }),
-          updatedAt: Schema.String.annotate({ format: "date-time" }),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "Batch" });
 export type ExportInput = {
   readonly mode: "merge" | "separate";
   readonly selection: "segments" | "gaps";
@@ -1675,7 +399,7 @@ export const ExportInput = Schema.Struct({
   selection: Schema.Literals(["segments", "gaps"]).annotate({ default: "segments" }),
   streamIndexes: Schema.optionalKey(
     Schema.Array(
-      Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+      Schema.Int.check(
         Schema.isGreaterThanOrEqualTo(0).annotate({
           expected: "a value greater than or equal to 0",
         }),
@@ -1703,88 +427,564 @@ export const ExportInput = Schema.Struct({
       .check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
   ),
 }).annotate({ identifier: "ExportInput" });
-export type ExportPreflight = {
-  readonly allowed: boolean;
-  readonly selection: ReadonlyArray<number>;
-  readonly findings: ReadonlyArray<
-    {
-      readonly severity: "allowed" | "warn" | "blocked";
-      readonly code: string;
-      readonly message: string;
-      readonly streamIndex?: number;
-    } & { readonly [x: string]: Schema.Json }
-  >;
+export type ExportFinding = {
+  readonly severity: "allowed" | "warn" | "blocked";
+  readonly code: string;
+  readonly message: string;
+  readonly streamIndex?: number;
 } & { readonly [x: string]: Schema.Json };
-export const ExportPreflight = Schema.StructWithRest(
+export const ExportFinding = Schema.StructWithRest(
   Schema.Struct({
-    allowed: Schema.Boolean,
-    selection: Schema.Array(
-      Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+    severity: Schema.Literals(["allowed", "warn", "blocked"]),
+    code: Schema.String,
+    message: Schema.String,
+    streamIndex: Schema.optionalKey(
+      Schema.Int.check(
         Schema.isGreaterThanOrEqualTo(0).annotate({
           expected: "a value greater than or equal to 0",
         }),
       ),
     ),
-    findings: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          severity: Schema.Literals(["allowed", "warn", "blocked"]),
-          code: Schema.String,
-          message: Schema.String,
-          streamIndex: Schema.optionalKey(
-            Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            ),
-          ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "ExportFinding" });
+export type Destination = {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly kind: "download" | "archive" | "source_adjacent";
+  readonly retention?: string;
+} & { readonly [x: string]: Schema.Json };
+export const Destination = Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.String,
+    label: Schema.String,
+    description: Schema.optionalKey(Schema.String),
+    kind: Schema.Literals(["download", "archive", "source_adjacent"]),
+    retention: Schema.optionalKey(Schema.String),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "Destination" });
+export type DestinationCapabilities = { readonly saveBesideSource: boolean } & {
+  readonly [x: string]: Schema.Json;
+};
+export const DestinationCapabilities = Schema.StructWithRest(
+  Schema.Struct({
+    saveBesideSource: Schema.Boolean.annotate({
+      description:
+        "True only when deployment configuration explicitly includes a source_adjacent destination. No filesystem path is exposed.",
+    }),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "DestinationCapabilities" });
+export type RuntimeDestination = {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly kind: "download" | "archive" | "source_adjacent";
+  readonly retention?: string;
+} & { readonly [x: string]: Schema.Json };
+export const RuntimeDestination = Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.String,
+    label: Schema.String,
+    description: Schema.optionalKey(Schema.String),
+    kind: Schema.Literals(["download", "archive", "source_adjacent"]),
+    retention: Schema.optionalKey(Schema.String),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "RuntimeDestination" });
+export type SettingsRootStatus = {
+  readonly state?: "ready" | "unavailable";
+  readonly message?: string;
+  readonly reasonCode?: string;
+} & { readonly [x: string]: Schema.Json };
+export const SettingsRootStatus = Schema.StructWithRest(
+  Schema.Struct({
+    state: Schema.optionalKey(Schema.Literals(["ready", "unavailable"])),
+    message: Schema.optionalKey(Schema.String),
+    reasonCode: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "Stable open-ended status code; clients must tolerate unknown or omitted values.",
+      }),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "SettingsRootStatus" });
+export type MCPMediaScope = {
+  readonly kind: "all" | "roots" | "media";
+  readonly rootIds?: ReadonlyArray<string>;
+  readonly mediaIds?: ReadonlyArray<string>;
+};
+export const MCPMediaScope = Schema.Struct({
+  kind: Schema.Literals(["all", "roots", "media"]),
+  rootIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  mediaIds: Schema.optionalKey(Schema.Array(Schema.String)),
+}).annotate({ identifier: "MCPMediaScope" });
+export type MCPProjectScope = {
+  readonly kind: "all" | "projects";
+  readonly projectIds?: ReadonlyArray<string>;
+};
+export const MCPProjectScope = Schema.Struct({
+  kind: Schema.Literals(["all", "projects"]),
+  projectIds: Schema.optionalKey(Schema.Array(Schema.String)),
+}).annotate({ identifier: "MCPProjectScope" });
+export type SourceSnapshot = {
+  readonly mediaId: string;
+  readonly rootId?: string;
+  readonly etag: string;
+  readonly sizeBytes: number;
+  readonly durationMs: number;
+} & { readonly [x: string]: Schema.Json };
+export const SourceSnapshot = Schema.StructWithRest(
+  Schema.Struct({
+    mediaId: Schema.String,
+    rootId: Schema.optionalKey(Schema.String),
+    etag: Schema.String,
+    sizeBytes: Schema.Int,
+    durationMs: Schema.Int,
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "SourceSnapshot" });
+export type AutomationCommand = {
+  readonly action: "project.import" | "project.export" | "job.status";
+  readonly projectId?: string;
+  readonly projectItemId?: string;
+  readonly jobId?: string;
+  readonly format?: "csv" | "chapters";
+  readonly input?: string;
+};
+export const AutomationCommand = Schema.Struct({
+  action: Schema.Literals(["project.import", "project.export", "job.status"]),
+  projectId: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+        expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
+      }),
+    ),
+  ),
+  projectItemId: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isPattern(new globalThis.RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
+        expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
+      }),
+    ),
+  ),
+  jobId: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isPattern(new globalThis.RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+        expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
+      }),
+    ),
+  ),
+  format: Schema.optionalKey(Schema.Literals(["csv", "chapters"])),
+  input: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "AutomationCommand" });
+export type MediaPage = {
+  readonly items: ReadonlyArray<Media>;
+  readonly nextCursor?: string | null;
+} & { readonly [x: string]: Schema.Json };
+export const MediaPage = Schema.StructWithRest(
+  Schema.Struct({
+    items: Schema.Array(Media),
+    nextCursor: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "MediaPage" });
+export type FolderPage = {
+  readonly folders: ReadonlyArray<FolderNode>;
+  readonly items: ReadonlyArray<Media>;
+  readonly nextCursor?: string | null;
+} & { readonly [x: string]: Schema.Json };
+export const FolderPage = Schema.StructWithRest(
+  Schema.Struct({
+    folders: Schema.Array(FolderNode),
+    items: Schema.Array(Media),
+    nextCursor: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "FolderPage" });
+export type LibraryStatus = {
+  readonly state: "unconfigured" | "scanning" | "ready_empty" | "ready_with_media" | "failed";
+  readonly message: string;
+  readonly roots?: { readonly [x: string]: RootLibraryStatus };
+} & { readonly [x: string]: Schema.Json };
+export const LibraryStatus = Schema.StructWithRest(
+  Schema.Struct({
+    state: Schema.Literals([
+      "unconfigured",
+      "scanning",
+      "ready_empty",
+      "ready_with_media",
+      "failed",
+    ]),
+    message: Schema.String,
+    roots: Schema.optionalKey(Schema.Record(Schema.String, RootLibraryStatus)),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "LibraryStatus" });
+export type ExportCapabilities = {
+  readonly strategies: ReadonlyArray<ExportStrategyCapability>;
+} & { readonly [x: string]: Schema.Json };
+export const ExportCapabilities = Schema.StructWithRest(
+  Schema.Struct({ strategies: Schema.Array(ExportStrategyCapability) }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "ExportCapabilities" });
+export type ProjectPage = {
+  readonly items: ReadonlyArray<ProjectSummary>;
+  readonly nextCursor: string | null;
+} & { readonly [x: string]: Schema.Json };
+export const ProjectPage = Schema.StructWithRest(
+  Schema.Struct({
+    items: Schema.Array(ProjectSummary),
+    nextCursor: Schema.Union([Schema.String, Schema.Null]),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "ProjectPage" });
+export type ProjectItem = {
+  readonly id: string;
+  readonly mediaId: string;
+  readonly segments: ReadonlyArray<Segment>;
+  readonly editorState?: UIState;
+  readonly exportOptions: ProjectExportOptions;
+};
+export const ProjectItem = Schema.Struct({
+  id: Schema.String.check(
+    Schema.isPattern(new globalThis.RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
+      expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
+    }),
+  ),
+  mediaId: Schema.String.check(
+    Schema.isPattern(new globalThis.RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
+      expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
+    }),
+  ),
+  segments: Schema.Array(Segment),
+  editorState: Schema.optionalKey(UIState),
+  exportOptions: ProjectExportOptions,
+}).annotate({ identifier: "ProjectItem" });
+export type DetectionCandidate = DetectionRangeCandidate | DetectionPointCandidate;
+export const DetectionCandidate = Schema.Union([DetectionRangeCandidate, DetectionPointCandidate], {
+  mode: "oneOf",
+}).annotate({ identifier: "DetectionCandidate" });
+export type ExportPreflight = {
+  readonly allowed: boolean;
+  readonly selection: ReadonlyArray<number>;
+  readonly findings: ReadonlyArray<ExportFinding>;
+} & { readonly [x: string]: Schema.Json };
+export const ExportPreflight = Schema.StructWithRest(
+  Schema.Struct({
+    allowed: Schema.Boolean,
+    selection: Schema.Array(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
         }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
       ),
     ),
+    findings: Schema.Array(ExportFinding),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "ExportPreflight" });
 export type DestinationsResponse = {
-  readonly destinations: ReadonlyArray<
-    {
-      readonly id: string;
-      readonly label: string;
-      readonly description?: string;
-      readonly kind: "download" | "archive" | "source_adjacent";
-      readonly retention?: string;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly capabilities: { readonly saveBesideSource: boolean } & {
-    readonly [x: string]: Schema.Json;
-  };
+  readonly destinations: ReadonlyArray<Destination>;
+  readonly capabilities: DestinationCapabilities;
 } & { readonly [x: string]: Schema.Json };
 export const DestinationsResponse = Schema.StructWithRest(
-  Schema.Struct({
-    destinations: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          id: Schema.String,
-          label: Schema.String,
-          description: Schema.optionalKey(Schema.String),
-          kind: Schema.Literals(["download", "archive", "source_adjacent"]),
-          retention: Schema.optionalKey(Schema.String),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-    capabilities: Schema.StructWithRest(
-      Schema.Struct({
-        saveBesideSource: Schema.Boolean.annotate({
-          description:
-            "True only when deployment configuration explicitly includes a source_adjacent destination. No filesystem path is exposed.",
-        }),
-      }),
-      [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-    ),
-  }),
+  Schema.Struct({ destinations: Schema.Array(Destination), capabilities: DestinationCapabilities }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "DestinationsResponse" });
+export type RuntimeSettings = {
+  readonly destinations?: ReadonlyArray<RuntimeDestination>;
+  readonly exportLimit: number;
+  readonly cacheMaxBytes: number;
+  readonly previewGlobalLimit: number;
+  readonly previewBeforeMs: number;
+  readonly previewAfterMs: number;
+  readonly previewMaxMs: number;
+  readonly previewGridMs: number;
+  readonly mediaMaxFiles: number;
+  readonly mediaMaxDepth: number;
+  readonly mcpEnabled: boolean;
+};
+export const RuntimeSettings = Schema.Struct({
+  destinations: Schema.optionalKey(Schema.Array(RuntimeDestination)),
+  exportLimit: Schema.Number.annotate({
+    description:
+      "Live shared scheduler worker limit for export, detection, and library scan jobs. 64 is a safety ceiling, not recommended concurrency. Admission allows at most four times this limit in queued/running jobs. Increases allow more workers immediately. Decreases do not cancel active jobs or discard queued work; excess workers retire after their current job and queued work drains at the new limit.",
+  })
+    .check(Schema.isInt().annotate({ expected: "an integer" }))
+    .check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    )
+    .check(
+      Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
+    ),
+  cacheMaxBytes: Schema.Number.annotate({
+    description:
+      "Combined cache disk budget, partitioned between preview clips (three quarters) and timeline assets (one quarter), with at least one byte per partition. Completed entries are evicted on publication; oversized artifacts cannot be published.",
+  })
+    .check(Schema.isInt().annotate({ expected: "an integer" }))
+    .check(
+      Schema.isGreaterThanOrEqualTo(2).annotate({ expected: "a value greater than or equal to 2" }),
+    ),
+  previewGlobalLimit: Schema.Number.annotate({
+    description:
+      "Limits concurrent media processes immediately and MCP request capacity on the next server startup. 64 is a safety ceiling, not recommended concurrency.",
+  })
+    .check(Schema.isInt().annotate({ expected: "an integer" }))
+    .check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    )
+    .check(
+      Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
+    ),
+  previewBeforeMs: Schema.Int,
+  previewAfterMs: Schema.Int,
+  previewMaxMs: Schema.Int,
+  previewGridMs: Schema.Int,
+  mediaMaxFiles: Schema.Int,
+  mediaMaxDepth: Schema.Int,
+  mcpEnabled: Schema.Boolean,
+}).annotate({ identifier: "RuntimeSettings" });
+export type SettingsUpdate = {
+  readonly revision: number;
+  readonly settings: {
+    readonly destinations?: ReadonlyArray<RuntimeDestination>;
+    readonly exportLimit: number;
+    readonly cacheMaxBytes: number;
+    readonly previewGlobalLimit: number;
+    readonly previewBeforeMs: number;
+    readonly previewAfterMs: number;
+    readonly previewMaxMs: number;
+    readonly previewGridMs: number;
+    readonly mediaMaxFiles: number;
+    readonly mediaMaxDepth: number;
+    readonly mcpEnabled: boolean;
+  };
+};
+export const SettingsUpdate = Schema.Struct({
+  revision: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+  ),
+  settings: Schema.Struct({
+    destinations: Schema.optionalKey(Schema.Array(RuntimeDestination)),
+    exportLimit: Schema.Number.annotate({
+      description:
+        "Live shared scheduler worker limit for export, detection, and library scan jobs. 64 is a safety ceiling, not recommended concurrency. Admission allows at most four times this limit in queued/running jobs. Increases allow more workers immediately. Decreases do not cancel active jobs or discard queued work; excess workers retire after their current job and queued work drains at the new limit.",
+    })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(1).annotate({
+          expected: "a value greater than or equal to 1",
+        }),
+      )
+      .check(
+        Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
+      ),
+    cacheMaxBytes: Schema.Number.annotate({
+      description:
+        "Combined cache disk budget, partitioned between preview clips (three quarters) and timeline assets (one quarter), with at least one byte per partition. Completed entries are evicted on publication; oversized artifacts cannot be published.",
+    })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(2).annotate({
+          expected: "a value greater than or equal to 2",
+        }),
+      ),
+    previewGlobalLimit: Schema.Number.annotate({
+      description:
+        "Limits concurrent media processes immediately and MCP request capacity on the next server startup. 64 is a safety ceiling, not recommended concurrency.",
+    })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(1).annotate({
+          expected: "a value greater than or equal to 1",
+        }),
+      )
+      .check(
+        Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
+      )
+      .check(
+        Schema.isGreaterThanOrEqualTo(1).annotate({
+          expected: "a value greater than or equal to 1",
+        }),
+      )
+      .check(
+        Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
+      ),
+    previewBeforeMs: Schema.Int,
+    previewAfterMs: Schema.Int,
+    previewMaxMs: Schema.Int,
+    previewGridMs: Schema.Int,
+    mediaMaxFiles: Schema.Int,
+    mediaMaxDepth: Schema.Int,
+    mcpEnabled: Schema.Boolean,
+  }),
+}).annotate({ identifier: "SettingsUpdate" });
+export type MCPCredential = {
+  readonly id: string;
+  readonly tokenIdentifier: string;
+  readonly name: string;
+  readonly permissions: ReadonlyArray<string>;
+  readonly mediaScope: MCPMediaScope;
+  readonly projectScope: MCPProjectScope;
+  readonly expiresAt?: string;
+  readonly revokedAt?: string;
+  readonly unattendedExports: boolean;
+  readonly createdAt: string;
+  readonly lastUsedAt?: string;
+  readonly status?: "active" | "expired" | "revoked";
+};
+export const MCPCredential = Schema.Struct({
+  id: Schema.String,
+  tokenIdentifier: Schema.String,
+  name: Schema.String,
+  permissions: Schema.Array(Schema.String),
+  mediaScope: MCPMediaScope,
+  projectScope: MCPProjectScope,
+  expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+  revokedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+  unattendedExports: Schema.Boolean,
+  createdAt: Schema.String.annotate({ format: "date-time" }),
+  lastUsedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+  status: Schema.optionalKey(Schema.Literals(["active", "expired", "revoked"])),
+}).annotate({ identifier: "MCPCredential" });
+export type MCPCredentialCreate = {
+  readonly name: string;
+  readonly permissions: ReadonlyArray<string>;
+  readonly mediaScope: MCPMediaScope;
+  readonly projectScope: MCPProjectScope;
+  readonly expiresAt?: string;
+  readonly allowNonExpiring?: boolean;
+  readonly unattendedExports?: boolean;
+};
+export const MCPCredentialCreate = Schema.Struct({
+  name: Schema.String.check(
+    Schema.isMaxCodePoints(120).annotate({ expected: "a string with at most 120 code points" }),
+  ),
+  permissions: Schema.Array(Schema.String),
+  mediaScope: MCPMediaScope,
+  projectScope: MCPProjectScope,
+  expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+  allowNonExpiring: Schema.optionalKey(Schema.Boolean),
+  unattendedExports: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "MCPCredentialCreate" });
+export type MCPCredentialCreated = {
+  readonly id: string;
+  readonly tokenIdentifier: string;
+  readonly name: string;
+  readonly permissions: ReadonlyArray<string>;
+  readonly mediaScope: MCPMediaScope;
+  readonly projectScope: MCPProjectScope;
+  readonly expiresAt?: string;
+  readonly revokedAt?: string;
+  readonly unattendedExports: boolean;
+  readonly createdAt: string;
+  readonly lastUsedAt?: string;
+  readonly status?: "active" | "expired" | "revoked";
+  readonly secret: string;
+};
+export const MCPCredentialCreated = Schema.Struct({
+  id: Schema.String,
+  tokenIdentifier: Schema.String,
+  name: Schema.String,
+  permissions: Schema.Array(Schema.String),
+  mediaScope: MCPMediaScope,
+  projectScope: MCPProjectScope,
+  expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+  revokedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+  unattendedExports: Schema.Boolean,
+  createdAt: Schema.String.annotate({ format: "date-time" }),
+  lastUsedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+  status: Schema.optionalKey(Schema.Literals(["active", "expired", "revoked"])),
+  secret: Schema.String,
+}).annotate({ identifier: "MCPCredentialCreated" });
+export type ProjectInput = {
+  readonly revision: number;
+  readonly schemaVersion: 2;
+  readonly name: string;
+  readonly items: ReadonlyArray<ProjectItem>;
+};
+export const ProjectInput = Schema.Struct({
+  revision: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
+  ),
+  schemaVersion: Schema.Literal(2),
+  name: Schema.String.check(
+    Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
+  ).check(
+    Schema.isMaxCodePoints(120).annotate({ expected: "a string with at most 120 code points" }),
+  ),
+  items: Schema.Array(ProjectItem).check(
+    Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
+  ),
+}).annotate({ identifier: "ProjectInput" });
+export type Project = {
+  readonly id: string;
+  readonly updatedAt: string;
+  readonly revision: number;
+  readonly schemaVersion: 2;
+  readonly name: string;
+  readonly items: ReadonlyArray<ProjectItem>;
+};
+export const Project = Schema.Struct({
+  id: Schema.String,
+  updatedAt: Schema.String.annotate({ format: "date-time" }),
+  revision: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+  ),
+  schemaVersion: Schema.Literal(2),
+  name: Schema.String.check(
+    Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
+  ).check(
+    Schema.isMaxCodePoints(120).annotate({ expected: "a string with at most 120 code points" }),
+  ),
+  items: Schema.Array(ProjectItem).check(
+    Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
+  ),
+}).annotate({ identifier: "Project" });
+export type ExportSnapshot = {
+  readonly projectRevision: number;
+  readonly mediaLabel: string;
+  readonly item: ProjectItem;
+  readonly source: SourceSnapshot;
+} & { readonly [x: string]: Schema.Json };
+export const ExportSnapshot = Schema.StructWithRest(
+  Schema.Struct({
+    projectRevision: Schema.Int,
+    mediaLabel: Schema.String,
+    item: ProjectItem,
+    source: SourceSnapshot,
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "ExportSnapshot" });
+export type DetectionJob = {
+  readonly id: string;
+  readonly type: "detection";
+  readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  readonly mediaId: string;
+  readonly projectId: string;
+  readonly projectRevision: number;
+  readonly kind: "silence" | "black" | "scene";
+  readonly candidates?: ReadonlyArray<DetectionCandidate>;
+  readonly errorCode?: string;
+} & { readonly [x: string]: Schema.Json };
+export const DetectionJob = Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.String,
+    type: Schema.Literal("detection"),
+    state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
+    mediaId: Schema.String,
+    projectId: Schema.String,
+    projectRevision: Schema.Int,
+    kind: Schema.Literals(["silence", "black", "scene"]),
+    candidates: Schema.optionalKey(Schema.Array(DetectionCandidate)),
+    errorCode: Schema.optionalKey(Schema.String),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "DetectionJob" });
 export type Job = {
   readonly id: string;
   readonly batchId?: string;
@@ -1794,6 +994,8 @@ export type Job = {
   readonly projectId?: string;
   readonly projectRevision?: number;
   readonly kind?: string;
+  readonly candidates?: ReadonlyArray<DetectionCandidate>;
+  readonly rootResults?: { readonly [x: string]: RootLibraryStatus };
   readonly type: "export" | "detection" | "library_scan";
   readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   readonly revision: number;
@@ -1845,25 +1047,23 @@ export const Job = Schema.StructWithRest(
     mediaLabel: Schema.optionalKey(Schema.String),
     mediaId: Schema.optionalKey(Schema.String),
     projectId: Schema.optionalKey(Schema.String),
-    projectRevision: Schema.optionalKey(
-      Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    ),
+    projectRevision: Schema.optionalKey(Schema.Int),
     kind: Schema.optionalKey(Schema.String),
+    candidates: Schema.optionalKey(Schema.Array(DetectionCandidate)),
+    rootResults: Schema.optionalKey(Schema.Record(Schema.String, RootLibraryStatus)),
     type: Schema.Literals(["export", "detection", "library_scan"]),
     state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
-    revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+    revision: Schema.Int.check(
       Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
     ),
     progress: Schema.optionalKey(
-      Schema.Number.check(Schema.isFinite().annotate({ expected: "a finite number" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(0).annotate({
-            expected: "a value greater than or equal to 0",
-          }),
-        )
-        .check(
-          Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
-        ),
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
+        }),
+      ).check(
+        Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
+      ),
     ),
     result: Schema.optionalKey(
       Schema.Struct({
@@ -1885,9 +1085,7 @@ export const Job = Schema.StructWithRest(
         outputFailures: Schema.optionalKey(
           Schema.Array(
             Schema.Struct({
-              segment: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ).check(
+              segment: Schema.Int.check(
                 Schema.isGreaterThanOrEqualTo(1).annotate({
                   expected: "a value greater than or equal to 1",
                 }),
@@ -1914,9 +1112,7 @@ export const Job = Schema.StructWithRest(
         appliedStrategies: Schema.optionalKey(
           Schema.Array(
             Schema.Struct({
-              segment: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ).check(
+              segment: Schema.Int.check(
                 Schema.isGreaterThanOrEqualTo(1).annotate({
                   expected: "a value greater than or equal to 1",
                 }),
@@ -1955,7 +1151,7 @@ export const Job = Schema.StructWithRest(
     ),
     selectedStreams: Schema.optionalKey(
       Schema.Array(
-        Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+        Schema.Int.check(
           Schema.isGreaterThanOrEqualTo(0).annotate({
             expected: "a value greater than or equal to 0",
           }),
@@ -1977,7 +1173,7 @@ export const Job = Schema.StructWithRest(
             code: Schema.String,
             message: Schema.String,
             streamIndex: Schema.optionalKey(
-              Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+              Schema.Int.check(
                 Schema.isGreaterThanOrEqualTo(0).annotate({
                   expected: "a value greater than or equal to 0",
                 }),
@@ -2002,314 +1198,129 @@ export const Job = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "Job" });
 export type SettingsResponse = {
-  readonly settings: {
-    readonly destinations?: ReadonlyArray<
-      {
-        readonly id: string;
-        readonly label: string;
-        readonly description?: string;
-        readonly kind: "download" | "archive" | "source_adjacent";
-        readonly retention?: string;
-      } & { readonly [x: string]: Schema.Json }
-    >;
-    readonly exportLimit: number;
-    readonly cacheMaxBytes: number;
-    readonly previewGlobalLimit: number;
-    readonly previewBeforeMs: number;
-    readonly previewAfterMs: number;
-    readonly previewMaxMs: number;
-    readonly previewGridMs: number;
-    readonly mediaMaxFiles: number;
-    readonly mediaMaxDepth: number;
-    readonly mcpEnabled: boolean;
-  };
+  readonly settings: RuntimeSettings;
   readonly revision: number;
   readonly schemaVersion: number;
   readonly updatedAt: string;
   readonly pathsConstrained: boolean;
-  readonly roots: {
-    readonly [x: string]: {
-      readonly state?: "ready" | "unavailable";
-      readonly message?: string;
-      readonly reasonCode?: string;
-    } & { readonly [x: string]: Schema.Json };
-  };
+  readonly roots: { readonly [x: string]: SettingsRootStatus };
 } & { readonly [x: string]: Schema.Json };
 export const SettingsResponse = Schema.StructWithRest(
   Schema.Struct({
-    settings: Schema.Struct({
-      destinations: Schema.optionalKey(
-        Schema.Array(
-          Schema.StructWithRest(
-            Schema.Struct({
-              id: Schema.String,
-              label: Schema.String,
-              description: Schema.optionalKey(Schema.String),
-              kind: Schema.Literals(["download", "archive", "source_adjacent"]),
-              retention: Schema.optionalKey(Schema.String),
-            }),
-            [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-          ),
-        ),
-      ),
-      exportLimit: Schema.Number.annotate({
-        description:
-          "Live shared scheduler worker limit for export, detection, and library scan jobs. 64 is a safety ceiling, not recommended concurrency. Admission allows at most four times this limit in queued/running jobs. Increases allow more workers immediately. Decreases do not cancel active jobs or discard queued work; excess workers retire after their current job and queued work drains at the new limit.",
-      })
-        .check(Schema.isInt().annotate({ expected: "an integer" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(1).annotate({
-            expected: "a value greater than or equal to 1",
-          }),
-        )
-        .check(
-          Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
-        ),
-      cacheMaxBytes: Schema.Number.annotate({
-        description:
-          "Combined cache disk budget, partitioned between preview clips (three quarters) and timeline assets (one quarter), with at least one byte per partition. Completed entries are evicted on publication; oversized artifacts cannot be published.",
-      })
-        .check(Schema.isInt().annotate({ expected: "an integer" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(2).annotate({
-            expected: "a value greater than or equal to 2",
-          }),
-        ),
-      previewGlobalLimit: Schema.Number.annotate({
-        description:
-          "Limits concurrent media processes immediately and MCP request capacity on the next server startup. 64 is a safety ceiling, not recommended concurrency.",
-      })
-        .check(Schema.isInt().annotate({ expected: "an integer" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(1).annotate({
-            expected: "a value greater than or equal to 1",
-          }),
-        )
-        .check(
-          Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
-        ),
-      previewBeforeMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      previewAfterMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      previewMaxMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      previewGridMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      mediaMaxFiles: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      mediaMaxDepth: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      mcpEnabled: Schema.Boolean,
-    }),
-    revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    schemaVersion: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
+    settings: RuntimeSettings,
+    revision: Schema.Int,
+    schemaVersion: Schema.Int,
     updatedAt: Schema.String.annotate({ format: "date-time" }),
     pathsConstrained: Schema.Boolean,
-    roots: Schema.Record(
-      Schema.String,
-      Schema.StructWithRest(
-        Schema.Struct({
-          state: Schema.optionalKey(Schema.Literals(["ready", "unavailable"])),
-          message: Schema.optionalKey(Schema.String),
-          reasonCode: Schema.optionalKey(
-            Schema.String.annotate({
-              description:
-                "Stable open-ended status code; clients must tolerate unknown or omitted values.",
-            }),
-          ),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
+    roots: Schema.Record(Schema.String, SettingsRootStatus),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "SettingsResponse" });
-export type SettingsUpdate = {
-  readonly revision: number;
-  readonly settings: {
-    readonly destinations?: ReadonlyArray<
-      {
-        readonly id: string;
-        readonly label: string;
-        readonly description?: string;
-        readonly kind: "download" | "archive" | "source_adjacent";
-        readonly retention?: string;
-      } & { readonly [x: string]: Schema.Json }
-    >;
-    readonly exportLimit: number;
-    readonly cacheMaxBytes: number;
-    readonly previewGlobalLimit: number;
-    readonly previewBeforeMs: number;
-    readonly previewAfterMs: number;
-    readonly previewMaxMs: number;
-    readonly previewGridMs: number;
-    readonly mediaMaxFiles: number;
-    readonly mediaMaxDepth: number;
-    readonly mcpEnabled: boolean;
-  };
-};
-export const SettingsUpdate = Schema.Struct({
-  revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-    Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
-  ),
-  settings: Schema.Struct({
-    destinations: Schema.optionalKey(
-      Schema.Array(
-        Schema.StructWithRest(
-          Schema.Struct({
-            id: Schema.String,
-            label: Schema.String,
-            description: Schema.optionalKey(Schema.String),
-            kind: Schema.Literals(["download", "archive", "source_adjacent"]),
-            retention: Schema.optionalKey(Schema.String),
-          }),
-          [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-        ),
-      ),
-    ),
-    exportLimit: Schema.Number.annotate({
-      description:
-        "Live shared scheduler worker limit for export, detection, and library scan jobs. 64 is a safety ceiling, not recommended concurrency. Admission allows at most four times this limit in queued/running jobs. Increases allow more workers immediately. Decreases do not cancel active jobs or discard queued work; excess workers retire after their current job and queued work drains at the new limit.",
-    })
-      .check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
-      ),
-    cacheMaxBytes: Schema.Number.annotate({
-      description:
-        "Combined cache disk budget, partitioned between preview clips (three quarters) and timeline assets (one quarter), with at least one byte per partition. Completed entries are evicted on publication; oversized artifacts cannot be published.",
-    })
-      .check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(2).annotate({
-          expected: "a value greater than or equal to 2",
-        }),
-      ),
-    previewGlobalLimit: Schema.Number.annotate({
-      description:
-        "Limits concurrent media processes immediately and MCP request capacity on the next server startup. 64 is a safety ceiling, not recommended concurrency.",
-    })
-      .check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
-      )
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
-      ),
-    previewBeforeMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    previewAfterMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    previewMaxMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    previewGridMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    mediaMaxFiles: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    mediaMaxDepth: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    mcpEnabled: Schema.Boolean,
-  }),
-}).annotate({ identifier: "SettingsUpdate" });
 export type SettingsUpdated = {
-  readonly settings: {
-    readonly destinations?: ReadonlyArray<
-      {
-        readonly id: string;
-        readonly label: string;
-        readonly description?: string;
-        readonly kind: "download" | "archive" | "source_adjacent";
-        readonly retention?: string;
-      } & { readonly [x: string]: Schema.Json }
-    >;
-    readonly exportLimit: number;
-    readonly cacheMaxBytes: number;
-    readonly previewGlobalLimit: number;
-    readonly previewBeforeMs: number;
-    readonly previewAfterMs: number;
-    readonly previewMaxMs: number;
-    readonly previewGridMs: number;
-    readonly mediaMaxFiles: number;
-    readonly mediaMaxDepth: number;
-    readonly mcpEnabled: boolean;
-  };
+  readonly settings: RuntimeSettings;
   readonly revision: number;
   readonly schemaVersion: number;
   readonly updatedAt: string;
 } & { readonly [x: string]: Schema.Json };
 export const SettingsUpdated = Schema.StructWithRest(
   Schema.Struct({
-    settings: Schema.Struct({
-      destinations: Schema.optionalKey(
-        Schema.Array(
-          Schema.StructWithRest(
-            Schema.Struct({
-              id: Schema.String,
-              label: Schema.String,
-              description: Schema.optionalKey(Schema.String),
-              kind: Schema.Literals(["download", "archive", "source_adjacent"]),
-              retention: Schema.optionalKey(Schema.String),
-            }),
-            [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-          ),
-        ),
-      ),
-      exportLimit: Schema.Number.annotate({
-        description:
-          "Live shared scheduler worker limit for export, detection, and library scan jobs. 64 is a safety ceiling, not recommended concurrency. Admission allows at most four times this limit in queued/running jobs. Increases allow more workers immediately. Decreases do not cancel active jobs or discard queued work; excess workers retire after their current job and queued work drains at the new limit.",
-      })
-        .check(Schema.isInt().annotate({ expected: "an integer" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(1).annotate({
-            expected: "a value greater than or equal to 1",
-          }),
-        )
-        .check(
-          Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
-        ),
-      cacheMaxBytes: Schema.Number.annotate({
-        description:
-          "Combined cache disk budget, partitioned between preview clips (three quarters) and timeline assets (one quarter), with at least one byte per partition. Completed entries are evicted on publication; oversized artifacts cannot be published.",
-      })
-        .check(Schema.isInt().annotate({ expected: "an integer" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(2).annotate({
-            expected: "a value greater than or equal to 2",
-          }),
-        ),
-      previewGlobalLimit: Schema.Number.annotate({
-        description:
-          "Limits concurrent media processes immediately and MCP request capacity on the next server startup. 64 is a safety ceiling, not recommended concurrency.",
-      })
-        .check(Schema.isInt().annotate({ expected: "an integer" }))
-        .check(
-          Schema.isGreaterThanOrEqualTo(1).annotate({
-            expected: "a value greater than or equal to 1",
-          }),
-        )
-        .check(
-          Schema.isLessThanOrEqualTo(64).annotate({ expected: "a value less than or equal to 64" }),
-        ),
-      previewBeforeMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      previewAfterMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      previewMaxMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      previewGridMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      mediaMaxFiles: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      mediaMaxDepth: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-      mcpEnabled: Schema.Boolean,
-    }),
-    revision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
+    settings: RuntimeSettings,
+    revision: Schema.Int.check(
       Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
     ),
-    schemaVersion: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
+    schemaVersion: Schema.Int,
     updatedAt: Schema.String.annotate({ format: "date-time" }),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "SettingsUpdated" });
+export type ProjectImportResult = {
+  readonly sourceFormat: "legacy" | "v2";
+  readonly mediaId?: string;
+  readonly document: ProjectInput;
+};
+export const ProjectImportResult = Schema.Struct({
+  sourceFormat: Schema.Literals(["legacy", "v2"]),
+  mediaId: Schema.optionalKey(
+    Schema.String.annotate({ description: "Present only when the source format is legacy." }).check(
+      Schema.isPattern(new globalThis.RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
+        expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
+      }),
+    ),
+  ),
+  document: ProjectInput,
+}).annotate({ identifier: "ProjectImportResult" });
+export type ExportProposal = {
+  readonly id: string;
+  readonly credentialId: string;
+  readonly projectId?: string;
+  readonly projectRevision: number;
+  readonly mediaId?: string;
+  readonly snapshots: ReadonlyArray<ExportSnapshot>;
+  readonly findings: ReadonlyArray<ExportFinding>;
+  readonly allowed: boolean;
+  readonly requiresReencoding: boolean;
+  readonly accuracy: "frame_exact" | "keyframe_limited" | "mixed";
+  readonly destinationId: string;
+  readonly expiresAt: string;
+  readonly approvedAt?: string;
+  readonly createdAt: string;
+} & { readonly [x: string]: Schema.Json };
+export const ExportProposal = Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.String,
+    credentialId: Schema.String,
+    projectId: Schema.optionalKey(Schema.String),
+    projectRevision: Schema.Int,
+    mediaId: Schema.optionalKey(Schema.String),
+    snapshots: Schema.Array(ExportSnapshot),
+    findings: Schema.Array(ExportFinding),
+    allowed: Schema.Boolean,
+    requiresReencoding: Schema.Boolean,
+    accuracy: Schema.Literals(["frame_exact", "keyframe_limited", "mixed"]),
+    destinationId: Schema.String,
+    expiresAt: Schema.String.annotate({ format: "date-time" }),
+    approvedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
+    createdAt: Schema.String.annotate({ format: "date-time" }),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "ExportProposal" });
+export type BatchExportSubmission = {
+  readonly batchId: string;
+  readonly jobs: ReadonlyArray<Job>;
+} & { readonly [x: string]: Schema.Json };
+export const BatchExportSubmission = Schema.StructWithRest(
+  Schema.Struct({ batchId: Schema.String, jobs: Schema.Array(Job) }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "BatchExportSubmission" });
+export type Batch = {
+  readonly batchId: string;
+  readonly projectId?: string;
+  readonly projectRevision?: number;
+  readonly state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  readonly progress: number;
+  readonly jobs: ReadonlyArray<Job>;
+} & { readonly [x: string]: Schema.Json };
+export const Batch = Schema.StructWithRest(
+  Schema.Struct({
+    batchId: Schema.String,
+    projectId: Schema.optionalKey(Schema.String),
+    projectRevision: Schema.optionalKey(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(1).annotate({
+          expected: "a value greater than or equal to 1",
+        }),
+      ),
+    ),
+    state: Schema.Literals(["queued", "running", "succeeded", "failed", "cancelled"]),
+    progress: Schema.Finite.check(
+      Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
+    ).check(
+      Schema.isLessThanOrEqualTo(1).annotate({ expected: "a value less than or equal to 1" }),
+    ),
+    jobs: Schema.Array(Job),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "Batch" });
 export type MCPSettingsResponse = {
   readonly enabled: boolean;
   readonly endpoint: string;
@@ -2320,92 +1331,8 @@ export type MCPSettingsResponse = {
   readonly roots: ReadonlyArray<
     { readonly id: string; readonly label: string } & { readonly [x: string]: Schema.Json }
   >;
-  readonly credentials: ReadonlyArray<{
-    readonly id: string;
-    readonly tokenIdentifier: string;
-    readonly name: string;
-    readonly permissions: ReadonlyArray<string>;
-    readonly mediaScope: {
-      readonly kind: "all" | "roots" | "media";
-      readonly rootIds?: ReadonlyArray<string>;
-      readonly mediaIds?: ReadonlyArray<string>;
-    };
-    readonly projectScope: {
-      readonly kind: "all" | "projects";
-      readonly projectIds?: ReadonlyArray<string>;
-    };
-    readonly expiresAt?: string;
-    readonly revokedAt?: string;
-    readonly unattendedExports: boolean;
-    readonly createdAt: string;
-    readonly lastUsedAt?: string;
-    readonly status?: "active" | "expired" | "revoked";
-  }>;
-  readonly proposals: ReadonlyArray<
-    {
-      readonly id: string;
-      readonly credentialId: string;
-      readonly projectId?: string;
-      readonly projectRevision: number;
-      readonly mediaId?: string;
-      readonly snapshots: ReadonlyArray<
-        {
-          readonly projectRevision: number;
-          readonly mediaLabel: string;
-          readonly item: {
-            readonly id: string;
-            readonly mediaId: string;
-            readonly segments: ReadonlyArray<{
-              readonly id?: string;
-              readonly startMs: number;
-              readonly endMs: number;
-              readonly label?: string;
-              readonly included?: boolean;
-            }>;
-            readonly editorState?: {
-              readonly playheadMs: number;
-              readonly zoom: number;
-              readonly muted: boolean;
-            } & { readonly [x: string]: Schema.Json };
-            readonly exportOptions: {
-              readonly mode?: "merge" | "separate";
-              readonly selection?: "segments" | "gaps";
-              readonly streamIndexes?: ReadonlyArray<number>;
-              readonly cutStrategy?:
-                | "stream_copy_preferred"
-                | "precise_reencode"
-                | "hybrid_smart_cut";
-              readonly container?: "mkv" | "mp4" | "mov";
-              readonly destinationId?: string;
-              readonly filenameTemplate?: string;
-            };
-          };
-          readonly source: {
-            readonly mediaId: string;
-            readonly rootId?: string;
-            readonly etag: string;
-            readonly sizeBytes: number;
-            readonly durationMs: number;
-          } & { readonly [x: string]: Schema.Json };
-        } & { readonly [x: string]: Schema.Json }
-      >;
-      readonly findings: ReadonlyArray<
-        {
-          readonly severity: "allowed" | "warn" | "blocked";
-          readonly code: string;
-          readonly message: string;
-          readonly streamIndex?: number;
-        } & { readonly [x: string]: Schema.Json }
-      >;
-      readonly allowed: boolean;
-      readonly requiresReencoding: boolean;
-      readonly accuracy: "frame_exact" | "keyframe_limited" | "mixed";
-      readonly destinationId: string;
-      readonly expiresAt: string;
-      readonly approvedAt?: string;
-      readonly createdAt: string;
-    } & { readonly [x: string]: Schema.Json }
-  >;
+  readonly credentials: ReadonlyArray<MCPCredential>;
+  readonly proposals: ReadonlyArray<ExportProposal>;
   readonly nextCursor?: string;
   readonly proposalNextCursor?: string;
 };
@@ -2421,568 +1348,22 @@ export const MCPSettingsResponse = Schema.Struct({
       Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
     ]),
   ),
-  credentials: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      tokenIdentifier: Schema.String,
-      name: Schema.String,
-      permissions: Schema.Array(Schema.String),
-      mediaScope: Schema.Struct({
-        kind: Schema.Literals(["all", "roots", "media"]),
-        rootIds: Schema.optionalKey(Schema.Array(Schema.String)),
-        mediaIds: Schema.optionalKey(Schema.Array(Schema.String)),
-      }),
-      projectScope: Schema.Struct({
-        kind: Schema.Literals(["all", "projects"]),
-        projectIds: Schema.optionalKey(Schema.Array(Schema.String)),
-      }),
-      expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-      revokedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-      unattendedExports: Schema.Boolean,
-      createdAt: Schema.String.annotate({ format: "date-time" }),
-      lastUsedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-      status: Schema.optionalKey(Schema.Literals(["active", "expired", "revoked"])),
-    }),
-  ),
-  proposals: Schema.Array(
-    Schema.StructWithRest(
-      Schema.Struct({
-        id: Schema.String,
-        credentialId: Schema.String,
-        projectId: Schema.optionalKey(Schema.String),
-        projectRevision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-        mediaId: Schema.optionalKey(Schema.String),
-        snapshots: Schema.Array(
-          Schema.StructWithRest(
-            Schema.Struct({
-              projectRevision: Schema.Number.check(
-                Schema.isInt().annotate({ expected: "an integer" }),
-              ),
-              mediaLabel: Schema.String,
-              item: Schema.Struct({
-                id: Schema.String.check(
-                  Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
-                    expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
-                  }),
-                ),
-                mediaId: Schema.String.check(
-                  Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
-                    expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
-                  }),
-                ),
-                segments: Schema.Array(
-                  Schema.Struct({
-                    id: Schema.optionalKey(
-                      Schema.String.check(
-                        Schema.isMinLength(1).annotate({
-                          expected: "a value with a length of at least 1",
-                        }),
-                      ).check(
-                        Schema.isMaxCodePoints(128).annotate({
-                          expected: "a string with at most 128 code points",
-                        }),
-                      ),
-                    ),
-                    startMs: Schema.Number.check(
-                      Schema.isInt().annotate({ expected: "an integer" }),
-                    ).check(
-                      Schema.isGreaterThanOrEqualTo(0).annotate({
-                        expected: "a value greater than or equal to 0",
-                      }),
-                    ),
-                    endMs: Schema.Number.check(
-                      Schema.isInt().annotate({ expected: "an integer" }),
-                    ).check(
-                      Schema.isGreaterThanOrEqualTo(1).annotate({
-                        expected: "a value greater than or equal to 1",
-                      }),
-                    ),
-                    label: Schema.optionalKey(
-                      Schema.String.check(
-                        Schema.isMaxCodePoints(200).annotate({
-                          expected: "a string with at most 200 code points",
-                        }),
-                      ),
-                    ),
-                    included: Schema.optionalKey(Schema.Boolean.annotate({ default: true })),
-                  }),
-                ),
-                editorState: Schema.optionalKey(
-                  Schema.StructWithRest(
-                    Schema.Struct({
-                      playheadMs: Schema.Number.check(
-                        Schema.isInt().annotate({ expected: "an integer" }),
-                      ).check(
-                        Schema.isGreaterThanOrEqualTo(0).annotate({
-                          expected: "a value greater than or equal to 0",
-                        }),
-                      ),
-                      zoom: Schema.Number.check(
-                        Schema.isFinite().annotate({ expected: "a finite number" }),
-                      ).check(
-                        Schema.isGreaterThan(0).annotate({ expected: "a value greater than 0" }),
-                      ),
-                      muted: Schema.Boolean,
-                    }),
-                    [
-                      Schema.Record(
-                        Schema.String,
-                        Schema.Json.annotate({ expected: "JSON value" }),
-                      ),
-                    ],
-                  ),
-                ),
-                exportOptions: Schema.Struct({
-                  mode: Schema.optionalKey(Schema.Literals(["merge", "separate"])),
-                  selection: Schema.optionalKey(Schema.Literals(["segments", "gaps"])),
-                  streamIndexes: Schema.optionalKey(
-                    Schema.Array(
-                      Schema.Number.check(
-                        Schema.isInt().annotate({ expected: "an integer" }),
-                      ).check(
-                        Schema.isGreaterThanOrEqualTo(0).annotate({
-                          expected: "a value greater than or equal to 0",
-                        }),
-                      ),
-                    ).check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
-                  ),
-                  cutStrategy: Schema.optionalKey(
-                    Schema.Literals([
-                      "stream_copy_preferred",
-                      "precise_reencode",
-                      "hybrid_smart_cut",
-                    ]),
-                  ),
-                  container: Schema.optionalKey(Schema.Literals(["mkv", "mp4", "mov"])),
-                  destinationId: Schema.optionalKey(
-                    Schema.String.check(
-                      Schema.isMaxCodePoints(64).annotate({
-                        expected: "a string with at most 64 code points",
-                      }),
-                    ),
-                  ),
-                  filenameTemplate: Schema.optionalKey(
-                    Schema.String.annotate({
-                      description:
-                        "At most 160 UTF-8 bytes. Standard maxLength counts Unicode characters rather than bytes, so the server enforces this bound.",
-                    }),
-                  ),
-                }),
-              }),
-              source: Schema.StructWithRest(
-                Schema.Struct({
-                  mediaId: Schema.String,
-                  rootId: Schema.optionalKey(Schema.String),
-                  etag: Schema.String,
-                  sizeBytes: Schema.Number.check(
-                    Schema.isInt().annotate({ expected: "an integer" }),
-                  ),
-                  durationMs: Schema.Number.check(
-                    Schema.isInt().annotate({ expected: "an integer" }),
-                  ),
-                }),
-                [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-              ),
-            }),
-            [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-          ),
-        ),
-        findings: Schema.Array(
-          Schema.StructWithRest(
-            Schema.Struct({
-              severity: Schema.Literals(["allowed", "warn", "blocked"]),
-              code: Schema.String,
-              message: Schema.String,
-              streamIndex: Schema.optionalKey(
-                Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                  Schema.isGreaterThanOrEqualTo(0).annotate({
-                    expected: "a value greater than or equal to 0",
-                  }),
-                ),
-              ),
-            }),
-            [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-          ),
-        ),
-        allowed: Schema.Boolean,
-        requiresReencoding: Schema.Boolean,
-        accuracy: Schema.Literals(["frame_exact", "keyframe_limited", "mixed"]),
-        destinationId: Schema.String,
-        expiresAt: Schema.String.annotate({ format: "date-time" }),
-        approvedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-        createdAt: Schema.String.annotate({ format: "date-time" }),
-      }),
-      [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-    ),
-  ),
+  credentials: Schema.Array(MCPCredential),
+  proposals: Schema.Array(ExportProposal),
   nextCursor: Schema.optionalKey(Schema.String),
   proposalNextCursor: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "MCPSettingsResponse" });
-export type MCPCredentialCreate = {
-  readonly name: string;
-  readonly permissions: ReadonlyArray<string>;
-  readonly mediaScope: {
-    readonly kind: "all" | "roots" | "media";
-    readonly rootIds?: ReadonlyArray<string>;
-    readonly mediaIds?: ReadonlyArray<string>;
-  };
-  readonly projectScope: {
-    readonly kind: "all" | "projects";
-    readonly projectIds?: ReadonlyArray<string>;
-  };
-  readonly expiresAt?: string;
-  readonly allowNonExpiring?: boolean;
-  readonly unattendedExports?: boolean;
-};
-export const MCPCredentialCreate = Schema.Struct({
-  name: Schema.String.check(
-    Schema.isMaxCodePoints(120).annotate({ expected: "a string with at most 120 code points" }),
-  ),
-  permissions: Schema.Array(Schema.String),
-  mediaScope: Schema.Struct({
-    kind: Schema.Literals(["all", "roots", "media"]),
-    rootIds: Schema.optionalKey(Schema.Array(Schema.String)),
-    mediaIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  projectScope: Schema.Struct({
-    kind: Schema.Literals(["all", "projects"]),
-    projectIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-  allowNonExpiring: Schema.optionalKey(Schema.Boolean),
-  unattendedExports: Schema.optionalKey(Schema.Boolean),
-}).annotate({ identifier: "MCPCredentialCreate" });
-export type MCPCredentialCreated = {
-  readonly id: string;
-  readonly tokenIdentifier: string;
-  readonly name: string;
-  readonly permissions: ReadonlyArray<string>;
-  readonly mediaScope: {
-    readonly kind: "all" | "roots" | "media";
-    readonly rootIds?: ReadonlyArray<string>;
-    readonly mediaIds?: ReadonlyArray<string>;
-  };
-  readonly projectScope: {
-    readonly kind: "all" | "projects";
-    readonly projectIds?: ReadonlyArray<string>;
-  };
-  readonly expiresAt?: string;
-  readonly revokedAt?: string;
-  readonly unattendedExports: boolean;
-  readonly createdAt: string;
-  readonly lastUsedAt?: string;
-  readonly status?: "active" | "expired" | "revoked";
-  readonly secret: string;
-};
-export const MCPCredentialCreated = Schema.Struct({
-  id: Schema.String,
-  tokenIdentifier: Schema.String,
-  name: Schema.String,
-  permissions: Schema.Array(Schema.String),
-  mediaScope: Schema.Struct({
-    kind: Schema.Literals(["all", "roots", "media"]),
-    rootIds: Schema.optionalKey(Schema.Array(Schema.String)),
-    mediaIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  projectScope: Schema.Struct({
-    kind: Schema.Literals(["all", "projects"]),
-    projectIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-  revokedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-  unattendedExports: Schema.Boolean,
-  createdAt: Schema.String.annotate({ format: "date-time" }),
-  lastUsedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-  status: Schema.optionalKey(Schema.Literals(["active", "expired", "revoked"])),
-  secret: Schema.String,
-}).annotate({ identifier: "MCPCredentialCreated" });
-export type ExportProposal = {
-  readonly id: string;
-  readonly credentialId: string;
-  readonly projectId?: string;
-  readonly projectRevision: number;
-  readonly mediaId?: string;
-  readonly snapshots: ReadonlyArray<
-    {
-      readonly projectRevision: number;
-      readonly mediaLabel: string;
-      readonly item: {
-        readonly id: string;
-        readonly mediaId: string;
-        readonly segments: ReadonlyArray<{
-          readonly id?: string;
-          readonly startMs: number;
-          readonly endMs: number;
-          readonly label?: string;
-          readonly included?: boolean;
-        }>;
-        readonly editorState?: {
-          readonly playheadMs: number;
-          readonly zoom: number;
-          readonly muted: boolean;
-        } & { readonly [x: string]: Schema.Json };
-        readonly exportOptions: {
-          readonly mode?: "merge" | "separate";
-          readonly selection?: "segments" | "gaps";
-          readonly streamIndexes?: ReadonlyArray<number>;
-          readonly cutStrategy?: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
-          readonly container?: "mkv" | "mp4" | "mov";
-          readonly destinationId?: string;
-          readonly filenameTemplate?: string;
-        };
-      };
-      readonly source: {
-        readonly mediaId: string;
-        readonly rootId?: string;
-        readonly etag: string;
-        readonly sizeBytes: number;
-        readonly durationMs: number;
-      } & { readonly [x: string]: Schema.Json };
-    } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly findings: ReadonlyArray<
-    {
-      readonly severity: "allowed" | "warn" | "blocked";
-      readonly code: string;
-      readonly message: string;
-      readonly streamIndex?: number;
-    } & { readonly [x: string]: Schema.Json }
-  >;
-  readonly allowed: boolean;
-  readonly requiresReencoding: boolean;
-  readonly accuracy: "frame_exact" | "keyframe_limited" | "mixed";
-  readonly destinationId: string;
-  readonly expiresAt: string;
-  readonly approvedAt?: string;
-  readonly createdAt: string;
+export type BatchPage = {
+  readonly items: ReadonlyArray<Batch>;
+  readonly nextCursor: string | null;
 } & { readonly [x: string]: Schema.Json };
-export const ExportProposal = Schema.StructWithRest(
+export const BatchPage = Schema.StructWithRest(
   Schema.Struct({
-    id: Schema.String,
-    credentialId: Schema.String,
-    projectId: Schema.optionalKey(Schema.String),
-    projectRevision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-    mediaId: Schema.optionalKey(Schema.String),
-    snapshots: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          projectRevision: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-          mediaLabel: Schema.String,
-          item: Schema.Struct({
-            id: Schema.String.check(
-              Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
-                expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
-              }),
-            ),
-            mediaId: Schema.String.check(
-              Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
-                expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
-              }),
-            ),
-            segments: Schema.Array(
-              Schema.Struct({
-                id: Schema.optionalKey(
-                  Schema.String.check(
-                    Schema.isMinLength(1).annotate({
-                      expected: "a value with a length of at least 1",
-                    }),
-                  ).check(
-                    Schema.isMaxCodePoints(128).annotate({
-                      expected: "a string with at most 128 code points",
-                    }),
-                  ),
-                ),
-                startMs: Schema.Number.check(
-                  Schema.isInt().annotate({ expected: "an integer" }),
-                ).check(
-                  Schema.isGreaterThanOrEqualTo(0).annotate({
-                    expected: "a value greater than or equal to 0",
-                  }),
-                ),
-                endMs: Schema.Number.check(
-                  Schema.isInt().annotate({ expected: "an integer" }),
-                ).check(
-                  Schema.isGreaterThanOrEqualTo(1).annotate({
-                    expected: "a value greater than or equal to 1",
-                  }),
-                ),
-                label: Schema.optionalKey(
-                  Schema.String.check(
-                    Schema.isMaxCodePoints(200).annotate({
-                      expected: "a string with at most 200 code points",
-                    }),
-                  ),
-                ),
-                included: Schema.optionalKey(Schema.Boolean.annotate({ default: true })),
-              }),
-            ),
-            editorState: Schema.optionalKey(
-              Schema.StructWithRest(
-                Schema.Struct({
-                  playheadMs: Schema.Number.check(
-                    Schema.isInt().annotate({ expected: "an integer" }),
-                  ).check(
-                    Schema.isGreaterThanOrEqualTo(0).annotate({
-                      expected: "a value greater than or equal to 0",
-                    }),
-                  ),
-                  zoom: Schema.Number.check(
-                    Schema.isFinite().annotate({ expected: "a finite number" }),
-                  ).check(Schema.isGreaterThan(0).annotate({ expected: "a value greater than 0" })),
-                  muted: Schema.Boolean,
-                }),
-                [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-              ),
-            ),
-            exportOptions: Schema.Struct({
-              mode: Schema.optionalKey(Schema.Literals(["merge", "separate"])),
-              selection: Schema.optionalKey(Schema.Literals(["segments", "gaps"])),
-              streamIndexes: Schema.optionalKey(
-                Schema.Array(
-                  Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-                    Schema.isGreaterThanOrEqualTo(0).annotate({
-                      expected: "a value greater than or equal to 0",
-                    }),
-                  ),
-                ).check(Schema.isUnique().annotate({ expected: "an array with unique items" })),
-              ),
-              cutStrategy: Schema.optionalKey(
-                Schema.Literals(["stream_copy_preferred", "precise_reencode", "hybrid_smart_cut"]),
-              ),
-              container: Schema.optionalKey(Schema.Literals(["mkv", "mp4", "mov"])),
-              destinationId: Schema.optionalKey(
-                Schema.String.check(
-                  Schema.isMaxCodePoints(64).annotate({
-                    expected: "a string with at most 64 code points",
-                  }),
-                ),
-              ),
-              filenameTemplate: Schema.optionalKey(
-                Schema.String.annotate({
-                  description:
-                    "At most 160 UTF-8 bytes. Standard maxLength counts Unicode characters rather than bytes, so the server enforces this bound.",
-                }),
-              ),
-            }),
-          }),
-          source: Schema.StructWithRest(
-            Schema.Struct({
-              mediaId: Schema.String,
-              rootId: Schema.optionalKey(Schema.String),
-              etag: Schema.String,
-              sizeBytes: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-              durationMs: Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })),
-            }),
-            [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-          ),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-    findings: Schema.Array(
-      Schema.StructWithRest(
-        Schema.Struct({
-          severity: Schema.Literals(["allowed", "warn", "blocked"]),
-          code: Schema.String,
-          message: Schema.String,
-          streamIndex: Schema.optionalKey(
-            Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" })).check(
-              Schema.isGreaterThanOrEqualTo(0).annotate({
-                expected: "a value greater than or equal to 0",
-              }),
-            ),
-          ),
-        }),
-        [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-      ),
-    ),
-    allowed: Schema.Boolean,
-    requiresReencoding: Schema.Boolean,
-    accuracy: Schema.Literals(["frame_exact", "keyframe_limited", "mixed"]),
-    destinationId: Schema.String,
-    expiresAt: Schema.String.annotate({ format: "date-time" }),
-    approvedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-    createdAt: Schema.String.annotate({ format: "date-time" }),
+    items: Schema.Array(Batch),
+    nextCursor: Schema.Union([Schema.String, Schema.Null]),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "ExportProposal" });
-export type MCPCredential = {
-  readonly id: string;
-  readonly tokenIdentifier: string;
-  readonly name: string;
-  readonly permissions: ReadonlyArray<string>;
-  readonly mediaScope: {
-    readonly kind: "all" | "roots" | "media";
-    readonly rootIds?: ReadonlyArray<string>;
-    readonly mediaIds?: ReadonlyArray<string>;
-  };
-  readonly projectScope: {
-    readonly kind: "all" | "projects";
-    readonly projectIds?: ReadonlyArray<string>;
-  };
-  readonly expiresAt?: string;
-  readonly revokedAt?: string;
-  readonly unattendedExports: boolean;
-  readonly createdAt: string;
-  readonly lastUsedAt?: string;
-  readonly status?: "active" | "expired" | "revoked";
-};
-export const MCPCredential = Schema.Struct({
-  id: Schema.String,
-  tokenIdentifier: Schema.String,
-  name: Schema.String,
-  permissions: Schema.Array(Schema.String),
-  mediaScope: Schema.Struct({
-    kind: Schema.Literals(["all", "roots", "media"]),
-    rootIds: Schema.optionalKey(Schema.Array(Schema.String)),
-    mediaIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  projectScope: Schema.Struct({
-    kind: Schema.Literals(["all", "projects"]),
-    projectIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-  revokedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-  unattendedExports: Schema.Boolean,
-  createdAt: Schema.String.annotate({ format: "date-time" }),
-  lastUsedAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
-  status: Schema.optionalKey(Schema.Literals(["active", "expired", "revoked"])),
-}).annotate({ identifier: "MCPCredential" });
-export type AutomationCommand = {
-  readonly action: "project.import" | "project.export" | "job.status";
-  readonly projectId?: string;
-  readonly projectItemId?: string;
-  readonly jobId?: string;
-  readonly format?: "csv" | "chapters";
-  readonly input?: string;
-};
-export const AutomationCommand = Schema.Struct({
-  action: Schema.Literals(["project.import", "project.export", "job.status"]),
-  projectId: Schema.optionalKey(
-    Schema.String.check(
-      Schema.isPattern(new RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
-        expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
-      }),
-    ),
-  ),
-  projectItemId: Schema.optionalKey(
-    Schema.String.check(
-      Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
-        expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
-      }),
-    ),
-  ),
-  jobId: Schema.optionalKey(
-    Schema.String.check(
-      Schema.isPattern(new RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
-        expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
-      }),
-    ),
-  ),
-  format: Schema.optionalKey(Schema.Literals(["csv", "chapters"])),
-  input: Schema.optionalKey(Schema.String),
-}).annotate({ identifier: "AutomationCommand" });
-// schemas
+).annotate({ identifier: "BatchPage" });
 export type ListMediaParams = { readonly limit?: number; readonly cursor?: string };
 export const ListMediaParams = Schema.Struct({
   limit: Schema.optionalKey(
@@ -3064,7 +1445,7 @@ export const RefreshMediaParams = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3078,7 +1459,7 @@ export const RefreshMediaHeaders = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3100,7 +1481,7 @@ export const RefreshMedia500 = Error;
 export type GetMediaPathParams = { readonly mediaId: string };
 export const GetMediaPathParams = Schema.Struct({
   mediaId: Schema.String.check(
-    Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
       expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
     }),
   ),
@@ -3118,7 +1499,7 @@ export const GetMedia500 = Error;
 export type GetExportCapabilitiesPathParams = { readonly mediaId: string };
 export const GetExportCapabilitiesPathParams = Schema.Struct({
   mediaId: Schema.String.check(
-    Schema.isPattern(new RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
       expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
     }),
   ),
@@ -3192,7 +1573,7 @@ export const ImportProjectFile500 = Error;
 export type GetProjectPathParams = { readonly projectId: string };
 export const GetProjectPathParams = Schema.Struct({
   projectId: Schema.String.check(
-    Schema.isPattern(new RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3210,7 +1591,7 @@ export const GetProject500 = Error;
 export type PutProjectPathParams = { readonly projectId: string };
 export const PutProjectPathParams = Schema.Struct({
   projectId: Schema.String.check(
-    Schema.isPattern(new RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3240,7 +1621,7 @@ export const CreateDetectionParams = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3248,7 +1629,7 @@ export const CreateDetectionParams = Schema.Struct({
 export type CreateDetectionPathParams = { readonly projectId: string };
 export const CreateDetectionPathParams = Schema.Struct({
   projectId: Schema.String.check(
-    Schema.isPattern(new RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3262,7 +1643,7 @@ export const CreateDetectionHeaders = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3294,7 +1675,7 @@ export const CreateExportParams = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3302,7 +1683,7 @@ export const CreateExportParams = Schema.Struct({
 export type CreateExportPathParams = { readonly projectId: string };
 export const CreateExportPathParams = Schema.Struct({
   projectId: Schema.String.check(
-    Schema.isPattern(new RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3316,7 +1697,7 @@ export const CreateExportHeaders = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3414,7 +1795,7 @@ export const CancelBatch500 = Error;
 export type PreflightExportPathParams = { readonly projectId: string };
 export const PreflightExportPathParams = Schema.Struct({
   projectId: Schema.String.check(
-    Schema.isPattern(new RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3442,7 +1823,7 @@ export const ListDestinations500 = Error;
 export type GetJobPathParams = { readonly jobId: string };
 export const GetJobPathParams = Schema.Struct({
   jobId: Schema.String.check(
-    Schema.isPattern(new RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3460,7 +1841,7 @@ export const GetJob500 = Error;
 export type CancelJobPathParams = { readonly jobId: string };
 export const CancelJobPathParams = Schema.Struct({
   jobId: Schema.String.check(
-    Schema.isPattern(new RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3482,7 +1863,7 @@ export const RetryJobParams = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3490,7 +1871,7 @@ export const RetryJobParams = Schema.Struct({
 export type RetryJobPathParams = { readonly jobId: string };
 export const RetryJobPathParams = Schema.Struct({
   jobId: Schema.String.check(
-    Schema.isPattern(new RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3504,7 +1885,7 @@ export const RetryJobHeaders = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3560,27 +1941,19 @@ export type GetMCPSettingsParams = {
 export const GetMCPSettingsParams = Schema.Struct({
   cursor: Schema.optionalKey(Schema.String),
   limit: Schema.optionalKey(
-    Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
-      ),
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    ).check(
+      Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
+    ),
   ),
   proposalCursor: Schema.optionalKey(Schema.String),
   proposalLimit: Schema.optionalKey(
-    Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
-      ),
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    ).check(
+      Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
+    ),
   ),
 });
 export type GetMCPSettingsQuery = {
@@ -3592,27 +1965,19 @@ export type GetMCPSettingsQuery = {
 export const GetMCPSettingsQuery = Schema.Struct({
   cursor: Schema.optionalKey(Schema.String),
   limit: Schema.optionalKey(
-    Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
-      ),
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    ).check(
+      Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
+    ),
   ),
   proposalCursor: Schema.optionalKey(Schema.String),
   proposalLimit: Schema.optionalKey(
-    Schema.Number.check(Schema.isInt().annotate({ expected: "an integer" }))
-      .check(
-        Schema.isGreaterThanOrEqualTo(1).annotate({
-          expected: "a value greater than or equal to 1",
-        }),
-      )
-      .check(
-        Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
-      ),
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    ).check(
+      Schema.isLessThanOrEqualTo(100).annotate({ expected: "a value less than or equal to 100" }),
+    ),
   ),
 });
 export type GetMCPSettings200 = MCPSettingsResponse;
@@ -3644,7 +2009,7 @@ export const CreateMCPCredential500 = Error;
 export type GetExportProposalPathParams = { readonly proposalId: string };
 export const GetExportProposalPathParams = Schema.Struct({
   proposalId: Schema.String.check(
-    Schema.isPattern(new RegExp("^ep_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^ep_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^ep_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3662,7 +2027,7 @@ export const GetExportProposal500 = Error;
 export type ApproveExportProposalPathParams = { readonly proposalId: string };
 export const ApproveExportProposalPathParams = Schema.Struct({
   proposalId: Schema.String.check(
-    Schema.isPattern(new RegExp("^ep_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^ep_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^ep_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3682,7 +2047,7 @@ export const ApproveExportProposal500 = Error;
 export type RevokeMCPCredentialPathParams = { readonly credentialId: string };
 export const RevokeMCPCredentialPathParams = Schema.Struct({
   credentialId: Schema.String.check(
-    Schema.isPattern(new RegExp("^c_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^c_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^c_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3706,7 +2071,7 @@ export const RefreshSettingsMediaParams = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3720,7 +2085,7 @@ export const RefreshSettingsMediaHeaders = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3748,7 +2113,7 @@ export const StartMediaImportParams = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3762,7 +2127,7 @@ export const StartMediaImportHeaders = Schema.Struct({
       Schema.isMaxCodePoints(128).annotate({ expected: "a string with at most 128 code points" }),
     )
     .check(
-      Schema.isPattern(new RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^[A-Za-z0-9_-]+$", "u")).annotate({
         expected: "a string matching the RegExp ^[A-Za-z0-9_-]+$",
       }),
     ),
@@ -3784,7 +2149,7 @@ export const StartMediaImport500 = Error;
 export type GetMediaImportPathParams = { readonly jobId: string };
 export const GetMediaImportPathParams = Schema.Struct({
   jobId: Schema.String.check(
-    Schema.isPattern(new RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3802,7 +2167,7 @@ export const GetMediaImport500 = Error;
 export type CancelMediaImportPathParams = { readonly jobId: string };
 export const CancelMediaImportPathParams = Schema.Struct({
   jobId: Schema.String.check(
-    Schema.isPattern(new RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^j_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^j_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3819,7 +2184,7 @@ export type ImportInterchangeParams = { readonly itemId?: string };
 export const ImportInterchangeParams = Schema.Struct({
   itemId: Schema.optionalKey(
     Schema.String.check(
-      Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
         expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
       }),
     ),
@@ -3831,7 +2196,7 @@ export type ImportInterchangePathParams = {
 };
 export const ImportInterchangePathParams = Schema.Struct({
   projectId: Schema.String.check(
-    Schema.isPattern(new RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
+    Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
     }),
   ),
@@ -3841,7 +2206,7 @@ export type ImportInterchangeQuery = { readonly itemId?: string };
 export const ImportInterchangeQuery = Schema.Struct({
   itemId: Schema.optionalKey(
     Schema.String.check(
-      Schema.isPattern(new RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
+      Schema.isPattern(new globalThis.RegExp("^i_[A-Za-z0-9_-]{24}$", "u")).annotate({
         expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
       }),
     ),

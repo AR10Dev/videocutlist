@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -196,8 +196,8 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 		Settings: runtimeState,
 	}
 	batchExports := projects.BatchExportUseCase{Projects: projects.StoreRepository{Store: projectStore}, Media: mediaCatalog, Jobs: unifiedJobs, Settings: runtimeState}
-	queuedExports := exporter.QueuedExecutor{Jobs: unifiedJobs, Media: mediaCatalog, RunSnapshot: exportExecutor.RunSnapshot, RemoveArtifacts: artifacts.Remove}
-	queuedJobs := runtime.QueuedJobs{Exports: queuedExports, Scans: librarymedia.ScanExecutor{Jobs: unifiedJobs, Media: mediaService, Catalog: mediaCatalog}, Detection: detection.QueuedExecutor{Jobs: unifiedJobs, Catalog: mediaCatalog, Detector: detector}}
+	queuedExports := exporter.QueuedExecutor{Media: mediaCatalog, RunSnapshot: exportExecutor.RunSnapshot, RemoveArtifacts: artifacts.Remove}
+	queuedJobs := runtime.QueuedJobs{Exports: queuedExports, Scans: librarymedia.ScanExecutor{Media: mediaService, Catalog: mediaCatalog}, Detection: detection.QueuedExecutor{Catalog: mediaCatalog, Detector: detector}}
 	batchDownloads := exporter.BatchArchiveService{Jobs: unifiedJobs, Service: exportExecutor.Service, Downloads: exportExecutor}
 	metrics := httpapi.NewMetrics()
 	scheduler, err := jobqueue.NewScheduler(unifiedJobs, jobqueue.SchedulerConfig{
@@ -280,7 +280,7 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 	})...)
 	mcpTransportConfig := mcp.TransportConfig{
 		Enabled: cfg.MCPEnabled, EnabledFunc: func() bool { return runtimeState.Snapshot().MCPEnabled }, Credentials: mcpCredentials, Tools: mcpTools, AllowedOrigins: cfg.AllowedOrigins,
-		// MCP and preview workloads intentionally share the configured concurrency cap.
+
 		MaxConcurrentRequests: cfg.PreviewGlobalLimit,
 		Logger:                logger,
 		PublicBaseURL:         cfg.PublicBaseURL,

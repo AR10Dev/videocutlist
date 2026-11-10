@@ -1,4 +1,3 @@
-// Package httpapi implements the v2 JSON control and native media contract without exposing media paths.
 package httpapi
 
 import (
@@ -6,7 +5,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"log"
@@ -46,7 +46,7 @@ type UIState = model.UIState
 type ProjectInput struct{ transport.ProjectInput }
 
 func (p *ProjectInput) UnmarshalJSON(data []byte) error {
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
@@ -59,9 +59,7 @@ func (p *ProjectInput) UnmarshalJSON(data []byte) error {
 		return errors.New("unknown project field")
 	}
 	var decoded transport.ProjectInput
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&decoded); err != nil {
+	if err := json.Unmarshal(data, &decoded, json.RejectUnknownMembers(true)); err != nil {
 		return err
 	}
 	*p = ProjectInput{ProjectInput: decoded}
@@ -141,8 +139,6 @@ type PreviewResult = preview.PreviewResult
 type AssetSpec = preview.AssetSpec
 type AssetResult = preview.AssetResult
 
-// The interfaces are intentionally API-shaped adapters. Concrete domain wiring
-// remains outside this package, and no original path crosses this boundary.
 type PreviewService = preview.PreviewService
 type AssetService = preview.AssetService
 type ProjectService = projects.ProjectService
@@ -207,13 +203,12 @@ type Config struct {
 	AfterMS            int64
 	MaxPreviewMS       int64
 	GridMS             int64
-	// ListenerAddress gates the local-only automation command surface.
+
 	ListenerAddress       string
 	AllowedOrigins        []string
 	RequireAutomationAuth bool
 }
 
-// maxConcurrentObservations caps job and batch SSE handlers together per server.
 const maxConcurrentObservations = 64
 
 type Server struct {
@@ -257,7 +252,6 @@ func New(config Config) (*Server, error) {
 	return server, nil
 }
 
-// Shutdown stops long-lived observation handlers when the owning HTTP server shuts down.
 func (s *Server) Shutdown() { s.shutdownCancel() }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -439,7 +433,6 @@ func markInternalFailure(writer http.ResponseWriter, cause error) {
 	observed.causeCategory, observed.causeType, observed.causeCode = classifyInternalCause(cause)
 }
 
-// classifyInternalCause omits arbitrary error text so internal messages cannot leak secrets.
 func classifyInternalCause(cause error) (category, typeName string, code *int) {
 	if cause == nil {
 		return "internal_failure", "", nil

@@ -2,7 +2,7 @@ package detection
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"math"
 
@@ -18,9 +18,9 @@ type Request struct {
 	Kind              model.DetectionKind `json:"kind"`
 	SourceFingerprint string              `json:"sourceFingerprint"`
 	CredentialID      string              `json:"-"`
-	NoiseDB           float64             `json:"noiseDb,omitempty"`
-	MinDurationMS     int64               `json:"minDurationMs,omitempty"`
-	SceneThreshold    float64             `json:"sceneThreshold,omitempty"`
+	NoiseDB           float64             `json:"noiseDb,omitzero"`
+	MinDurationMS     int64               `json:"minDurationMs,omitzero"`
+	SceneThreshold    float64             `json:"sceneThreshold,omitzero"`
 }
 
 type Job struct {
@@ -32,15 +32,13 @@ type Job struct {
 	ProjectRevision int64               `json:"projectRevision"`
 	Kind            model.DetectionKind `json:"kind"`
 	Candidates      []model.Candidate   `json:"candidates,omitempty"`
-	ErrorCode       *string             `json:"errorCode,omitempty"`
+	ErrorCode       *string             `json:"errorCode,omitzero"`
 }
 
 type Detector interface {
 	Detect(context.Context, Request) ([]model.Candidate, error)
 }
 
-// AdmissionJobResult projects the detection result returned by command admission.
-// The public unified-job projection remains owned by projects until ticket 24.
 func AdmissionJobResult(job jobqueue.Job) Job {
 	var request Request
 	_ = json.Unmarshal([]byte(job.RequestJSON), &request)

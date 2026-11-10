@@ -1,4 +1,3 @@
-// Package httpapi implements HTTP transport handlers.
 package httpapi
 
 import (
@@ -35,7 +34,6 @@ func (s *Server) downloadOutput(w http.ResponseWriter, r *http.Request, encoded,
 	writeAttachment(w, id, name, exportpolicy.MIMEForOutputName(name), file)
 }
 
-// downloadBatch streams the authenticated, validated batch archive.
 func (s *Server) downloadBatch(w http.ResponseWriter, r *http.Request, batchID, id string) {
 	if s.config.BatchDownload == nil {
 		notFound(w, id)

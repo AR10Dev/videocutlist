@@ -1,4 +1,3 @@
-// Package media owns media library contracts.
 package media
 
 import (

@@ -267,12 +267,9 @@ export function createDetectionController(
     try {
       const next = Schema.decodeUnknownSync(DetectionJobSchema)(snapshot);
       receiveDetectionJob(mutableDetectionJob(next));
-    } catch {
-      // The generated job atom accepts the common job shape; detection details need their own schema.
-    }
+    } catch {}
   };
 
-  // The observation atom owns its subscription; changing active identity releases it.
   const observation = Atom.make((get) => {
     const id = get(activeID);
     if (id) {
@@ -332,7 +329,7 @@ export function createDetectionController(
           dependencies.revision() === retry.body.projectRevision &&
           !dependencies.dirty(),
         );
-        // A context switch interrupts the client scope, never the durable server job.
+
         yield* Effect.acquireRelease(
           Effect.sync(() =>
             registry.subscribe(dependencies.reviewContext, () => {
@@ -405,7 +402,7 @@ export function createDetectionController(
             kind,
             options: { ...options },
           };
-          // Client interruption cannot prove that Go did not admit this command.
+
           setUncertain(pending);
           const result = yield* runServerMutation(
             registry,

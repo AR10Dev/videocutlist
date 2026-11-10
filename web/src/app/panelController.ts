@@ -311,9 +311,7 @@ export function createWorkspacePanelController(deps: {
     if (capture?.target.hasPointerCapture(capture.pointerId)) {
       try {
         capture.target.releasePointerCapture(capture.pointerId);
-      } catch {
-        // The element may have been detached while the drag was active.
-      }
+      } catch {}
     }
   };
   const resizePanelWithKeyboard = (panel: ResizablePanel, event: KeyboardEvent) => {
@@ -352,9 +350,7 @@ export function createWorkspacePanelController(deps: {
     try {
       target.setPointerCapture(event.pointerId);
       pointerCapture = { target, pointerId: event.pointerId };
-    } catch {
-      // Window-level handlers keep resizing available when pointer capture is unsupported.
-    }
+    } catch {}
   };
   const updatePanelResize = (event: PointerEvent) => {
     if (!resizeState) return;
