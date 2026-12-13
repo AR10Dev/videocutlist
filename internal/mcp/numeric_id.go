@@ -123,9 +123,11 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, duplicate := t.numericIDs[scope][key]; duplicate {
 		t.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(id)+`,"error":{"code":-32600,"message":"Invalid Request"}}`)
+		writeNumericResponse(w, http.StatusBadRequest, map[string]jsontext.Value{
+			"jsonrpc": jsontext.Value(`"2.0"`),
+			"id":      id,
+			"error":   jsontext.Value(`{"code":-32600,"message":"Invalid Request"}`),
+		})
 		return
 	}
 	t.numericIDs[scope][key] = internalString
@@ -154,19 +156,29 @@ func (t *Transport) serveSDK(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Response exceeded the server limit", http.StatusInternalServerError)
 		return
 	}
-	if json.Unmarshal(output, &result) == nil && bytes.Equal(result["id"], internalID) {
-		result["id"] = id
-		if encoded, err := json.Marshal(result); err == nil {
-			output = encoded
-		}
-	}
 	w.Header().Del("Content-Length")
 	status := response.status
 	if status == 0 {
 		status = http.StatusOK
 	}
+	if json.Unmarshal(output, &result) == nil && bytes.Equal(result["id"], internalID) {
+		result["id"] = id
+		writeNumericResponse(w, status, result)
+		return
+	}
 	w.WriteHeader(status)
 	_, _ = w.Write(output)
+}
+
+func writeNumericResponse(w http.ResponseWriter, status int, result map[string]jsontext.Value) {
+	var encoded bytes.Buffer
+	if err := json.MarshalWrite(&encoded, result, jsontext.EscapeForHTML(true)); err != nil {
+		http.Error(w, "Response encoding failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = encoded.WriteTo(w)
 }
 
 func canonicalNumericID(raw []byte) (string, bool) {
