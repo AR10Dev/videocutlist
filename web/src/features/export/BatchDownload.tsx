@@ -15,7 +15,7 @@ export function BatchDownload(props: { batchId: string; outputCount: number }) {
     ),
   );
   return (
-    <div class="controls" aria-busy={pending()}>
+    <div class="controls" aria-busy={pending() ? "true" : "false"}>
       <button
         class="btn btn-sm"
         type="button"

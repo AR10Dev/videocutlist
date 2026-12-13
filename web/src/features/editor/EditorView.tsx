@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import { Notice } from "../../components/Notice";
-import { PanelLeft, PanelRight } from "lucide-solid";
+import { PanelLeft, PanelRight } from "@lucide/solid";
 import { installEditorShortcuts } from "./shortcuts";
 import { Timeline } from "./Timeline";
 import { formatTime } from "../preview/model";
@@ -8,6 +8,7 @@ import { PreviewPlayer } from "../preview/PreviewPlayer";
 import { useWorkspace } from "../../app/WorkspaceContext";
 
 export function EditorView(props: {
+  inert: boolean;
   onChooseMedia: () => void;
   mediaOpen: boolean;
   tasksOpen: boolean;
@@ -19,10 +20,10 @@ export function EditorView(props: {
   const mediaPanelAction = () => (props.mediaOpen ? "Hide media library" : "Show media library");
   const tasksPanelAction = () => (props.tasksOpen ? "Hide editing tools" : "Show editing tools");
   return (
-    <section class="editor-panel" aria-labelledby="timeline-heading">
+    <section class="editor-panel" aria-labelledby="timeline-heading" inert={props.inert}>
       <div class="panel-heading editor-heading">
         <div>
-          <h2 id="timeline-heading" tabIndex={-1} class="text-base">
+          <h2 id="timeline-heading" tabindex={-1} class="text-base">
             Timeline
           </h2>
         </div>
@@ -32,7 +33,7 @@ export function EditorView(props: {
             type="button"
             title={mediaPanelAction()}
             aria-label={mediaPanelAction()}
-            aria-expanded={props.mediaOpen}
+            aria-expanded={props.mediaOpen ? "true" : "false"}
             aria-controls="media-panel"
             onClick={() => props.openMediaPanel()}
           >
@@ -43,7 +44,7 @@ export function EditorView(props: {
             type="button"
             title={tasksPanelAction()}
             aria-label={tasksPanelAction()}
-            aria-expanded={props.tasksOpen}
+            aria-expanded={props.tasksOpen ? "true" : "false"}
             aria-controls="segments-panel"
             onClick={() => props.openTaskPanel()}
           >

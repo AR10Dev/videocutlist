@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-solid";
 import { Effect } from "effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, onSettled, untrack, type Accessor } from "solid-js";
 import type { ServerState } from "./server";
 import {
   clampPanelPreferences,
@@ -50,7 +50,8 @@ export function createWorkspacePanelController(deps: {
   closeSettings: (open: boolean) => unknown;
 }) {
   const { registry, runtime, panelPreferences, workspacePanelState } = deps.server;
-  const initialNarrowViewport = window.innerWidth < 1050;
+  const narrowLayout = window.matchMedia("(max-width: 1049px)");
+  const initialNarrowViewport = narrowLayout.matches;
   registry.update(workspacePanelState, (state) => ({
     ...state,
     mediaOpen: true,
@@ -61,8 +62,16 @@ export function createWorkspacePanelController(deps: {
   const [narrowViewport, setNarrowViewport] = createSignal(initialNarrowViewport);
   const [viewportWidth, setViewportWidth] = createSignal(window.innerWidth);
   let disposed = false;
-  let resizeState: { panel: ResizablePanel; startX: number; startWidth: number } | undefined;
-  let pointerCapture: { target: HTMLElement; pointerId: number } | undefined;
+  let resizeState:
+    | {
+        panel: ResizablePanel;
+        startX: number;
+        startWidth: number;
+        target: HTMLElement;
+        pointerId: number;
+      }
+    | undefined;
+  const [resizeDraft, setResizeDraft] = createSignal<{ panel: ResizablePanel; width: number }>();
   const scheduledFrames = new Set<number>();
 
   const scheduleFrame = (callback: () => void) => {
@@ -82,14 +91,15 @@ export function createWorkspacePanelController(deps: {
   const activeTask = () => panelState().activeTask;
   const mediaOpen = () => panelState().mediaOpen;
   const tasksOpen = () => panelState().tasksOpen;
-  const mediaWidth = () =>
-    narrowViewport()
-      ? preferences().mediaWidth
-      : clampPanelPreferences(preferences(), viewportWidth()).mediaWidth;
-  const segmentsWidth = () =>
-    narrowViewport()
-      ? preferences().segmentsWidth
-      : clampPanelPreferences(preferences(), viewportWidth()).segmentsWidth;
+  const displayedPreferences = () => {
+    const draft = resizeDraft();
+    if (narrowViewport()) return preferences();
+    return draft
+      ? resizePreferences(preferences(), draft.panel, draft.width, viewportWidth())
+      : clampPanelPreferences(preferences(), viewportWidth());
+  };
+  const mediaWidth = () => displayedPreferences().mediaWidth;
+  const segmentsWidth = () => displayedPreferences().segmentsWidth;
 
   const panelCommand = runtime.fn(
     ({ action, after }: { action: PanelAction; after?: () => void }) =>
@@ -304,20 +314,23 @@ export function createWorkspacePanelController(deps: {
     void dispatch({ type: "resize", panel, width: value, viewportWidth: window.innerWidth });
   };
   const finishPanelResize = () => {
+    const capture = resizeState;
     resizeState = undefined;
-    const capture = pointerCapture;
-    pointerCapture = undefined;
+    setResizeDraft(undefined);
     if (capture?.target.hasPointerCapture(capture.pointerId)) {
       try {
         capture.target.releasePointerCapture(capture.pointerId);
-      } catch {}
+      } catch {
+        // The browser can release capture before this handler runs.
+      }
     }
   };
   const resizePanelWithKeyboard = (panel: ResizablePanel, event: KeyboardEvent) => {
-    if (event.key === "Escape" && resizeState?.panel === panel) {
-      event.preventDefault();
-      updatePanelWidth(panel, resizeState.startWidth);
-      finishPanelResize();
+    if (resizeState?.panel === panel) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        finishPanelResize();
+      }
       return;
     }
     if (event.key === "Home" || event.key.toLowerCase() === "r") {
@@ -338,64 +351,79 @@ export function createWorkspacePanelController(deps: {
     void dispatch({ type: "nudge", panel, delta, viewportWidth: window.innerWidth });
   };
   const beginPanelResize = (panel: ResizablePanel, event: PointerEvent) => {
-    if (narrowViewport()) return;
+    if (narrowViewport() || resizeState || !event.isPrimary || event.button !== 0) return;
+    const target = event.currentTarget;
+    if (!(target instanceof HTMLElement)) return;
     event.preventDefault();
+    target.focus({ preventScroll: true });
     resizeState = {
       panel,
       startX: event.clientX,
       startWidth: panel === "media" ? mediaWidth() : segmentsWidth(),
+      target,
+      pointerId: event.pointerId,
     };
-    const target = event.currentTarget as HTMLElement;
     try {
       target.setPointerCapture(event.pointerId);
-      pointerCapture = { target, pointerId: event.pointerId };
-    } catch {}
+    } catch {
+      // Window listeners still handle pointer moves and release.
+    }
   };
   const updatePanelResize = (event: PointerEvent) => {
-    if (!resizeState) return;
-    const direction = resizeState.panel === "media" ? 1 : -1;
-    updatePanelWidth(
-      resizeState.panel,
-      resizeState.startWidth + (event.clientX - resizeState.startX) * direction,
-    );
+    if (resizeState?.pointerId !== event.pointerId) return;
+    const { panel, startWidth, startX } = resizeState;
+    const direction = panel === "media" ? 1 : -1;
+    setResizeDraft({ panel, width: startWidth + (event.clientX - startX) * direction });
   };
-  let hadSelectedMedia = false;
-  let hadActiveItem = false;
-  let previousSegmentCount = 0;
+  const commitPanelResize = (event: PointerEvent) => {
+    if (resizeState?.pointerId !== event.pointerId) return;
+    updatePanelResize(event);
+    const draft = untrack(resizeDraft);
+    finishPanelResize();
+    if (draft && !narrowViewport()) updatePanelWidth(draft.panel, draft.width);
+  };
+  const cancelPanelResize = (event: PointerEvent) => {
+    if (resizeState?.pointerId === event.pointerId) finishPanelResize();
+  };
   void dispatch({
     type: "initialize",
     narrow: initialNarrowViewport,
     viewportWidth: window.innerWidth,
   });
-  createEffect(() => {
-    const hasSelectedMedia = Boolean(deps.selected());
-    if (hasSelectedMedia && !hadSelectedMedia)
+  createEffect(
+    () => Boolean(deps.selected()),
+    (hasSelectedMedia, hadSelectedMedia) => {
+      if (hasSelectedMedia && !hadSelectedMedia)
+        scheduleMicrotask(() => {
+          if (narrowViewport()) {
+            closeMediaPanel(false);
+            scheduleFrame(() => document.getElementById("timeline-heading")?.focus());
+          }
+          if (deps.dirty() || !deps.activeItem()) selectTask("cuts");
+        });
+    },
+  );
+  createEffect(
+    () => Boolean(deps.activeItem()),
+    (hasActiveItem, hadActiveItem) => {
+      if (hasActiveItem && !hadActiveItem)
+        scheduleMicrotask(() => {
+          if (narrowViewport()) openTaskPanel("cuts", false);
+        });
+    },
+  );
+  createEffect(deps.segmentCount, (segmentCount, previousSegmentCount = 0) => {
+    if (segmentCount > previousSegmentCount)
       scheduleMicrotask(() => {
-        if (narrowViewport()) {
-          closeMediaPanel(false);
-          scheduleFrame(() => document.getElementById("timeline-heading")?.focus());
-        }
-        if (deps.dirty() || !deps.activeItem()) selectTask("cuts");
+        if (narrowViewport() && !tasksOpen()) openTaskPanel("cuts", false);
       });
-    hadSelectedMedia = hasSelectedMedia;
   });
-  createEffect(() => {
-    const hasActiveItem = Boolean(deps.activeItem());
-    if (hasActiveItem && !hadActiveItem && narrowViewport())
-      scheduleMicrotask(() => openTaskPanel("cuts", false));
-    hadActiveItem = hasActiveItem;
-  });
-  createEffect(() => {
-    const segmentCount = deps.segmentCount();
-    if (segmentCount > previousSegmentCount && narrowViewport() && !tasksOpen())
-      scheduleMicrotask(() => openTaskPanel("cuts", false));
-    previousSegmentCount = segmentCount;
-  });
-  createEffect(() => {
+  onSettled(() => {
     const handleResize = () => {
-      const nextNarrow = window.innerWidth < 1050;
+      const nextNarrow = narrowLayout.matches;
       const wasNarrow = narrowViewport();
       const width = window.innerWidth;
+      if (nextNarrow) finishPanelResize();
       setViewportWidth(width);
       setNarrowViewport(nextNarrow);
       if (nextNarrow !== wasNarrow)
@@ -403,17 +431,21 @@ export function createWorkspacePanelController(deps: {
       else if (!nextNarrow) void dispatch({ type: "viewport-width", viewportWidth: width });
     };
     window.addEventListener("resize", handleResize);
-    onCleanup(() => window.removeEventListener("resize", handleResize));
+    return () => window.removeEventListener("resize", handleResize);
   });
-  createEffect(() => {
+  onSettled(() => {
     window.addEventListener("pointermove", updatePanelResize);
-    window.addEventListener("pointerup", finishPanelResize);
-    window.addEventListener("pointercancel", finishPanelResize);
-    onCleanup(() => {
+    window.addEventListener("pointerup", commitPanelResize);
+    window.addEventListener("pointercancel", cancelPanelResize);
+    window.addEventListener("lostpointercapture", cancelPanelResize);
+    window.addEventListener("blur", finishPanelResize);
+    return () => {
       window.removeEventListener("pointermove", updatePanelResize);
-      window.removeEventListener("pointerup", finishPanelResize);
-      window.removeEventListener("pointercancel", finishPanelResize);
-    });
+      window.removeEventListener("pointerup", commitPanelResize);
+      window.removeEventListener("pointercancel", cancelPanelResize);
+      window.removeEventListener("lostpointercapture", cancelPanelResize);
+      window.removeEventListener("blur", finishPanelResize);
+    };
   });
   onCleanup(() => {
     disposed = true;

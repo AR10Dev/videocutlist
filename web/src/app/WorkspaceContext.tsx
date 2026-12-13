@@ -3,7 +3,7 @@ import type { WorkspaceController } from "./controller";
 
 const WorkspaceContext = createContext<WorkspaceController>();
 
-export const WorkspaceProvider = WorkspaceContext.Provider;
+export const WorkspaceProvider = WorkspaceContext;
 
 export function useWorkspace(): WorkspaceController {
   const controller = useContext(WorkspaceContext);

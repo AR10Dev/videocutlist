@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   X,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { canStreamPreview, formatTime } from "../preview/model";
 import { candidatePointMs, candidateRange, type Candidate, type DetectionKind } from "./model";
 import { Notice } from "../../components/Notice";
@@ -47,14 +47,12 @@ export function DetectionView() {
   let optionsElement: HTMLFieldSetElement | undefined;
   const candidateRows = new Map<string, HTMLLIElement>();
 
-  createEffect(() => {
-    const candidates = workspace.detection.detectionCandidates();
-    if (!candidates.length) {
-      setReviewIndex(0);
-    } else if (reviewIndex() >= candidates.length) {
-      setReviewIndex(candidates.length - 1);
-    }
-  });
+  createEffect(
+    () => workspace.detection.detectionCandidates().length,
+    (count) => {
+      setReviewIndex((index) => Math.min(index, Math.max(0, count - 1)));
+    },
+  );
 
   const focusCandidate = (candidate: Candidate | undefined) => {
     if (!candidate) return;
@@ -434,7 +432,7 @@ export function DetectionView() {
                 {(candidate, index) => (
                   <li
                     ref={(element) => candidateRows.set(candidate.id, element)}
-                    tabIndex={index() === reviewIndex() ? 0 : -1}
+                    tabindex={index() === reviewIndex() ? 0 : -1}
                     aria-current={index() === reviewIndex() ? "true" : undefined}
                     aria-label={`Detection candidate ${index() + 1}: ${candidateLabel(candidate, workspace.editor.duration())}`}
                     data-detection-candidate={candidate.id}

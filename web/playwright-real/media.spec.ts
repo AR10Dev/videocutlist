@@ -41,7 +41,7 @@ test("decodes real preview media, seeks, pauses, and switches sources", async ({
   await page.getByRole("button", { name: "Play preview", exact: true }).click();
   await expect.poll(async () => Number(await playhead.inputValue())).toBeGreaterThan(5000);
   await page.getByRole("button", { name: "Pause preview", exact: true }).click();
-  await page.getByRole("button", { name: "Select sintel-trailer.mkv", exact: true }).click();
+  await page.getByRole("button", { name: "Select sintel-trailer.mkv" }).click();
   await expect
     .poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState))
     .toBeGreaterThanOrEqual(2);
@@ -84,6 +84,8 @@ test("real silence detection streams candidates, supports review, bulk undo, and
   );
   await page.getByRole("button", { name: "Find pauses", exact: true }).click();
   const saved = (await (await saving).json()) as Project;
+  const [item] = saved.items;
+  expect(item).toBeDefined();
   const candidates = page.getByLabel("Detection candidates").getByRole("listitem");
   await expect.poll(() => candidates.count(), { timeout: 30000 }).toBeGreaterThan(0);
   expect(streams.some((type) => type.includes("text/event-stream"))).toBe(true);
@@ -93,13 +95,13 @@ test("real silence detection streams candidates, supports review, bulk undo, and
     input: {
       kind: "silence",
       projectRevision: saved.revision,
-      projectItemId: saved.items[0].id,
-      mediaId: saved.items[0].mediaId,
+      projectItemId: item?.id,
+      mediaId: item?.mediaId,
       sourceFingerprint: expect.any(String),
     },
   });
   expect(saved.id).toMatch(/^p_[A-Za-z0-9_-]{12,64}$/);
-  expect(saved.items[0].id).toMatch(/^i_[A-Za-z0-9_-]{12,64}$/);
+  expect(item?.id).toMatch(/^i_[A-Za-z0-9_-]{12,64}$/);
   const count = await candidates.count();
   await expect(
     page.getByRole("status").filter({ hasText: `${count} candidates found.` }),

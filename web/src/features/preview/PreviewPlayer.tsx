@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, type JSX } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Tooltip } from "@kobalte/core/tooltip";
 import { frameDuration } from "../editor/frame";
 import {
@@ -11,7 +12,7 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { segmentIncluded } from "../segments/model";
 import { canStreamPreview } from "./model";
 import { useWorkspace } from "../../app/WorkspaceContext";
@@ -32,7 +33,7 @@ function IconButton(props: IconButtonProps) {
         class="btn btn-ghost btn-sm btn-square"
         type="button"
         aria-label={props.label}
-        aria-pressed={props.pressed}
+        aria-pressed={props.pressed === undefined ? undefined : props.pressed ? "true" : "false"}
         aria-keyshortcuts={props.keyshortcuts}
         onClick={props.onClick}
         disabled={props.disabled}
@@ -86,7 +87,7 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
     const position = workspace.editor.playheadMs();
     const target =
       direction < 0
-        ? [...cuts].reverse().find((cut) => cut.startMs < position)?.startMs
+        ? cuts.findLast((cut) => cut.startMs < position)?.startMs
         : cuts.find((cut) => cut.startMs > position)?.startMs;
     workspace.editor.updateTimeline({
       playheadMs: target ?? (direction < 0 ? 0 : workspace.editor.duration()),
@@ -135,8 +136,8 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
         )}
       </div>
       <div class="edit-deck">
-        <div class="control-rail" role="toolbar" aria-label="Editor controls">
-          <div class="preview-controls" aria-label="Playback and audio controls">
+        <div class="control-rail" role="group" aria-label="Editor controls">
+          <div class="preview-controls">
             <span class="sr-only" role="status" aria-live="polite">
               {workspace.preview.playing()
                 ? workspace.preview.playbackMode() === "whole-media"
@@ -208,7 +209,7 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
             >
               Set out
             </button>
-            <div class="volume-control gap-1" aria-label="Preview audio">
+            <div class="volume-control gap-1" role="group" aria-label="Preview audio">
               <IconButton
                 label={workspace.muted() ? "Unmute preview" : "Mute preview"}
                 pressed={workspace.muted()}

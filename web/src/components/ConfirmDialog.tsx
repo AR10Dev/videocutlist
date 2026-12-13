@@ -1,5 +1,11 @@
-import { Dialog } from "@kobalte/core/dialog";
-import { createContext, createSignal, onCleanup, useContext } from "solid-js";
+import {
+  createContext,
+  createEffect,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  useContext,
+} from "solid-js";
 
 type Confirmation = { title: string; message: string; action: string };
 type Confirm = (decision: Confirmation) => Promise<boolean>;
@@ -14,7 +20,6 @@ export const discardChanges: Confirmation = {
 export function createConfirmation() {
   const [decision, setRequest] = createSignal<Confirmation>();
   let resolve: ((accepted: boolean) => void) | undefined;
-  let returnFocus: HTMLElement | undefined;
   const finish = (accepted: boolean) => {
     const complete = resolve;
     resolve = undefined;
@@ -24,44 +29,54 @@ export function createConfirmation() {
   onCleanup(() => finish(false));
   const confirm: Confirm = (next) => {
     if (resolve) return Promise.resolve(false);
-    returnFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    setRequest(next);
     return new Promise<boolean>((complete) => {
       resolve = complete;
+      setRequest(next);
     });
   };
-  const View = () => (
-    <Dialog open={Boolean(decision())} onOpenChange={(open) => !open && finish(false)}>
-      <Dialog.Portal>
-        <div class="modal modal-open">
-          <Dialog.Overlay class="modal-backdrop" />
-          <Dialog.Content
-            class="modal-box"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              if (returnFocus?.isConnected) returnFocus.focus();
-            }}
-          >
-            <Dialog.Title class="text-lg font-bold">{decision()?.title}</Dialog.Title>
-            <Dialog.Description class="py-4">{decision()?.message}</Dialog.Description>
-            <div class="modal-action">
-              <button class="btn" type="button" onClick={() => finish(false)}>
-                Cancel
-              </button>
-              <button class="btn btn-primary" type="button" onClick={() => finish(true)}>
-                {decision()?.action}
-              </button>
-            </div>
-          </Dialog.Content>
+  const View = () => {
+    const id = createUniqueId();
+    let dialog: HTMLDialogElement | undefined;
+    createEffect(decision, (request) => {
+      if (request) dialog?.showModal();
+    });
+
+    return (
+      <dialog
+        ref={(element) => (dialog = element)}
+        class="modal"
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-description`}
+        onClose={(event) => {
+          const dialog = event.currentTarget;
+          const accepted = dialog.returnValue === "accept";
+          dialog.returnValue = "";
+          finish(accepted);
+        }}
+      >
+        <div class="modal-box">
+          <h2 id={`${id}-title`} class="text-lg font-bold">
+            {decision()?.title}
+          </h2>
+          <p id={`${id}-description`} class="py-4">
+            {decision()?.message}
+          </p>
+          <form method="dialog" class="modal-action">
+            <button class="btn" type="submit" value="cancel" autofocus>
+              Cancel
+            </button>
+            <button class="btn btn-primary" type="submit" value="accept">
+              {decision()?.action}
+            </button>
+          </form>
         </div>
-      </Dialog.Portal>
-    </Dialog>
-  );
+      </dialog>
+    );
+  };
   return { confirm, View };
 }
 
-export const ConfirmationProvider = ConfirmationContext.Provider;
+export const ConfirmationProvider = ConfirmationContext;
 
 export function useConfirmation() {
   const confirm = useContext(ConfirmationContext);

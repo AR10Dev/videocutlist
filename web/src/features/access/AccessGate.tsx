@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-solid";
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useServerAtom } from "../../app/server";
 import type { AccessBootstrap } from "./bootstrap";
 

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onSettled } from "solid-js";
 import type { AssetRange } from "../preview/assets";
 
 type Props = {
@@ -15,9 +15,10 @@ export function TimelineCanvas(props: Props) {
   const [resizeVersion, setResizeVersion] = createSignal(0);
   const draw = (
     thumbnailURL: string | undefined,
-    waveformPeaks: number[] = [],
-    assetRange?: AssetRange,
-    durationMs = 0,
+    waveformPeaks: number[],
+    assetRange: AssetRange | undefined,
+    durationMs: number,
+    lane: Props["lane"],
   ) => {
     const version = ++drawVersion;
     if (!canvas) return;
@@ -55,7 +56,7 @@ export function TimelineCanvas(props: Props) {
         );
       });
     };
-    if (props.lane === "waveform" || !thumbnailURL) {
+    if (lane === "waveform" || !thumbnailURL) {
       drawWaveform();
       return;
     }
@@ -65,7 +66,6 @@ export function TimelineCanvas(props: Props) {
       image.onerror = null;
       image.src = "";
     };
-    onCleanup(release);
     image.onerror = release;
     image.onload = () => {
       if (version !== drawVersion) return;
@@ -74,16 +74,25 @@ export function TimelineCanvas(props: Props) {
       release();
     };
     image.src = thumbnailURL;
+    return release;
   };
-  createEffect(() => {
-    resizeVersion();
-    draw(props.thumbnailURL, props.waveform, props.assetRange, props.durationMs);
-  });
-  createEffect(() => {
+  createEffect(
+    () => ({
+      resize: resizeVersion(),
+      thumbnailURL: props.thumbnailURL,
+      waveform: props.waveform,
+      assetRange: props.assetRange,
+      durationMs: props.durationMs,
+      lane: props.lane,
+    }),
+    ({ thumbnailURL, waveform, assetRange, durationMs, lane }) =>
+      draw(thumbnailURL, waveform, assetRange, durationMs, lane),
+  );
+  onSettled(() => {
     if (!canvas) return;
     const observer = new ResizeObserver(() => setResizeVersion((version) => version + 1));
     observer.observe(canvas);
-    onCleanup(() => observer.disconnect());
+    return () => observer.disconnect();
   });
   return (
     <canvas

@@ -45,11 +45,12 @@ export function MCPSettings() {
   const projectIDs = () => mcpDraftValue().projectIDs;
   const unattendedExports = () => mcpDraftValue().unattendedExports;
   let secretInput: HTMLInputElement | undefined;
-  createEffect(() => {
-    if (!revealedMCPSecret()) return;
-    requestAnimationFrame(() => {
+  createEffect(revealedMCPSecret, (secret) => {
+    if (!secret) return;
+    const frame = requestAnimationFrame(() => {
       if (secretInput?.isConnected) secretInput.focus();
     });
+    return () => cancelAnimationFrame(frame);
   });
 
   const updatePermission = (permission: string, checked: boolean) => {
@@ -151,7 +152,7 @@ export function MCPSettings() {
                   <input
                     class="input input-sm mt-2 w-full font-mono min-w-0"
                     aria-label="One-time MCP bearer secret"
-                    readOnly
+                    readonly
                     value={revealedMCPSecret()}
                     ref={(element) => (secretInput = element)}
                     onFocus={(event) => event.currentTarget.select()}
@@ -301,7 +302,7 @@ export function MCPSettings() {
                   />
                   Allow exports without in-app approval
                 </label>
-                <p class="label">
+                <p class="control-help">
                   Unattended exports still require export permissions, validation, and processing
                   limits.
                 </p>
@@ -325,12 +326,14 @@ export function MCPSettings() {
                         <div class="flex flex-wrap items-center gap-2">
                           <strong>Proposal {proposal.id}</strong>
                           <span
-                            class="badge badge-sm"
-                            classList={{
-                              "badge-success": Boolean(proposal.approvedAt),
-                              "badge-warning": !proposal.approvedAt,
-                              "badge-error": !proposal.allowed,
-                            }}
+                            class={[
+                              "badge badge-sm",
+                              {
+                                "badge-success": Boolean(proposal.approvedAt),
+                                "badge-warning": !proposal.approvedAt,
+                                "badge-error": !proposal.allowed,
+                              },
+                            ]}
                           >
                             {proposal.approvedAt
                               ? "approved"
@@ -459,12 +462,14 @@ export function MCPSettings() {
                         <div class="flex flex-wrap items-center gap-2">
                           <strong>{credential.name}</strong>
                           <span
-                            class="badge badge-sm"
-                            classList={{
-                              "badge-success": credential.status === "active",
-                              "badge-warning": credential.status === "expired",
-                              "badge-error": credential.status === "revoked",
-                            }}
+                            class={[
+                              "badge badge-sm",
+                              {
+                                "badge-success": credential.status === "active",
+                                "badge-warning": credential.status === "expired",
+                                "badge-error": credential.status === "revoked",
+                              },
+                            ]}
                           >
                             {credential.status}
                           </span>

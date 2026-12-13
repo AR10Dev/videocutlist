@@ -15,7 +15,7 @@ test("browser export defaults never silently change a saved project's options", 
     const body = request.postDataJSON() as {
       items: Array<{ exportOptions: { cutStrategy?: string; filenameTemplate?: string } }>;
     };
-    savedOptions = body.items[0].exportOptions;
+    savedOptions = body.items[0]?.exportOptions;
   });
   await openMedia(page);
   await setRange(page, 100, 700);
@@ -82,6 +82,101 @@ test("unavailable browser storage still permits settings reset and new project",
   expect(errors).toEqual([]);
 });
 
+test("narrow drawers keep focus out of the editor until dismissed", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const media = page.getByRole("dialog", { name: "Media workspace" });
+  const timeline = page.locator("#timeline-heading");
+  const closeMedia = media.getByRole("button", { name: "Close media library" });
+  await expect(closeMedia).toBeFocused();
+  await expect(page.locator("body")).toHaveCSS("overflow", "hidden");
+  await timeline.evaluate((heading: HTMLElement) => heading.focus());
+  await expect(closeMedia).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(media.locator(":focus")).toBeVisible();
+
+  const menu = media.getByRole("button", { name: "Project menu" });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Project tools" }).click();
+  await expect(page.getByRole("button", { name: "Close project tools" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(media).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(media).toBeHidden();
+  await expect(page.locator("body")).toHaveCSS("overflow", "auto");
+  const showMedia = page.getByRole("button", { name: "Show media library" });
+  await expect(showMedia).toBeFocused();
+
+  const showTasks = page.getByRole("button", { name: "Show editing tools" });
+  await showTasks.click();
+  const tasks = page.getByRole("dialog", { name: "Segments and workspace tasks" });
+  await expect(tasks.locator(":focus")).toBeVisible();
+  await timeline.evaluate((heading: HTMLElement) => heading.focus());
+  await expect(tasks.locator(":focus")).toBeVisible();
+  await tasks.getByRole("button", { name: "Close editing tools" }).click();
+  await expect(tasks).toBeHidden();
+  await expect(showTasks).toBeFocused();
+
+  await showMedia.click();
+  await expect(media).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect(media).toBeHidden();
+  await expect(page.getByRole("complementary", { name: "Media workspace" })).toBeVisible();
+  await timeline.focus();
+  await expect(timeline).toBeFocused();
+});
+
+test("desktop panel resize ignores other pointers and rolls back on cancellation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto("/");
+  const separator = page.getByRole("separator", { name: "Resize media panel" });
+  const box = (await separator.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const initial = (await separator.getAttribute("aria-valuenow"))!;
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y);
+  const resized = String(Number(initial) + 20);
+  await expect(separator).toHaveAttribute("aria-valuenow", resized);
+  await separator.dispatchEvent("pointermove", { pointerId: 99, clientX: x, bubbles: true });
+  await separator.dispatchEvent("pointerup", { pointerId: 99, bubbles: true });
+  await expect(separator).toHaveAttribute("aria-valuenow", resized);
+  await page.keyboard.press("Escape");
+  await expect(separator).toHaveAttribute("aria-valuenow", initial);
+  await page.mouse.up();
+  await expect(separator).toHaveAttribute("aria-valuenow", initial);
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y);
+  await page.mouse.up();
+  await expect(separator).toHaveAttribute("aria-valuenow", resized);
+  await expect(separator).toBeFocused();
+});
+
+test("settings fit at 320px and return focus to the opener", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/");
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await settings.click();
+  const back = page.getByRole("button", { name: "Back to editor" });
+  await expect(back).toBeFocused();
+  await expect(page.getByText(/Unattended exports still require/)).toBeVisible();
+  const width = await page.locator(".settings-view").evaluate((element) => ({
+    client: element.clientWidth,
+    scroll: element.scrollWidth,
+  }));
+  expect(width.scroll).toBeLessThanOrEqual(width.client + 1);
+  await back.click();
+  await expect(settings).toBeFocused();
+});
+
 test("keeps motion reduced and overflow local at a narrow viewport", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -97,8 +192,7 @@ test("keeps motion reduced and overflow local at a narrow viewport", async ({ pa
   await page.locator(".cut-menu summary").click();
   await expect(page.getByRole("button", { name: "Remove cut 1" })).toBeVisible();
   await expect(page.getByLabel("Label cut 1")).toBeVisible();
-  const closeTasks = page.getByRole("button", { name: "Close segments panel" });
-  if (await closeTasks.isVisible()) await closeTasks.click();
+  await page.getByRole("button", { name: "Close editing tools" }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const timelineOverflow = await page.locator(".timeline-scroll").evaluate((element) => ({
     client: element.clientWidth,

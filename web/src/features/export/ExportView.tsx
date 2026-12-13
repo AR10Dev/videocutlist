@@ -6,7 +6,7 @@ import {
   LoaderCircle,
   RefreshCw,
   SlidersHorizontal,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { maxFilenameTemplateLength } from "../settings/model";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { createExportPlan } from "./plan";
@@ -94,8 +94,7 @@ export function ExportView(props: ExportViewProps = {}) {
 
   return (
     <section
-      class="export-panel"
-      classList={{ "export-dialog-content": Boolean(props.dialog) }}
+      class={["export-panel", { "export-dialog-content": Boolean(props.dialog) }]}
       aria-labelledby={headingId}
     >
       <header class="export-heading-row export-page-heading">
@@ -121,8 +120,7 @@ export function ExportView(props: ExportViewProps = {}) {
 
       <Show when={workspace.selected()} fallback={<EmptyExportState />}>
         <div
-          class="export-plan"
-          classList={{ hidden: projectItems().length === 0 }}
+          class={["export-plan", { hidden: projectItems().length === 0 }]}
           aria-label="Export plan"
         >
           <p>
@@ -461,7 +459,7 @@ export function ExportView(props: ExportViewProps = {}) {
                 Filename template
                 <input
                   class="input input-sm w-full min-w-0"
-                  maxLength={maxFilenameTemplateLength}
+                  maxlength={maxFilenameTemplateLength}
                   value={filenameTemplate()}
                   onInput={(event) => {
                     if (!exportFeature.setTemplate(event.currentTarget.value))
