@@ -21,33 +21,36 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
               with:
                   persist-credentials: false
-            - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+            - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
               with:
-                  go-version: "1.27.3"
-            - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+                  go-version: "1.27.5"
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
               with:
-                  version: 12.18.0
-            - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+                  version: 12.29.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
               with:
-                  node-version: "26.11.1"
+                  node-version: "26.15.0"
                   cache: pnpm
-                  cache-dependency-path: web/pnpm-lock.yaml
+                  cache-dependency-path: |
+                      pnpm-lock.yaml
+                      web/pnpm-lock.yaml
             - name: Install check tools
               env:
                   GOBIN: ${{ runner.temp }}/bin
               run: |
                   mkdir -p "$GOBIN"
                   go install \
-                    github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
-                  go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
-                  go install mvdan.cc/sh/v3/cmd/shfmt@v3.13.1
+                    github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+                  go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+                  go install mvdan.cc/sh/v3/cmd/shfmt@v3.15.0
                   sudo apt-get update
                   sudo apt-get install -y shellcheck ffmpeg
                   echo "$GOBIN" >> "$GITHUB_PATH"
+            - run: pnpm install --frozen-lockfile --ignore-scripts
+            - run: pnpm audit --audit-level high
+            - run: node scripts/check-tooling.mjs
             - run: pnpm --dir web install --frozen-lockfile
-            - run: >-
-                  pnpm --dir web audit --audit-level high
-                  --ignore-registry-errors
+            - run: pnpm --dir web audit --audit-level high
             - run: pnpm --dir web run api:generate
             - run: git diff --exit-code -- web/src/generated/effect-api.ts
             - run: make generate-go-api
@@ -67,15 +70,15 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
               with:
                   persist-credentials: false
-            - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+            - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
               with:
-                  go-version: "1.27.3"
-            - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+                  go-version: "1.27.5"
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
               with:
-                  version: 12.18.0
-            - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+                  version: 12.29.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
               with:
-                  node-version: "26.11.1"
+                  node-version: "26.15.0"
                   cache: pnpm
                   cache-dependency-path: web/pnpm-lock.yaml
             - run: pnpm --dir web install --frozen-lockfile
@@ -84,7 +87,7 @@ jobs:
                   sudo apt-get update
                   sudo apt-get install -y ffmpeg
                   pnpm --dir web exec playwright install --with-deps chromium
-            - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
               with:
                   path: test/fixtures/real-media
                   key: media-${{ hashFiles('test/harness/acquire-*') }}
@@ -93,7 +96,7 @@ jobs:
             - name: Upload browser evidence
               if: always()
               uses: >-
-                  actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+                  actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
               with:
                   name: browser-evidence-${{ github.run_id }}
                   path: web/test-results/
