@@ -106,6 +106,10 @@ test("real silence detection streams candidates, supports review, bulk undo, and
   await expect(
     page.getByRole("status").filter({ hasText: `${count} candidates found.` }),
   ).toBeVisible();
+  const findPauses = page.getByRole("button", { name: "Find pauses", exact: true });
+  await findPauses.focus();
+  await page.keyboard.press("x");
+  await expect(candidates).toHaveCount(count);
   await page.getByRole("button", { name: "Preview candidate 1", exact: true }).click();
   await expect(page.getByLabel("Preview player")).toHaveAttribute(
     "data-playback-mode",
