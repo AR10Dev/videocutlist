@@ -317,16 +317,15 @@ export function createExportController(deps: {
       options.destinationId ??
       registry.get(deps.server.preferences.value).lastDestinationId ??
       "download";
-    if (configured.length && !destinationIsConfigured(current, configured)) {
+    const [fallback] = configured;
+    if (fallback && !destinationIsConfigured(current, configured)) {
       const activeItemId = registry.get(deps.optionsContext).activeItemId;
       const editsItem = registry.get(deps.itemsAtom).some((item) => item.id === activeItemId);
-      registry.set(optionsAtom, { ...options, destinationId: configured[0].id });
+      registry.set(optionsAtom, { ...options, destinationId: fallback.id });
       if (editsItem) {
         deps.markDirty();
       }
-      setDestinationStatus(
-        "Remembered destination is unavailable. Using " + configured[0].label + ".",
-      );
+      setDestinationStatus("Remembered destination is unavailable. Using " + fallback.label + ".");
     }
   };
   const fallbackInputs = Atom.make((get) => [
@@ -366,11 +365,6 @@ export function createExportController(deps: {
     } catch (cause) {
       throw new Error("Invalid export options identity.", { cause });
     }
-  };
-  const clearExportContext = () => {
-    registry.set(exportCommand, Atom.Interrupt);
-    cancelPreflight();
-    queue.clearContext();
   };
   const exportCommand = Atom.keepAlive(
     runtime.fn(() =>
@@ -454,16 +448,8 @@ export function createExportController(deps: {
           );
           return false;
         };
-        const setAttemptPhase = (phase: "saving" | "preflight" | "submitting") => {
+        const setAttemptPhase = (phase: "saving" | "preflight" | "submitting") =>
           registry.set(exportPhaseAtom, phase);
-          setExportStatus(
-            phase === "saving"
-              ? "Saving project…"
-              : phase === "preflight"
-                ? "Checking export requirements…"
-                : "Creating clips…",
-          );
-        };
         suspendAutomaticPreflight();
         setAttemptPhase(deps.dirty() ? "saving" : "preflight");
         yield* Effect.gen(function* () {
@@ -541,7 +527,7 @@ export function createExportController(deps: {
             ),
           );
           if (Exit.isFailure(response)) {
-            if (!continueIfCurrent()) return;
+            if (!workflowCurrent()) return;
             const failure = Cause.squash(response.cause);
             if (apiErrorEnvelope(failure)?.code === "export_busy") {
               setExportStatus("Export capacity is busy. Try again shortly.");
@@ -555,15 +541,13 @@ export function createExportController(deps: {
               );
               return;
             }
-            yield* Effect.fail(
+            return yield* Effect.fail(
               failure instanceof Error ? failure : new Error("Export could not be started."),
             );
-            return;
           }
 
           const submission = response.value;
           registry.set(uncertainExportAtom, undefined);
-          if (!continueIfCurrent()) return;
           const initialBatch = Schema.decodeUnknownSync(BatchSchema)({
             batchId: submission.batchId,
             projectId: attempt.context.projectId,
@@ -572,7 +556,9 @@ export function createExportController(deps: {
             progress: 0,
             jobs: submission.jobs,
           });
-          queue.acceptSubmission(initialBatch);
+          const focus = workflowCurrent();
+          queue.acceptSubmission(initialBatch, focus);
+          if (!focus) return;
           const job = selectBatchJob(submission.jobs);
           setExportStatus(
             job?.state === "queued"
@@ -588,7 +574,7 @@ export function createExportController(deps: {
                 setExportStatus(
                   requestErrorMessage(error, "Export could not be started. Try again."),
                 );
-              else continueIfCurrent();
+              else if (registry.get(exportPhaseAtom) !== "submitting") continueIfCurrent();
             }),
           ),
           Effect.ensuring(
@@ -623,7 +609,11 @@ export function createExportController(deps: {
     );
     deps.markDirty();
   };
-  onCleanup(clearExportContext);
+  const exportPhase = useAtomValue(() => exportPhaseAtom);
+  onCleanup(() => {
+    registry.set(exportCommand, Atom.Interrupt);
+    cancelPreflight();
+  });
   return {
     selectedExportItems,
     setSelectedExportItems,
@@ -632,6 +622,18 @@ export function createExportController(deps: {
     exportScope,
     exportItemIDs,
     ...queue.view,
+    exportStatus: () => {
+      switch (exportPhase()) {
+        case "saving":
+          return "Saving project…";
+        case "preflight":
+          return "Checking export requirements…";
+        case "submitting":
+          return "Creating clips…";
+        default:
+          return queue.view.exportStatus();
+      }
+    },
     exportMode,
     setExportMode,
     exportSelection,
@@ -660,13 +662,12 @@ export function createExportController(deps: {
     retryPreflight,
     exportPending,
     exportCommand,
-    exportPhase: useAtomValue(() => exportPhaseAtom),
+    exportPhase,
     destinationsLoading: () => destinationResult.waiting(),
     destinationsError: () =>
       resourceErrorMessage(destinationResult.result(), "Request could not be completed."),
     retryDestinations: () => registry.refresh(destinationAtom),
     destinationStatus,
-    clearExportContext,
     exportProject,
     setMode: (value: "merge" | "separate") => {
       setExportMode(value);
