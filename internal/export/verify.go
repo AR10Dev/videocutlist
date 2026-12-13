@@ -9,62 +9,21 @@ import (
 	"videocutlist/internal/library/media/probe"
 )
 
-func VerifyOutput(ctx context.Context, ffprobePath, filename string, source probe.Metadata, selected []int) error {
-	return verifyOutput(ctx, ffprobePath, filename, source, selected, 0)
-}
-
-func verifyOutput(ctx context.Context, ffprobePath, filename string, source probe.Metadata, selected []int, expectedDurationMS int64, containers ...string) error {
-	policy, ok := verificationPolicy(filename, containers...)
-	if !ok {
-		return fmt.Errorf("unexpected output container")
-	}
-	output, err := (probe.Client{Path: ffprobePath}).Probe(ctx, filename)
-	if err != nil {
-		return err
-	}
-	return validateOutput(output, source, selected, expectedDurationMS, policy.Name)
-}
-
-func verifyOutputFile(ctx context.Context, ffprobePath string, file *os.File, source probe.Metadata, selected []int, expectedDurationMS int64, containers ...string) error {
+func verifyOutputFile(ctx context.Context, ffprobePath string, file *os.File, source probe.Metadata, selected []int, expectedDurationMS int64, policy exportpolicy.Policy) error {
 	if file == nil {
 		return fmt.Errorf("output file is required")
-	}
-	policy, ok := verificationPolicy(file.Name(), containers...)
-	if !ok {
-		return fmt.Errorf("unexpected output container")
 	}
 	output, err := (probe.Client{Path: ffprobePath}).ProbeFile(ctx, file)
 	if err != nil {
 		return err
 	}
-	return validateOutput(output, source, selected, expectedDurationMS, policy.Name)
-}
-
-func verificationPolicy(filename string, containers ...string) (exportpolicy.Policy, bool) {
-	if len(containers) > 1 {
-		return exportpolicy.Policy{}, false
-	}
-	if len(containers) == 1 && containers[0] != "" {
-		return exportpolicy.For(containers[0])
-	}
-	if filename != "" {
-		if policy, ok := exportpolicy.ForFilename(filename); ok {
-			return policy, true
-		}
-	}
-	return exportpolicy.For("mkv")
-}
-
-func validateOutput(output, source probe.Metadata, selected []int, expectedDurationMS int64, containers ...string) error {
-	policy, ok := verificationPolicy("", containers...)
-	if !ok || !policy.MatchesFormat(output.Container) {
+	if !policy.MatchesFormat(output.Container) {
 		return fmt.Errorf("unexpected output container")
 	}
 	if output.DurationMS <= 0 {
 		return fmt.Errorf("output duration is not positive")
 	}
 	if expectedDurationMS > 0 {
-
 		shortfall := max(int64(1500), expectedDurationMS/5)
 		shortfall = min(shortfall, expectedDurationMS/2)
 

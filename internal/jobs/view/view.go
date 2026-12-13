@@ -48,28 +48,16 @@ type Job struct {
 
 func (job Job) SnapshotCursor() string { return fmt.Sprintf("%s:%d", job.ID, job.Revision) }
 
-type AppliedStrategy struct {
-	Segment    int    `json:"segment"`
-	OutputName string `json:"outputName,omitempty"`
-	Strategy   string `json:"strategy"`
-}
-
-type OutputFailure struct {
-	Segment int    `json:"segment"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
 type JobResult struct {
-	Container         string            `json:"container,omitempty"`
-	OutputName        string            `json:"outputName,omitempty"`
-	OutputNames       []string          `json:"outputNames,omitempty"`
-	OutputFailures    []OutputFailure   `json:"outputFailures,omitempty"`
-	AppliedStrategies []AppliedStrategy `json:"appliedStrategies,omitempty"`
-	SizeBytes         int64             `json:"sizeBytes"`
-	RetainUntil       time.Time         `json:"retainUntil"`
-	DestinationID     string            `json:"destinationId,omitempty"`
-	DestinationKind   string            `json:"destinationKind,omitempty"`
+	Container         string                     `json:"container,omitempty"`
+	OutputName        string                     `json:"outputName,omitempty"`
+	OutputNames       []string                   `json:"outputNames,omitempty"`
+	OutputFailures    []exporter.OutputFailure   `json:"outputFailures,omitempty"`
+	AppliedStrategies []exporter.AppliedStrategy `json:"appliedStrategies,omitempty"`
+	SizeBytes         int64                      `json:"sizeBytes"`
+	RetainUntil       time.Time                  `json:"retainUntil"`
+	DestinationID     string                     `json:"destinationId,omitempty"`
+	DestinationKind   string                     `json:"destinationKind,omitempty"`
 }
 
 type JobStore interface {
@@ -230,7 +218,7 @@ func jobResult(record jobqueue.Job) Job {
 	return job
 }
 
-func safeOutputFailures(failures []OutputFailure) bool {
+func safeOutputFailures(failures []exporter.OutputFailure) bool {
 	if len(failures) > exportpolicy.MaxOutputs {
 		return false
 	}
@@ -247,7 +235,7 @@ func safeOutputFailures(failures []OutputFailure) bool {
 	return true
 }
 
-func safeAppliedStrategies(strategies []AppliedStrategy) bool {
+func safeAppliedStrategies(strategies []exporter.AppliedStrategy) bool {
 	for _, strategy := range strategies {
 		if strategy.Segment < 1 || (strategy.OutputName != "" && !exportpolicy.SafeName(strategy.OutputName)) || (strategy.Strategy != "stream_copy" && strategy.Strategy != "stream_copy_preferred" && strategy.Strategy != "precise_reencode" && strategy.Strategy != "hybrid_smart_cut") {
 			return false

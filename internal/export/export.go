@@ -327,7 +327,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_validation_failed", Message: "temporary output is unavailable"})
 				continue
 			}
-			verifyErr := verifyOutputFile(ctx, s.FFprobePath, tempFile, metadata, request.StreamIndexes, segments[i].EndMS-segments[i].StartMS, request.Container)
+			verifyErr := verifyOutputFile(ctx, s.FFprobePath, tempFile, metadata, request.StreamIndexes, segments[i].EndMS-segments[i].StartMS, policy)
 			if verifyErr != nil {
 				_ = tempFile.Close()
 				if ctx.Err() != nil {
@@ -460,7 +460,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	for _, segment := range segments {
 		expectedDuration += segment.EndMS - segment.StartMS
 	}
-	if err := verifyOutputFile(ctx, s.FFprobePath, temporaryOutput, metadata, request.StreamIndexes, expectedDuration, request.Container); err != nil {
+	if err := verifyOutputFile(ctx, s.FFprobePath, temporaryOutput, metadata, request.StreamIndexes, expectedDuration, policy); err != nil {
 		return Result{}, fmt.Errorf("validate export: %w", err)
 	}
 	temporaryInfo, err := temporaryOutput.Stat()
