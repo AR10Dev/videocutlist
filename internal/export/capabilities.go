@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -39,16 +38,12 @@ func (s Service) checkCapabilities(ctx context.Context, policy exportpolicy.Poli
 }
 
 func (s Service) ffmpegFeature(ctx context.Context, listing, feature string) (bool, error) {
-	path := s.FFmpegPath
-	if path == "" {
-		path = "ffmpeg"
-	}
-	cmd := exec.Command(path, "-hide_banner", listing)
+	cmd := s.ffmpegCommand(ctx, "-hide_banner", listing)
 	overflow := errors.New("stderr exceeds limit")
 	stdout := processio.NewLimitedBuffer(maxStderrBytes, overflow)
 	stderr := processio.NewLimitedBuffer(maxStderrBytes, overflow)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := runCommand(ctx, cmd); err != nil {
+	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
