@@ -1,7 +1,7 @@
-import { isTerminalState } from "../features/queue/jobState";
+import { createJobObservation } from "../features/queue/jobObservation";
 import type * as EffectApiTypes from "../generated/effect-api";
 import { useAtomValue } from "@effect/atom-solid";
-import { Cause, Effect, Option, Schedule, Schema, Stream, type Context } from "effect";
+import { Cause, Effect, Option, Schedule, type Context } from "effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -19,17 +19,12 @@ import {
 } from "../api";
 import { VideoCutListApi } from "../generated/effect-api";
 import {
-  Batch as BatchSchema,
-  Job as JobSchema,
-  type Batch,
   type FolderPage as GeneratedFolderPage,
-  type Job,
   type LibraryStatus as GeneratedLibraryStatus,
   type Project,
   type ProjectPage,
   type ExportCapabilities,
 } from "../generated/effect-api";
-import { observeSnapshots } from "../features/queue/jobStream";
 import {
   PANEL_PREFERENCES_KEY,
   defaultPanelPreferences,
@@ -54,7 +49,7 @@ import {
 
 type Media = EffectApiTypes.Media;
 
-export interface ServerState {
+export interface ServerState extends Readonly<ReturnType<typeof createJobObservation>> {
   readonly api: ApiClient & Pick<NativeMediaApiClient, "mediaRequest">;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly runtime: Atom.AtomRuntime<KeyValueStore.KeyValueStore>;
@@ -84,16 +79,6 @@ export interface ServerState {
     limit?: number;
     cursor?: string;
   }) => Atom.Atom<AsyncResult.AsyncResult<ProjectPage, unknown>>;
-  readonly observeJob: (
-    id: string,
-    initial?: Job,
-  ) => Atom.Atom<AsyncResult.AsyncResult<Job, Error>>;
-  readonly observeBatch: (
-    id: string,
-    initial?: Batch,
-  ) => Atom.Atom<AsyncResult.AsyncResult<Batch, Error>>;
-  readonly setJobLocallyCancelled: (id: string, cancelled: boolean) => void;
-  readonly setBatchLocallyCancelled: (id: string, cancelled: boolean) => void;
   readonly mediaRevision: Atom.Writable<number>;
   refreshMedia(): void;
 }
@@ -140,102 +125,7 @@ export function createServerState(
     Atom.make<WorkspacePanelState>(defaultWorkspacePanelState),
   );
   const mediaRevision = Atom.keepAlive(Atom.make(0));
-  const locallyCancelledJobs = new Set<string>();
-  const locallyCancelledBatches = new Set<string>();
-  const jobAtoms = new Map<string, Atom.Atom<AsyncResult.AsyncResult<Job, Error>>>();
-  const batchAtoms = new Map<string, Atom.Atom<AsyncResult.AsyncResult<Batch, Error>>>();
-  const jobAtom = (id: string, initial?: Job) => {
-    if (initial) initial = Schema.decodeUnknownSync(JobSchema)(initial);
-    if (initial && initial.id !== id) throw new Error("Job snapshot does not match its identity.");
-    let atom = jobAtoms.get(id);
-    if (!atom) {
-      const terminal = isTerminalState(initial?.state);
-      if (initial && terminal) {
-        atom = Atom.make(AsyncResult.success(initial));
-      } else {
-        let latestRevision = initial?.revision ?? 0;
-        let terminal = false;
-        const isValidSnapshot = (snapshot: Job) =>
-          snapshot.id === id && snapshot.revision > latestRevision;
-        const isTerminalSnapshot = (snapshot: Job) =>
-          isValidSnapshot(snapshot) && isTerminalState(snapshot.state);
-        atom = runtime.atom<Job, Error>(
-          observeSnapshots<Job, Job>(
-            api,
-            `jobs/${encodeURIComponent(id)}/events`,
-            JobSchema,
-            isTerminalSnapshot,
-          ).pipe(
-            Stream.filter((snapshot) => {
-              if (!isValidSnapshot(snapshot) || terminal) return false;
-              const terminalSnapshot = isTerminalSnapshot(snapshot);
-              if (locallyCancelledJobs.has(id) && !terminalSnapshot) return false;
-              latestRevision = snapshot.revision;
-              terminal = terminalSnapshot;
-              return true;
-            }),
-          ),
-          initial ? { initialValue: initial } : undefined,
-        );
-      }
-      atom = Atom.keepAlive(atom);
-      jobAtoms.set(id, atom);
-    }
-    return atom;
-  };
-  const equivalentBatch = Schema.toEquivalence(BatchSchema);
-  const batchAtom = (id: string, initial?: Batch) => {
-    if (initial) initial = Schema.decodeUnknownSync(BatchSchema)(initial);
-    if (initial && initial.batchId !== id)
-      throw new Error("Batch snapshot does not match its identity.");
-    let atom = batchAtoms.get(id);
-    if (!atom) {
-      const latestRevisions = new Map(initial?.jobs.map((job) => [job.id, job.revision]) ?? []);
-      let latestSnapshot = initial;
-      let terminal = isTerminalState(initial?.state);
-      const isValidSnapshot = (snapshot: Batch) =>
-        snapshot.batchId === id &&
-        (!latestSnapshot || !equivalentBatch(snapshot, latestSnapshot)) &&
-        !snapshot.jobs.some((job) => job.revision < (latestRevisions.get(job.id) ?? 0));
-      const isTerminalSnapshot = (snapshot: Batch) =>
-        isValidSnapshot(snapshot) && isTerminalState(snapshot.state);
-      atom = terminal
-        ? Atom.make(AsyncResult.success(initial!))
-        : runtime.atom<Batch, Error>(
-            observeSnapshots<Batch, Batch>(
-              api,
-              `batches/${encodeURIComponent(id)}/events`,
-              BatchSchema,
-              isTerminalSnapshot,
-            ).pipe(
-              Stream.filter((snapshot) => {
-                if (!isValidSnapshot(snapshot) || terminal) return false;
-                const terminalSnapshot = isTerminalSnapshot(snapshot);
-                if (locallyCancelledBatches.has(id) && !terminalSnapshot) return false;
-                for (const job of snapshot.jobs) latestRevisions.set(job.id, job.revision);
-                latestSnapshot = snapshot;
-                terminal = terminalSnapshot;
-                return true;
-              }),
-            ),
-            initial ? { initialValue: initial } : undefined,
-          );
-      atom = Atom.keepAlive(atom);
-      batchAtoms.set(id, atom);
-    }
-    return atom;
-  };
-
-  const observeJob = (id: string, initial?: Job) => {
-    const atom = jobAtom(id, initial);
-    registry.get(atom);
-    return atom;
-  };
-  const observeBatch = (id: string, initial?: Batch) => {
-    const atom = batchAtom(id, initial);
-    registry.get(atom);
-    return atom;
-  };
+  const jobs = createJobObservation(api, registry, runtime);
   const project = (id: string) =>
     generatedApi.query("default", "getProject", { params: { projectId: id } });
   const projectPage = (query: { limit?: number; cursor?: string }) =>
@@ -338,16 +228,7 @@ export function createServerState(
     mediaLibraryStatus,
     project,
     projectPage,
-    observeJob,
-    observeBatch,
-    setJobLocallyCancelled(id: string, cancelled: boolean) {
-      if (cancelled) locallyCancelledJobs.add(id);
-      else locallyCancelledJobs.delete(id);
-    },
-    setBatchLocallyCancelled(id: string, cancelled: boolean) {
-      if (cancelled) locallyCancelledBatches.add(id);
-      else locallyCancelledBatches.delete(id);
-    },
+    ...jobs,
     mediaRevision,
     refreshMedia() {
       registry.update(mediaRevision, (revision) => revision + 1);
@@ -373,7 +254,7 @@ export function useServerAtom<A, E = Error>(
 }
 
 export function readServerAtom<A, E>(
-  server: ServerState,
+  server: Pick<ServerState, "registry">,
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
 ): Effect.Effect<A, E> {
   return Effect.acquireUseRelease(
