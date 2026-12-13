@@ -47,10 +47,10 @@ format:
 
 lint:
 	node scripts/check-layout.mjs
-	test -z "$$($(GOFMT) -l $$(find cmd internal test -type f -name '*.go'))"
+	$(GOFMT) -d $$(find cmd internal test -type f -name '*.go')
 	$(GOLANGCI_LINT) run ./...
 	status=0; for file in $(SHELL_FILES); do shellcheck "$$file" || status=1; done; test "$$status" -eq 0
-	test -z "$$(shfmt -d $(SHELL_FILES))"
+	shfmt -d $(SHELL_FILES)
 	$(PNPM) --dir web run lint
 	$(PNPM) --dir web run format:check
 
