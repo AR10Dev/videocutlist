@@ -45,7 +45,8 @@ export function DetectionView() {
   const starting = workspace.detection.detectionStarting;
   const [reviewIndex, setReviewIndex] = createSignal(0);
   let optionsElement: HTMLFieldSetElement | undefined;
-  const candidateRows = new Map<string, HTMLLIElement>();
+  let reviewList: HTMLOListElement | undefined;
+  let emptyResult: HTMLDivElement | undefined;
 
   createEffect(
     () => workspace.detection.detectionCandidates().length,
@@ -54,18 +55,13 @@ export function DetectionView() {
     },
   );
 
-  const focusCandidate = (candidate: Candidate | undefined) => {
-    if (!candidate) return;
-    const index = workspace.detection
-      .detectionCandidates()
-      .findIndex((item) => item.id === candidate.id);
-    if (index < 0) return;
-    setReviewIndex(index);
-    queueMicrotask(() => candidateRows.get(candidate.id)?.focus());
-  };
   const focusNextCandidate = (index: number) => {
-    const candidates = workspace.detection.detectionCandidates();
-    focusCandidate(candidates[Math.min(index, candidates.length - 1)]);
+    queueMicrotask(() => {
+      const rows = reviewList?.isConnected ? reviewList.children : undefined;
+      const row = rows?.item(Math.min(index, rows.length - 1));
+      if (row instanceof HTMLElement) row.focus();
+      else emptyResult?.focus();
+    });
   };
   const accept = (candidate: Candidate) => {
     const index = workspace.detection
@@ -142,33 +138,29 @@ export function DetectionView() {
       return;
     if (candidates !== workspace.detection.detectionCandidates()) return;
     const result = workspace.detection.bulkAcceptDetection();
-    if (result.accepted.length) focusCandidate(workspace.detection.detectionCandidates()[0]);
+    if (result.accepted.length) focusNextCandidate(0);
   };
-  const handleReviewKeyDown = (event: KeyboardEvent) => {
-    const target = event.target as HTMLElement;
+  const handleReviewKeyDown = (candidate: Candidate, event: KeyboardEvent) => {
+    const target = event.target;
     if (
       event.defaultPrevented ||
-      target.closest(
-        "input, textarea, select, [contenteditable='true'], [role='combobox'], [role='dialog'], dialog",
-      )
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      !(target instanceof HTMLElement) ||
+      target.closest("input, textarea, select, [contenteditable], [role='combobox']")
     )
       return;
-    const candidate = workspace.detection.detectionCandidates()[reviewIndex()];
-    if (!candidate) return;
     const key = event.key.toLowerCase();
-    const enterOnRow = key === "enter" && !target.closest("button, a");
+    const enterOnRow = key === "enter" && target === event.currentTarget;
     if (key === "a" || key === "y" || enterOnRow) {
       event.preventDefault();
-      accept(candidate);
-    } else if (
-      key === "r" ||
-      key === "x" ||
-      key === "n" ||
-      event.key === "Delete" ||
-      event.key === "Backspace"
-    ) {
+      if (!event.repeat && candidate.source !== "scene") accept(candidate);
+    } else if (["r", "x", "n", "delete", "backspace"].includes(key)) {
       event.preventDefault();
-      reject(candidate);
+      if (!event.repeat) reject(candidate);
     }
   };
 
@@ -178,11 +170,7 @@ export function DetectionView() {
   const jobIsTerminal = () => isTerminalState(jobState());
 
   return (
-    <section
-      class="detection-panel"
-      aria-labelledby="detection-heading"
-      onKeyDown={handleReviewKeyDown}
-    >
+    <section class="detection-panel" aria-labelledby="detection-heading">
       <header class="task-heading detection-heading">
         <div>
           <h2 id="detection-heading">Auto-detect</h2>
@@ -395,7 +383,12 @@ export function DetectionView() {
             jobState() === "succeeded" && workspace.detection.detectionCandidates().length === 0
           }
         >
-          <div class="detection-empty-state detection-empty-state-result" role="status">
+          <div
+            ref={(element) => (emptyResult = element)}
+            class="detection-empty-state detection-empty-state-result"
+            role="status"
+            tabindex={-1}
+          >
             <CheckCircle2 size={18} aria-hidden="true" />
             <div>
               <strong>
@@ -427,16 +420,21 @@ export function DetectionView() {
                 <CheckCircle2 size={15} aria-hidden="true" /> Accept all valid
               </button>
             </div>
-            <ol aria-label="Detection candidates">
+            <ol ref={(element) => (reviewList = element)} aria-label="Detection candidates">
               <For each={workspace.detection.detectionCandidates()}>
                 {(candidate, index) => (
                   <li
-                    ref={(element) => candidateRows.set(candidate.id, element)}
                     tabindex={index() === reviewIndex() ? 0 : -1}
                     aria-current={index() === reviewIndex() ? "true" : undefined}
                     aria-label={`Detection candidate ${index() + 1}: ${candidateLabel(candidate, workspace.editor.duration())}`}
+                    aria-keyshortcuts={
+                      candidate.source === "scene"
+                        ? "R X N Delete Backspace"
+                        : "A Y Enter R X N Delete Backspace"
+                    }
                     data-detection-candidate={candidate.id}
-                    onFocus={() => setReviewIndex(index())}
+                    onFocusIn={() => setReviewIndex(index())}
+                    onKeyDown={(event) => handleReviewKeyDown(candidate, event)}
                   >
                     <div class="detection-candidate-copy">
                       <div class="detection-candidate-title">
@@ -476,7 +474,6 @@ export function DetectionView() {
                           type="button"
                           title="Accept candidate"
                           aria-label="Add segment"
-                          aria-keyshortcuts="A Enter"
                           data-action="accept-candidate"
                           onClick={() => accept(candidate)}
                         >
@@ -488,7 +485,6 @@ export function DetectionView() {
                         type="button"
                         title="Dismiss candidate"
                         aria-label="Dismiss"
-                        aria-keyshortcuts="R X N Delete Backspace"
                         data-action="reject-candidate"
                         onClick={() => reject(candidate)}
                       >
