@@ -20,11 +20,8 @@ export function RecoveryNotice() {
       </Show>
       <Show when={!workspace.dirty() && workspace.projects.recovery()}>
         {(snapshot) => (
-          <div
-            class="alert alert-info flex flex-wrap items-center justify-between gap-2 [&>span]:min-w-0 [&>span]:wrap-anywhere"
-            role="status"
-          >
-            <span>
+          <div class="alert alert-info flex flex-wrap items-center justify-between gap-2 [&>span]:min-w-0 [&>span]:wrap-anywhere">
+            <span role="status">
               Local recovery is available from {new Date(snapshot().savedAt).toLocaleString()}.
             </span>
             <button
@@ -52,11 +49,8 @@ export function ProjectConflictNotice() {
   const workspace = useWorkspace();
   return (
     <Show when={workspace.projects.saveConflict()}>
-      <div
-        class="alert alert-warning flex flex-wrap items-center justify-between gap-2 [&>span]:min-w-0 [&>span]:wrap-anywhere"
-        role="alert"
-      >
-        <span>Another client saved this project. Choose which version to keep.</span>
+      <div class="alert alert-warning flex flex-wrap items-center justify-between gap-2 [&>span]:min-w-0 [&>span]:wrap-anywhere">
+        <span role="alert">Another client saved this project. Choose which version to keep.</span>
         <div class="flex flex-wrap gap-2">
           <button
             class="btn btn-sm"

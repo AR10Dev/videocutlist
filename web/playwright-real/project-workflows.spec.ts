@@ -38,10 +38,11 @@ test("two real clients recover from revision conflicts through unobstructed Sett
       .getByRole("alert")
       .filter({ hasText: "Another client saved this project." });
     await expect(notice).toBeVisible();
+    await expect(notice.getByRole("button")).toHaveCount(0);
     await expect(
-      notice.getByRole("button", { name: "Save local work as new project" }),
+      other.getByRole("button", { name: "Save local work as new project" }),
     ).toBeVisible();
-    await notice.getByRole("button", { name: "Reload remote project" }).click();
+    await other.getByRole("button", { name: "Reload remote project" }).click();
     await expect(notice).toHaveCount(0);
     await other.getByRole("button", { name: "Back to editor", exact: true }).click();
     await expect(other.getByLabel("Label cut 1")).toHaveValue("First client's cut");
