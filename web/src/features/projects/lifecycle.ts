@@ -21,10 +21,7 @@ export const newProjectId = () => `p_${crypto.randomUUID()}`;
 export const validProjectId = (value: unknown): value is string =>
   typeof value === "string" && projectId.test(value);
 
-export const confirmDiscard = (dirty: boolean, confirm: () => boolean) => !dirty || confirm();
-
 const jsonObject = Schema.Record(Schema.String, Schema.Unknown);
-const projectRecord = jsonObject;
 const loose = <A extends Schema.Struct.Fields>(fields: A) =>
   Schema.StructWithRest(Schema.Struct(fields), [jsonObject]);
 const projectHeader = loose({
@@ -38,7 +35,7 @@ const projectItemHeader = loose({
   id: Schema.String.check(Schema.isPattern(/^i_[A-Za-z0-9_-]{12,64}$/)),
   mediaId: Schema.String.check(Schema.isPattern(/^m_[A-Za-z0-9_-]{43}$/)),
   segments: Schema.Array(Schema.Unknown),
-  exportOptions: projectRecord,
+  exportOptions: jsonObject,
 });
 const interchangeSegments = Schema.Array(
   loose({
@@ -88,7 +85,7 @@ const validateRecoveryDocument = (text: string): void => {
   } catch {
     throw new Error("Project recovery is invalid JSON.");
   }
-  if (!Schema.is(projectRecord)(value) || !Schema.is(projectHeader)(value))
+  if (!Schema.is(jsonObject)(value) || !Schema.is(projectHeader)(value))
     throw new Error("Project recovery shape is invalid.");
   const ids = new Set<string>();
   for (const item of value.items) {

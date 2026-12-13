@@ -9,7 +9,7 @@ import {
 
 export type InterchangeFormat = "csv" | "chapters";
 
-export const MAX_INTERCHANGE_ATTACHMENT_BYTES = 16 << 20;
+const MAX_INTERCHANGE_ATTACHMENT_BYTES = 16 << 20;
 
 export function readInterchangeFile(file: Blob): Effect.Effect<string, Error> {
   return Effect.suspend(() => {
