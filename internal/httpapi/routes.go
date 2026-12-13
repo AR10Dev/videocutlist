@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -17,77 +16,6 @@ var (
 	proposalIDPattern   = regexp.MustCompile(`^ep_[A-Za-z0-9_-]{12,64}$`)
 )
 
-type routeKind uint8
-
-const (
-	routeUnknown routeKind = iota
-	routeListMedia
-	routeBrowseMedia
-	routeMediaStatus
-	routeRefreshMedia
-	routeStartMediaImport
-	routeGetMediaImport
-	routeCancelMediaImport
-	routeGetMedia
-	routeExportCapabilities
-	routePreview
-	routeThumbnails
-	routeWaveform
-	routeListProjects
-	routeGetProject
-	routePutProject
-	routeCreateExport
-	routePreflightExport
-	routeImportInterchange
-	routeExportInterchange
-	routeCreateDetection
-	routeGetJob
-	routeStreamJob
-	routeCancelJob
-	routeAutomation
-	routeListDestinations
-	routeGetSettings
-	routePutSettings
-	routeRefreshSettings
-	routeDownloadOutput
-	routeDownloadBatch
-	routeListBatches
-	routeGetBatch
-	routeCancelBatch
-	routeRetryJob
-	routeGetExportProposal
-	routeApproveExportProposal
-	routeGetMCPSettings
-	routeCreateMCPCredential
-	routeRevokeMCPCredential
-	routeStreamBatch
-	routeImportProjectFile
-)
-
-type route struct {
-	kind routeKind
-	id   string
-}
-
-func RouteCoverageKinds() []string {
-	return []string{
-		"list_media", "browse_media", "media_status", "refresh_media", "start_media_import",
-		"get_media_import", "cancel_media_import", "get_media", "export_capabilities", "preview", "thumbnails", "waveform",
-		"list_projects", "get_project", "put_project", "create_export", "preflight_export",
-		"import_interchange", "export_interchange", "create_detection", "get_job", "stream_job", "cancel_job",
-		"automation", "list_destinations", "get_settings", "put_settings", "refresh_settings",
-		"download_output", "download_batch", "list_batches", "get_batch", "cancel_batch", "retry_job",
-		"get_export_proposal", "approve_export_proposal", "get_mcp_settings", "create_mcp_credential", "revoke_mcp_credential", "stream_batch", "import_project_file",
-	}
-}
-func RouteCoverageKind(method, path string) string {
-	r := parseRoute(method, path)
-	kinds := RouteCoverageKinds()
-	if r.kind == routeUnknown || int(r.kind)-1 >= len(kinds) {
-		return ""
-	}
-	return kinds[r.kind-1]
-}
 func validMediaID(value string) bool      { return mediaIDPattern.MatchString(value) }
 func validFolderID(value string) bool     { return folderIDPattern.MatchString(value) }
 func validProjectID(value string) bool    { return projectIDPattern.MatchString(value) }
@@ -107,40 +35,4 @@ func validRoutePath(path string) bool {
 		}
 	}
 	return true
-}
-
-var coverageMux = newRouteMux(nil)
-
-func parseRoute(method, path string) route {
-	if !validRoutePath(path) {
-		return route{}
-	}
-	u, err := url.ParseRequestURI(path)
-	if err != nil {
-		return route{}
-	}
-	r := &http.Request{Method: method, URL: u}
-	_, pattern := coverageMux.Handler(r)
-	for _, definition := range routeDefinitions {
-		if definition.pattern != pattern || method == http.MethodHead && definition.kind != routePreview {
-			continue
-		}
-		_, template, _ := strings.Cut(pattern, " ")
-		parts := strings.Split(u.EscapedPath(), "/")
-		for i, part := range strings.Split(template, "/") {
-			if strings.HasPrefix(part, "{") {
-				value, err := url.PathUnescape(parts[i])
-				if err != nil {
-					return route{}
-				}
-				r.SetPathValue(strings.Trim(part, "{}"), value)
-			}
-		}
-		id, valid := routeResource(r)
-		if !valid {
-			return route{}
-		}
-		return route{kind: definition.kind, id: id}
-	}
-	return route{}
 }
