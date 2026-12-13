@@ -420,14 +420,14 @@ func (t *Transport) validTransport(r *http.Request, info RequestInfo) bool {
 	if _, ok := t.allowed[origin]; ok {
 		return true
 	}
-	return origin == info.Proto+"://"+info.Host
+	return parsed.Scheme == info.Proto && strings.EqualFold(parsed.Host, info.Host)
 }
 func bearerToken(values []string) (string, bool) {
-	if len(values) != 1 || !strings.HasPrefix(values[0], "Bearer ") {
+	if len(values) != 1 {
 		return "", false
 	}
-	token := strings.TrimPrefix(values[0], "Bearer ")
-	return token, token != "" && !strings.ContainsAny(token, " \t\r\n")
+	scheme, token, ok := strings.Cut(values[0], " ")
+	return token, ok && strings.EqualFold(scheme, "Bearer") && token != "" && !strings.ContainsAny(token, " \t\r\n")
 }
 func writeBusy(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "1")
