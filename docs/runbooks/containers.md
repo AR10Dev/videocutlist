@@ -51,6 +51,8 @@ Prefer keeping the container port on loopback and placing a maintained reverse p
 
 MCP is off by default. If enabled, its `/mcp` endpoint has separately issued scoped credentials; it is not protected by assuming the HTTP bearer token also authenticates MCP. Avoid public exposure and create only narrowly scoped credentials.
 
+For a concrete HTTPS proxy example, backup/restore procedure, and capacity checklist, see [Production operations](production.md).
+
 ## Data and upgrades
 
 Persist `/var/lib/videocutlist/data`, `/var/cache/videocutlist/previews`, and `/var/lib/videocutlist/exports` as shown in Compose. The media mount is read-only. Back up the database and any exports you need before upgrading. Only the latest release is supported, and older database/configuration compatibility is not promised. Use the health/readiness endpoints after an upgrade. Do not remove application data as part of routine image updates.
@@ -65,6 +67,6 @@ From the repository root, run:
 make test-podman
 ```
 
-This requires rootless Podman, a working Compose provider, Node.js 22 or newer, and network access for image builds. It builds a disposable image, generates a short audio/video fixture using the image's FFmpeg, and starts the checked-in Compose configuration with isolated data and an unused loopback port. It verifies non-root execution, dropped capabilities, no-new-privileges, read-only root/media mounts, temporary-file access, authenticated media access, preview-cache misses/hits, merged and separate stream-copy/re-encoded exports, health checks, and database/cache/output persistence across restart. It removes its test deployment and data on exit; it does not restart or modify an existing deployment.
+This requires rootless Podman, a working Compose provider, Node.js 22 or newer, and network access for image builds. It builds a disposable image, generates a short audio/video fixture using the image's FFmpeg, and starts the checked-in Compose configuration with isolated data and an unused loopback port. It verifies non-root execution, dropped capabilities, no-new-privileges, read-only root/media mounts, temporary-file access, authenticated media access, preview-cache misses/hits, a merged re-encoded export, health checks, and database/cache/output persistence across restart. It removes its test deployment and data on exit; it does not restart or modify an existing deployment.
 
-To test an already built image instead, set `VIDEOCUTLIST_TEST_IMAGE` to its tag. The smoke test requires no host Go, pnpm, FFmpeg, or FFprobe. This validation covers the included short fixture, not every codec, hardware accelerator, or host security policy.
+To test an already built image instead, set `VIDEOCUTLIST_TEST_IMAGE` to its local tag. The release workflow uses the same smoke test with Docker before pushing the tested image. The smoke test requires no host Go, pnpm, FFmpeg, or FFprobe. This validation covers the included short fixture, not every codec, hardware accelerator, or host security policy.

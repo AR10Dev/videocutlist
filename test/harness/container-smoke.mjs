@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 
-const container = process.argv[2];
+const [, , container, engine] = process.argv;
 const base = process.env.VIDEOCUTLIST_TEST_URL;
 const headers = { Authorization: `Bearer ${process.env.VIDEOCUTLIST_TEST_TOKEN}` };
 async function request(path, method = "GET", body, status = 200) {
@@ -38,7 +38,7 @@ async function ready() {
   });
 }
 function probe(bytes) {
-  const result = JSON.parse(execFileSync("podman", ["exec", "-i", container,
+  const result = JSON.parse(execFileSync(engine, ["exec", "-i", container,
     "ffprobe", "-v", "error", "-count_frames", "-show_streams", "-of", "json", "pipe:0"], { input: bytes }));
   assert.ok(result.streams.some((stream) => stream.codec_type === "video"));
   assert.ok(result.streams.some((stream) => stream.codec_type === "audio"));
@@ -79,14 +79,14 @@ assert.equal(job.result.outputNames?.length ?? (job.result.outputName ? 1 : 0), 
 const output = await request(`/media/v2/jobs/${job.id}/outputs/0`);
 probe(Buffer.from(await output.arrayBuffer()));
 
-execFileSync("podman", ["restart", container]);
+execFileSync(engine, ["restart", container]);
 await ready();
 assert.deepEqual((await json(path)).items[0].segments.map((s) => s.included), [true, true, false]);
 assert.equal((await json(path)).revision, saved.revision);
 assert.equal((await request(preview, "HEAD")).headers.get("X-Preview-Cache"), "hit");
 assert.equal((await json(`/api/v2/jobs/${job.id}`)).state, "succeeded");
 probe(Buffer.from(await (await request(`/media/v2/jobs/${job.id}/outputs/0`)).arrayBuffer()));
-execFileSync("podman", ["exec", container, "sh", "-ec", `
+execFileSync(engine, ["exec", container, "sh", "-ec", `
   test -s /var/lib/videocutlist/data/videocutlist.db
   test -z "$(find /var/cache/videocutlist/previews /var/lib/videocutlist/exports -name '*.partial' -print)"
 `]);
