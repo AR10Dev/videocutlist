@@ -45,13 +45,18 @@ export function createExportQueue(deps: {
 }) {
   const { registry, runtime, generatedApi } = deps.server;
   const batchIDsAtom = Atom.keepAlive(Atom.make<string[]>([]));
+  const unfocusedSubmissions = new Set<string>();
   const batchIdAtom = Atom.keepAlive(Atom.make<string | undefined>(undefined));
   const cancelledBatchIDsAtom = Atom.keepAlive(Atom.make<ReadonlySet<string>>(new Set<string>()));
   const cancelledChildJobIDsAtom = Atom.keepAlive(
     Atom.make<ReadonlySet<string>>(new Set<string>()),
   );
   const batchId = useAtomValue(() => batchIdAtom);
-  const setBatchId = (id: string | undefined) => registry.set(batchIdAtom, id);
+  let batchFocusIsAutomatic = false;
+  const setBatchId = (id: string | undefined, automatic = false) => {
+    batchFocusIsAutomatic = automatic;
+    registry.set(batchIdAtom, id);
+  };
   const setBatchIDs = (update: string[] | ((ids: string[]) => string[])) =>
     registry.set(
       batchIDsAtom,
@@ -150,6 +155,8 @@ export function createExportQueue(deps: {
       runtime.fn((_: void, get) => {
         const context = get(cancellationContext);
         const [kind, id] = target.split(":");
+        if (!id || (kind !== "batch" && kind !== "job"))
+          return Effect.die(new Error("Invalid export cancellation target."));
         const batch = kind === "batch";
         const command = cancellationCommands(target);
         get.subscribe(cancellationContext, (next) => {
@@ -277,14 +284,22 @@ export function createExportQueue(deps: {
     for (const snapshot of snapshots) observeBatchSnapshot(snapshot.batchId, snapshot);
     const ids = snapshots.map((snapshot) => snapshot.batchId);
     const current = registry.get(batchIdAtom);
-    setBatchIDs([...new Set([...(current && !ids.includes(current) ? [current] : []), ...ids])]);
+    const listed = new Set(ids);
+    const unlisted = [...unfocusedSubmissions].filter((id) => !listed.has(id));
+    setBatchIDs([
+      ...new Set([...(current && !listed.has(current) ? [current] : []), ...unlisted, ...ids]),
+    ]);
     if (!current) {
       const active = snapshots.find((snapshot) => {
+        if (unfocusedSubmissions.has(snapshot.batchId)) return false;
         const observed = registry.get(observeBatchSnapshot(snapshot.batchId));
 
         return AsyncResult.isSuccess(observed) && isBatchActive(observed.value);
       });
-      if (active) setBatchId(active.batchId);
+      if (active) setBatchId(active.batchId, true);
+    }
+    for (const snapshot of snapshots) {
+      if (!isBatchActive(snapshot)) unfocusedSubmissions.delete(snapshot.batchId);
     }
   };
   const stopBatchList = registry.subscribe(batchListAtom, ingestBatchList, { immediate: true });
@@ -412,10 +427,17 @@ export function createExportQueue(deps: {
     setBatchId(undefined);
     setExportStatus("");
   };
-  const acceptSubmission = (batch: Batch) => {
+  const acceptSubmission = (batch: Batch, focus: boolean) => {
+    if (!focus) {
+      unfocusedSubmissions.add(batch.batchId);
+      if (batchFocusIsAutomatic && registry.get(batchIdAtom) === batch.batchId) {
+        setBatchId(undefined);
+        setExportStatus("");
+      }
+    }
     observeBatchSnapshot(batch.batchId, batch);
     setBatchIDs((ids) => [batch.batchId, ...ids.filter((id) => id !== batch.batchId)]);
-    setBatchId(batch.batchId);
+    if (focus) setBatchId(batch.batchId);
     refreshBatches();
   };
   onCleanup(() => {
@@ -425,7 +447,6 @@ export function createExportQueue(deps: {
   });
   return {
     beginSubmission,
-    clearContext,
     acceptSubmission,
     setStatus: setExportStatus,
     view: {
