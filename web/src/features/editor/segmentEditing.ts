@@ -4,11 +4,29 @@ export const removeSegment = (segments: Segment[], index: number) =>
   segments.filter((_, current) => current !== index);
 
 export const moveSegment = (segments: Segment[], index: number, direction: -1 | 1) => {
-  const next = [...segments];
   const target = index + direction;
-  if (target < 0 || target >= next.length) return segments;
-  [next[index], next[target]] = [next[target], next[index]];
+  const current = segments[index];
+  const other = segments[target];
+  if (!current || !other) return segments;
+  const next = [...segments];
+  [next[index], next[target]] = [other, current];
   return next;
+};
+
+export const segmentBoundaryLimits = (
+  segments: Segment[],
+  segment: Segment,
+  boundary: "start" | "end",
+  durationMs: number,
+) => {
+  if (boundary === "start") {
+    let min = 0;
+    for (const item of segments) if (item.endMs <= segment.startMs) min = Math.max(min, item.endMs);
+    return [min, segment.endMs - 1] as const;
+  }
+  let max = durationMs;
+  for (const item of segments) if (item.startMs >= segment.endMs) max = Math.min(max, item.startMs);
+  return [segment.startMs + 1, max] as const;
 };
 
 export const resizeSegmentInteractive = (
@@ -20,13 +38,7 @@ export const resizeSegmentInteractive = (
 ) => {
   const segment = segments[index];
   if (!segment) return segments;
-  const ordered = segments
-    .filter((_, position) => position !== index)
-    .sort((a, b) => a.startMs - b.startMs);
-  const previous = [...ordered].reverse().find((item) => item.endMs <= segment.startMs);
-  const next = ordered.find((item) => item.startMs >= segment.endMs);
-  const minimum = boundary === "start" ? (previous?.endMs ?? 0) : segment.startMs + 1;
-  const maximum = boundary === "start" ? segment.endMs - 1 : (next?.startMs ?? durationMs);
+  const [minimum, maximum] = segmentBoundaryLimits(segments, segment, boundary, durationMs);
   const value = Math.max(minimum, Math.min(maximum, Math.round(valueMs)));
   const replacement = {
     ...segment,
