@@ -182,12 +182,17 @@ test("downloads with path prefixes while the batch moves into History", async ({
   const requestedDownload = deferred<void>();
   const outputPath = /^\/backend\/media\/v2\/jobs\/[^/]+\/outputs\/0$/;
   const proxy = createServer((request, response) => {
-    paths.push(request.url ?? "/");
     const requestPath = request.url ?? "/";
+    paths.push(requestPath);
     const path = requestPath.replace(/^\/backend\//, "/");
+    if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) {
+      response.writeHead(400).end();
+      return;
+    }
     const upstream = proxyRequest(
-      new URL(path, app.baseURL),
+      app.baseURL,
       {
+        path,
         method: request.method,
         headers: request.headers,
       },
@@ -217,6 +222,8 @@ test("downloads with path prefixes while the batch moves into History", async ({
     const address = proxy.address();
     if (!address || typeof address === "string") throw new Error("Proxy did not bind a port");
     const frontend = `http://127.0.0.1:${address.port}`;
+    const invalid = await page.request.get(`${frontend}/backend//example.invalid/`);
+    expect(invalid.status()).toBe(400);
     await context.addInitScript(
       ({ frontend, token }) => {
         window.VIDEOCUTLIST_CONFIG = {
