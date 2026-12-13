@@ -1,7 +1,7 @@
 import type * as EffectApiTypes from "../../generated/effect-api";
 import { Notice } from "../../components/Notice";
-import { For, Show, createMemo } from "solid-js";
-import { CircleAlert, LoaderCircle, RefreshCw } from "@lucide/solid";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { ChevronDown, CircleAlert, LoaderCircle, RefreshCw } from "@lucide/solid";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { ExportJobCard, jobOutputNames } from "../export/ExportJobCard";
 import { OutputDownload } from "../export/OutputDownload";
@@ -14,12 +14,14 @@ type Destination = EffectApiTypes.DestinationsResponse["destinations"][number];
 function BatchCard(props: {
   batch: Batch;
   ordinal: number;
+  hidden: boolean;
   destinations: () => Destination[];
   cancelBatch: (id: string) => void;
   cancelChildJob: (id: string, batchId?: string) => void;
   retryChildJob: (id: string, batchId?: string) => void;
   childJobPending: (id: string) => boolean;
 }) {
+  const jobsById = createMemo(() => new Map(props.batch.jobs.map((job) => [job.id, job])));
   const completedJobs = () => props.batch.jobs.filter((job) => job.state === "succeeded");
   const outputs = () => completedJobs().flatMap((job) => jobOutputNames(job));
   const allDownloadable = () =>
@@ -43,7 +45,12 @@ function BatchCard(props: {
   ];
 
   return (
-    <article class="queue-batch" aria-label={`Export batch ${props.ordinal}`}>
+    <article
+      id={`queue-${props.batch.batchId}`}
+      class="queue-batch"
+      hidden={props.hidden}
+      aria-label={`Export batch ${props.ordinal}`}
+    >
       <header class="queue-batch-heading">
         <div>
           <strong>{props.batch.jobs[0]?.mediaLabel ?? `Export ${props.ordinal}`}</strong>
@@ -101,23 +108,25 @@ function BatchCard(props: {
       </Show>
 
       <Show when={allDownloadable() && outputs().length === 1}>
-        <For each={completedJobs()}>
-          {(job) => (
-            <For each={jobOutputNames(job)}>
-              {(name, position) => (
-                <OutputDownload jobId={job.id} position={position()} name={name} />
-              )}
-            </For>
+        <For
+          each={completedJobs()
+            .filter((job) => jobOutputNames(job).length)
+            .map((job) => job.id)}
+        >
+          {(id) => (
+            <Show when={jobOutputNames(jobsById().get(id)!)[0]}>
+              {(name) => <OutputDownload jobId={id} position={0} name={name()} />}
+            </Show>
           )}
         </For>
       </Show>
       <details>
         <summary class="cursor-pointer text-sm">Job details</summary>
         <div class="queue-job-list" aria-label="Export batch jobs">
-          <For each={props.batch.jobs}>
-            {(job, index) => (
+          <For each={props.batch.jobs.map((job) => job.id)}>
+            {(id, index) => (
               <ExportJobCard
-                job={job}
+                job={jobsById().get(id)!}
                 ordinal={index() + 1}
                 batchId={props.batch.batchId}
                 destinations={props.destinations}
@@ -136,22 +145,44 @@ function BatchCard(props: {
   );
 }
 
-export function QueueView() {
+export function QueueView(props: { target?: { batchId: string } }) {
   const workspace = useWorkspace();
   const { batches, destinations, cancelBatch, cancelChildJob, retryChildJob, childJobPending } =
     workspace.export;
   const batchById = createMemo(() => new Map(batches().map((batch) => [batch.batchId, batch])));
-  const activeOrRecent = () => {
-    const current = batches();
-    const visible = current.filter(isBatchActive);
-    const recentTerminal = current.find((batch) => !isBatchActive(batch));
-    if (recentTerminal) visible.push(recentTerminal);
-    return visible;
-  };
-  const history = () => {
-    const visible = new Set(activeOrRecent().map((batch) => batch.batchId));
-    return batches().filter((batch) => !visible.has(batch.batchId));
-  };
+  const [historyOpen, setHistoryOpen] = createSignal(false);
+  const recent = createMemo(() => batches().find((batch) => !isBatchActive(batch))?.batchId);
+  const isHistory = (batch: Batch) => !isBatchActive(batch) && batch.batchId !== recent();
+  createEffect(
+    () => props.target,
+    (target) => {
+      if (!target) return;
+      const batch = batchById().get(target.batchId);
+      if (!batch) return;
+      if (isHistory(batch)) setHistoryOpen(true);
+      const frame = requestAnimationFrame(() => {
+        const details = document
+          .getElementById(`queue-${target.batchId}`)
+          ?.querySelector<HTMLDetailsElement>(":scope > details");
+        if (!details) return;
+        details.open = true;
+        details.querySelector("summary")?.focus();
+      });
+      return () => cancelAnimationFrame(frame);
+    },
+  );
+  // Keep batch cards in one keyed list so moving to History does not cancel downloads.
+  const rows = createMemo(() => {
+    const current = batches()
+      .filter(isBatchActive)
+      .map((batch) => batch.batchId);
+    const latest = recent();
+    if (latest) current.push(latest);
+    const history = batches()
+      .filter(isHistory)
+      .map((batch) => batch.batchId);
+    return history.length ? [...current, null, ...history] : current;
+  });
 
   return (
     <section class="queue-panel" aria-label="Export queue">
@@ -202,50 +233,37 @@ export function QueueView() {
         }
       >
         <div class="queue-batch-list">
-          <For each={activeOrRecent().map((batch) => batch.batchId)}>
-            {(id, index) => (
-              <Show when={batchById().get(id)}>
-                {(batch) => (
-                  <BatchCard
-                    batch={batch()}
-                    ordinal={index() + 1}
-                    destinations={destinations}
-                    cancelBatch={cancelBatch}
-                    cancelChildJob={cancelChildJob}
-                    retryChildJob={retryChildJob}
-                    childJobPending={childJobPending}
+          <For each={rows()}>
+            {(id, index) =>
+              id === null ? (
+                <button
+                  class="btn btn-ghost btn-sm justify-between"
+                  type="button"
+                  aria-expanded={historyOpen() ? "true" : "false"}
+                  onClick={() => setHistoryOpen(!historyOpen())}
+                >
+                  History{" "}
+                  <ChevronDown
+                    size={15}
+                    class={historyOpen() ? "rotate-180" : undefined}
+                    aria-hidden="true"
                   />
-                )}
-              </Show>
-            )}
+                </button>
+              ) : (
+                <BatchCard
+                  batch={batchById().get(id)!}
+                  hidden={isHistory(batchById().get(id)!) && !historyOpen()}
+                  ordinal={index() + 1 - Number(isHistory(batchById().get(id)!))}
+                  destinations={destinations}
+                  cancelBatch={cancelBatch}
+                  cancelChildJob={cancelChildJob}
+                  retryChildJob={retryChildJob}
+                  childJobPending={childJobPending}
+                />
+              )
+            }
           </For>
         </div>
-        <Show when={history().length > 0}>
-          <details class="collapse collapse-arrow queue-history">
-            <summary class="collapse-title">History</summary>
-            <div class="collapse-content">
-              <div class="queue-batch-list">
-                <For each={history().map((batch) => batch.batchId)}>
-                  {(id, index) => (
-                    <Show when={batchById().get(id)}>
-                      {(batch) => (
-                        <BatchCard
-                          batch={batch()}
-                          ordinal={activeOrRecent().length + index() + 1}
-                          destinations={destinations}
-                          cancelBatch={cancelBatch}
-                          cancelChildJob={cancelChildJob}
-                          retryChildJob={retryChildJob}
-                          childJobPending={childJobPending}
-                        />
-                      )}
-                    </Show>
-                  )}
-                </For>
-              </div>
-            </div>
-          </details>
-        </Show>
       </Show>
     </section>
   );
