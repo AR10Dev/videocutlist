@@ -87,3 +87,33 @@ func TestQueuedExportChecksOpenedSource(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderedFilenamesCanBeDownloaded(t *testing.T) {
+	for _, source := range []string{"sintel", "café", "日本語", "clip_١٢٣"} {
+		t.Run(source, func(t *testing.T) {
+			name, err := RenderTemplate("{source}.{ext}", map[string]string{"source": source, "ext": "mkv"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, result := range []Result{{OutputName: name}, {OutputNames: []string{name}}} {
+				if names, ok := resultOutputNames(result); !ok || len(names) != 1 || names[0] != name {
+					t.Fatalf("rendered filename %q rejected for download", name)
+				}
+			}
+		})
+	}
+}
+
+func TestDownloadRejectsInconsistentOutputs(t *testing.T) {
+	for _, result := range []Result{
+		{OutputName: "clip"},
+		{OutputName: "../clip.mkv"},
+		{OutputName: "cut.mov", OutputNames: []string{"cut.mov"}},
+		{OutputNames: []string{"a.mp4", "b.mov"}},
+		{OutputName: "cut.mkv", Container: "mp4"},
+	} {
+		if _, ok := resultOutputNames(result); ok {
+			t.Errorf("accepted invalid outputs: %+v", result)
+		}
+	}
+}

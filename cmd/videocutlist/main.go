@@ -81,7 +81,8 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 	if err != nil {
 		return err
 	}
-	if _, err := identity.ID(ctx); err != nil {
+	installationID, err := identity.ID(ctx)
+	if err != nil {
 		return err
 	}
 	mcpStorage, err := store.NewMCPStorage(db)
@@ -166,8 +167,8 @@ func runWithCleanupExit(ctx context.Context, cleanupExited chan struct{}) (runEr
 	}
 	assetService := &assets.Service{Scanner: scanner, Media: mediaStore, FFmpegPath: cfg.FFmpegPath, CacheDir: cfg.CacheDir, MaxBytes: timelineCacheBytes, Capacity: limiter}
 	projectService := projects.ProjectUseCase{Repository: projects.StoreRepository{Store: projectStore}, Media: mediaCatalog}
-	artifacts := exporter.NewArtifactStore()
-	if err := artifacts.Reconcile(ctx, unifiedJobs, cfg.FFprobePath, cfg.Destinations); err != nil {
+	artifacts := exporter.NewArtifactStore(installationID)
+	if err := artifacts.Reconcile(ctx, unifiedJobs, cfg.FFprobePath, cfg.Destinations, logger); err != nil {
 		return err
 	}
 	if _, err := unifiedJobs.Recover(ctx); err != nil {

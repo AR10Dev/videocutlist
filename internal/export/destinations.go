@@ -103,11 +103,7 @@ func (p preparedDestination) remove(name string)    { _ = p.root.Remove(name) }
 func (p preparedDestination) removeAll(name string) { _ = p.root.RemoveAll(name) }
 func (p preparedDestination) removeOwned(owner manifestOutput) {
 	info, err := p.root.Lstat(owner.Name)
-	if err != nil || !info.Mode().IsRegular() {
-		return
-	}
-	device, inode, ok := manifestFileIdentity(info)
-	if ok && device == owner.Device && inode == owner.Inode {
+	if err == nil && owner.matches(info) {
 		_ = p.root.Remove(owner.Name)
 	}
 }
@@ -121,10 +117,6 @@ func (p preparedDestination) writable() error {
 	}
 	return nil
 }
-func (p preparedDestination) publish(tempName, outputName string) error {
-	return p.publishFrom(p.directory, tempName, outputName)
-}
-
 func (p preparedDestination) publishFrom(sourceDirectory *os.File, tempName, outputName string) error {
 	if p.root == nil || p.directory == nil || sourceDirectory == nil {
 		return errors.New("destination directory is not open")
