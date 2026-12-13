@@ -16,6 +16,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ServerState } from "../../app/server";
 import { createApiClient, resolveBrowserConfiguration, type ApiClient } from "../../api";
 import { useWorkspace } from "../../app/WorkspaceContext";
+import { LoadMoreButton } from "../../components/LoadMoreButton";
 import { formatLibraryDuration, mediaSummary } from "./model";
 import { libraryThumbnail } from "./thumbnail";
 
@@ -51,12 +52,18 @@ function MediaThumbnail(props: { item: Media; api: ApiClient; server: ServerStat
 
 function MediaItems(props: {
   items: readonly Media[];
+  listRef: (element: HTMLUListElement) => void;
   api: ApiClient;
   onChoose: (item: Media) => void;
 }) {
   const workspace = useWorkspace();
   return (
-    <ul class="media-list" aria-label="Media list">
+    <ul
+      ref={(element) => props.listRef(element)}
+      class="media-list"
+      aria-label="Media list"
+      tabindex={-1}
+    >
       <For each={props.items}>
         {(item) => (
           <li>
@@ -132,6 +139,7 @@ function FolderContents(props: {
   const failed = () => pages().some(AsyncResult.isFailure);
   const waiting = () => pages().some((page) => page.waiting);
   const nextCursor = () => values().at(-1)?.nextCursor;
+  let mediaList!: HTMLUListElement;
   return (
     <div class="folder-contents pl-3">
       <ul class="folder-list" aria-label="Subfolders">
@@ -140,6 +148,7 @@ function FolderContents(props: {
         </For>
       </ul>
       <MediaItems
+        listRef={(element) => (mediaList = element)}
         items={values().flatMap((page) => page.items)}
         api={props.api}
         onChoose={props.onChoose}
@@ -156,25 +165,22 @@ function FolderContents(props: {
           Retry
         </button>
       </Show>
-      <Show when={nextCursor() && !failed()}>
-        <button
-          class="btn btn-ghost btn-sm"
-          disabled={waiting()}
-          onClick={() => {
-            const cursor = nextCursor();
-            if (cursor)
-              setPagination({
-                revision: revision(),
-                cursors: [
-                  ...(pagination().revision === revision() ? pagination().cursors : []),
-                  cursor,
-                ],
-              });
-          }}
-        >
-          Load more
-        </button>
-      </Show>
+      <LoadMoreButton
+        label="Load more"
+        cursor={nextCursor()}
+        waiting={waiting()}
+        unavailable={failed()}
+        list={() => mediaList}
+        onLoad={(cursor) =>
+          setPagination({
+            revision: revision(),
+            cursors: [
+              ...(pagination().revision === revision() ? pagination().cursors : []),
+              cursor,
+            ],
+          })
+        }
+      />
     </div>
   );
 }
@@ -186,7 +192,8 @@ export function LibraryView() {
   const workspace = useWorkspace();
   const { library, visibleMedia, selected, status, chooseMedia, refreshMedia } = workspace;
   const state = useAtomValue(() => library.view);
-  const { loadFolder } = library;
+  const { loadMore } = library;
+  let rootMediaList!: HTMLUListElement;
   const choose = (item: Media) => {
     chooseMedia(item);
     setExplorerOpen(false);
@@ -318,18 +325,21 @@ export function LibraryView() {
                 </For>
               </ul>
             </Show>
-            <MediaItems items={visibleMedia()} api={api} onChoose={choose} />
+            <MediaItems
+              listRef={(element) => (rootMediaList = element)}
+              items={visibleMedia()}
+              api={api}
+              onChoose={choose}
+            />
           </div>
         </nav>
-        <Show when={state().nextCursor}>
-          <button
-            class="btn btn-ghost btn-sm"
-            disabled={state().loadingMore}
-            onClick={() => void loadFolder(state().activeFolder, state().nextCursor)}
-          >
-            {state().loadingMore ? "Loading more…" : "Load more"}
-          </button>
-        </Show>
+        <LoadMoreButton
+          label="Load more"
+          cursor={state().nextCursor}
+          waiting={state().loadingMore}
+          list={() => rootMediaList}
+          onLoad={loadMore}
+        />
       </Show>
     </section>
   );

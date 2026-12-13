@@ -8,10 +8,8 @@ import { apiErrorCode, apiErrorStatus, uncertainCommandFailure } from "../../api
 import { readServerAtom, runServerMutation, type ServerState } from "../../app/server";
 import type { WorkspaceIdentity } from "../../app/workspaceIdentity";
 
-type Navigation = {
-  folderId: string | undefined;
+type RootPages = {
   revision: number;
-  pendingCursor: string | undefined;
   loadedCursors: string[];
 };
 type ScanIdentity = { id: string | undefined; completed: boolean };
@@ -66,11 +64,9 @@ export function createLibraryController(
   workspaceIdentity: Atom.Writable<WorkspaceIdentity>,
 ) {
   const { registry, runtime } = server;
-  const navigation = Atom.keepAlive(
-    Atom.make<Navigation>({
-      folderId: undefined,
+  const rootPages = Atom.keepAlive(
+    Atom.make<RootPages>({
       revision: registry.get(server.mediaRevision),
-      pendingCursor: undefined,
       loadedCursors: [],
     }),
   );
@@ -78,10 +74,9 @@ export function createLibraryController(
   const uncertainRefreshKey = Atom.keepAlive(Atom.make<string | undefined>(undefined));
   const notice = (status: string) =>
     registry.update(workspaceIdentity, (state) => ({ ...state, status }));
-  const firstPage = Atom.make((get) => {
-    const { folderId } = get(navigation);
-    return get(server.mediaTree(folderId, undefined, get(server.mediaRevision)));
-  });
+  const firstPage = Atom.make((get) =>
+    get(server.mediaTree(undefined, undefined, get(server.mediaRevision))),
+  );
   const libraryStatus = Atom.keepAlive(
     Atom.make((get) => get(server.mediaLibraryStatus(get(server.mediaRevision)))),
   );
@@ -92,13 +87,13 @@ export function createLibraryController(
 
   const pages = Atom.keepAlive(
     Atom.make((get) => {
-      const current = get(navigation);
+      const current = get(rootPages);
       const revision = get(server.mediaRevision);
       const initial = value(get(firstPage));
       const more =
         current.revision === revision
           ? current.loadedCursors.map((cursor) =>
-              value(get(server.mediaTree(current.folderId, cursor, revision))),
+              value(get(server.mediaTree(undefined, cursor, revision))),
             )
           : [];
       const items = [initial, ...more].flatMap((page) => page?.items ?? []);
@@ -117,13 +112,9 @@ export function createLibraryController(
   );
 
   const loadMoreCommand = Atom.keepAlive(
-    runtime.fn((request: Navigation & { pendingCursor: string }) =>
+    runtime.fn(({ cursor, revision }: { cursor: string; revision: number }) =>
       Effect.gen(function* () {
-        const resource = server.mediaTree(
-          request.folderId,
-          request.pendingCursor,
-          request.revision,
-        );
+        const resource = server.mediaTree(undefined, cursor, revision);
         const previous = registry.get(resource);
         if (AsyncResult.isFailure(previous)) {
           yield* Effect.acquireUseRelease(
@@ -141,16 +132,9 @@ export function createLibraryController(
             (release) => Effect.sync(release),
           );
         } else yield* readServerAtom(server, resource);
-        registry.update(navigation, (current) =>
-          current.folderId === request.folderId &&
-          current.revision === request.revision &&
-          registry.get(server.mediaRevision) === request.revision
-            ? {
-                ...current,
-                loadedCursors: current.loadedCursors.includes(request.pendingCursor)
-                  ? current.loadedCursors
-                  : [...current.loadedCursors, request.pendingCursor],
-              }
+        registry.update(rootPages, (current) =>
+          current.revision === revision && registry.get(server.mediaRevision) === revision
+            ? { ...current, loadedCursors: [...current.loadedCursors, cursor] }
             : current,
         );
       }).pipe(
@@ -160,17 +144,6 @@ export function createLibraryController(
             : Effect.fail(
                 new Error("Media could not be loaded. Try again.", { cause: Cause.squash(cause) }),
               ),
-        ),
-        Effect.ensuring(
-          Effect.sync(() =>
-            registry.update(navigation, (current) =>
-              current.folderId === request.folderId &&
-              current.revision === request.revision &&
-              current.pendingCursor === request.pendingCursor
-                ? { ...current, pendingCursor: undefined }
-                : current,
-            ),
-          ),
         ),
       ),
     ),
@@ -212,7 +185,7 @@ export function createLibraryController(
         );
         registry.set(uncertainRefreshKey, undefined);
         registry.set(scanIdentity, { id: job.id, completed: false });
-        resetNavigation(undefined);
+        resetRootPages();
         server.refreshMedia();
         notice("Choose media to begin.");
       }),
@@ -238,44 +211,17 @@ export function createLibraryController(
       }),
     ),
   );
-  function resetNavigation(folderId: string | undefined) {
+  function resetRootPages() {
     registry.set(loadMoreCommand, Atom.Interrupt);
     registry.set(loadMoreCommand, Atom.Reset);
-    registry.set(navigation, {
-      folderId,
+    registry.set(rootPages, {
       revision: registry.get(server.mediaRevision),
-      pendingCursor: undefined,
       loadedCursors: [],
     });
   }
 
-  const navigateCommand = runtime.fn(
-    ({ folderId, cursor }: { folderId?: string; cursor?: string }) =>
-      Effect.sync(() => {
-        if (!registry.get(cancelCommand).waiting) registry.set(cancelCommand, Atom.Reset);
-        if (cursor) {
-          const current = registry.get(navigation);
-          if (
-            registry.get(loadMoreCommand).waiting ||
-            current.folderId !== folderId ||
-            registry.get(pages).nextCursor !== cursor ||
-            current.loadedCursors.includes(cursor)
-          )
-            return;
-          const request = { ...current, pendingCursor: cursor };
-          registry.set(navigation, request);
-          registry.set(loadMoreCommand, request);
-          return;
-        }
-        notice("Loading media…");
-        resetNavigation(folderId);
-      }),
-    { concurrent: true },
-  );
-
   const view = Atom.make((get) => ({
     ...get(pages),
-    activeFolder: get(navigation).folderId,
     loadingMore: get(loadMoreCommand).waiting,
     refreshing: get(refreshCommand).waiting,
     cancellingImport: get(cancelCommand).waiting,
@@ -306,19 +252,13 @@ export function createLibraryController(
   };
   const observation = Atom.keepAlive(
     Atom.make((get) => {
-      get.subscribe(server.mediaRevision, () => resetNavigation(registry.get(navigation).folderId));
+      get.subscribe(server.mediaRevision, resetRootPages);
       get.subscribe(
         firstPage,
         (result) => {
           if (result.waiting) return;
           const error = errorMessage(result);
           if (error) notice(error);
-          else if (
-            AsyncResult.isSuccess(result) &&
-            !registry.get(navigation).folderId &&
-            registry.get(workspaceIdentity).status === "Loading media…"
-          )
-            notice("Choose media to begin.");
         },
         { immediate: true },
       );
@@ -331,15 +271,21 @@ export function createLibraryController(
   registry.get(libraryStatus);
 
   return {
-    navigation,
     scanIdentity,
     uncertainRefreshKey,
     view,
     refreshCommand,
     cancelCommand,
     loadMoreCommand,
-    loadFolder(folderId?: string, cursor?: string) {
-      registry.set(navigateCommand, { folderId, cursor });
+    loadMore(cursor: string) {
+      const { revision, loadedCursors } = registry.get(rootPages);
+      if (
+        registry.get(loadMoreCommand).waiting ||
+        registry.get(pages).nextCursor !== cursor ||
+        loadedCursors.includes(cursor)
+      )
+        return;
+      registry.set(loadMoreCommand, { cursor, revision });
     },
     refreshMedia() {
       if (registry.get(refreshCommand).waiting || registry.get(scanActive)) return;
