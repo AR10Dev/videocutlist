@@ -175,7 +175,7 @@ export function MCPSettings() {
                 </label>
                 <fieldset class="fieldset">
                   <legend class="fieldset-legend">Permissions</legend>
-                  <p class="label">No permissions are selected by default.</p>
+                  <p class="label whitespace-normal">No permissions are selected by default.</p>
                   <For each={settings().permissions}>
                     {(permission) => (
                       <label>
