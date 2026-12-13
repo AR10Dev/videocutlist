@@ -58,7 +58,7 @@ export const browserPersistenceLayer = Layer.catchCause(
       : Layer.succeed(KeyValueStore.KeyValueStore, unavailableStore(cause)),
 );
 
-export type PersistenceFailure = {
+type PersistenceFailure = {
   operation: "read" | "write";
   error: Error;
 };
@@ -90,6 +90,7 @@ export function createPersistencePolicy(
     schema: S;
     defaultValue: S["Type"];
     removeWhen?: (value: S["Type"]) => boolean;
+    storage?: (store: KeyValueStore.KeyValueStore) => KeyValueStore.KeyValueStore;
     legacy?: {
       restore: (
         store: KeyValueStore.KeyValueStore,
@@ -104,10 +105,12 @@ export function createPersistencePolicy(
     );
     let edited = false;
 
+    const withStore = <A, E>(use: (store: KeyValueStore.KeyValueStore) => Effect.Effect<A, E>) =>
+      KeyValueStore.KeyValueStore.use((store) => use(options.storage?.(store) ?? store));
     const jsonSchema = Schema.fromJsonString(Schema.toCodecJson(options.schema));
     const decodeStored = Schema.decodeUnknownEffect(jsonSchema);
     const initialize = runtime.atom(
-      KeyValueStore.KeyValueStore.use((store) =>
+      withStore((store) =>
         Effect.gen(function* () {
           const currentRaw = yield* store.get(options.key);
           let restored: S["Type"] | undefined;
@@ -200,11 +203,20 @@ export function createPersistencePolicy(
           ...previous,
           write: "saving",
         }));
-        yield* KeyValueStore.KeyValueStore.use((store) =>
-          options.removeWhen?.(next)
-            ? store.remove(options.key)
-            : KeyValueStore.toSchemaStore(store, options.schema).set(options.key, next),
+        const captured = registry.get(current);
+        const removing = options.removeWhen?.(next);
+        const restored = yield* withStore((store) =>
+          Effect.gen(function* () {
+            if (!removing) {
+              yield* KeyValueStore.toSchemaStore(store, options.schema).set(options.key, next);
+              return next;
+            }
+            yield* store.remove(options.key);
+            const raw = yield* store.get(options.key);
+            return raw === undefined ? options.defaultValue : yield* decodeStored(raw);
+          }),
         );
+        if (removing && registry.get(current) === captured) registry.set(current, restored);
         registry.update(status, (previous): PersistenceStatus => ({
           ...previous,
           write: "saved",
@@ -227,7 +239,7 @@ export function createPersistencePolicy(
       (get) => get(current),
       (context, next: S["Type"]) => {
         edited = true;
-        context.set(current, next);
+        if (!options.removeWhen?.(next)) context.set(current, next);
         context.set(save, next);
       },
     );
