@@ -129,7 +129,7 @@ export function createPreviewController(
               break;
             case "ended":
               write("playing", false);
-              handlePreviewEnded(player.currentTime);
+              syncPreviewPosition(player.currentTime, true);
               break;
             case "playing":
               write("playing", !player.paused);
@@ -186,7 +186,7 @@ export function createPreviewController(
   );
 
   const watchedPosition = () => dependencies.playheadMs();
-  const orderedSegments = () => dependencies.segments().filter(segmentIncluded).slice();
+  const orderedSegments = () => dependencies.segments().filter(segmentIncluded);
   const playbackBounds = (item: Media) =>
     previewRange(
       playbackMode(),
@@ -211,11 +211,7 @@ export function createPreviewController(
     dependencies.updatePlaybackPosition(position);
     setPlaybackIntent(false);
   };
-  const advancePlayback = (positionMs: number) => {
-    const item = dependencies.selected();
-    if (!item || !playbackIntent()) return;
-    const bounds = playbackBounds(item);
-    if (positionMs < bounds.endMs) return;
+  const advancePlayback = (bounds: PreviewRange) => {
     const mode = playbackMode();
     if (mode === "active-segment-loop") {
       dependencies.updatePlaybackPosition(bounds.startMs);
@@ -223,49 +219,32 @@ export function createPreviewController(
       return;
     }
     if (mode === "ordered-segments") {
-      const segments = orderedSegments();
       const nextIndex = orderedSegmentIndex() + 1;
-      if (nextIndex < segments.length) {
+      const next = orderedSegments()[nextIndex];
+      if (next) {
         setOrderedSegmentIndex(nextIndex);
-        dependencies.updatePlaybackPosition(segments[nextIndex].startMs);
-        restartPreview(segments[nextIndex].startMs);
+        dependencies.updatePlaybackPosition(next.startMs);
+        restartPreview(next.startMs);
         return;
       }
     }
     stopAtBoundary(bounds.endMs);
   };
-  const syncPreviewPosition = (currentTime: number) => {
+  const syncPreviewPosition = (currentTime: number, ended = false) => {
     const item = dependencies.selected();
-    const info = diagnostics();
-    if (!item || !info) return;
-    const position = watchedMediaPosition(info.startMs, currentTime, item.durationMs);
-    if (playbackIntent()) {
-      const bounds = playbackBounds(item);
-      if (position >= bounds.endMs) {
-        advancePlayback(position);
-        return;
-      }
-    }
-    dependencies.updatePlaybackPosition(position);
-  };
-  const handlePreviewEnded = (currentTime: number) => {
-    const item = dependencies.selected();
-    const info = diagnostics();
     if (!item) {
-      setPlaybackIntent(false);
+      if (ended) setPlaybackIntent(false);
       return;
     }
+    const info = diagnostics();
     if (!info) return;
     const position = watchedMediaPosition(info.startMs, currentTime, item.durationMs);
     if (playbackIntent()) {
       const bounds = playbackBounds(item);
-      if (position >= bounds.endMs) {
-        advancePlayback(position);
-        return;
-      }
+      if (position >= bounds.endMs) return advancePlayback(bounds);
     }
     dependencies.updatePlaybackPosition(position);
-    setPlaybackIntent(false);
+    if (ended) setPlaybackIntent(false);
   };
   const startPlayback = (mode: PreviewPlaybackMode, positionMs: number, segment?: Segment) => {
     setPlaybackMode(mode);
@@ -352,13 +331,13 @@ export function createPreviewController(
     if (segment) playSegment(segment, next);
   };
   const playOrderedSegments = () => {
-    const segments = orderedSegments();
-    if (!segments.length) {
+    const [first] = orderedSegments();
+    if (!first) {
       setPreviewStatus("Add a cut before previewing the selected cuts.");
       return;
     }
     setOrderedSegmentIndex(0);
-    startPlayback("ordered-segments", segments[0].startMs);
+    startPlayback("ordered-segments", first.startMs);
   };
   const nativePlay = runtime.fn(
     (input: {

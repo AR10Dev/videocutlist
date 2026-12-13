@@ -33,7 +33,7 @@ function MediaThumbnail(props: { item: Media; api: ApiClient; server: ServerStat
     observer.observe(thumbnail);
     onCleanup(() => observer.disconnect());
   });
-  const empty = Atom.make(AsyncResult.success<string | undefined>(undefined));
+  const empty = Atom.make(AsyncResult.initial<string, Error>());
   const resource = createMemo(() =>
     visible() ? libraryThumbnail(props.server, props.api, props.item) : empty,
   );

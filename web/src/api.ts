@@ -12,12 +12,13 @@ export async function readApiError(
   const body: unknown = await response.json().catch(() => undefined);
   try {
     return Schema.decodeUnknownSync(ApiErrorSchema)(body).error;
-  } catch {}
-  return {
-    code: "http_error",
-    message: fallback,
-    requestId: response.headers.get("X-Request-ID") ?? "",
-  };
+  } catch {
+    return {
+      code: "http_error",
+      message: fallback,
+      requestId: response.headers.get("X-Request-ID") ?? "",
+    };
+  }
 }
 
 export function apiErrorCode(error: unknown, seen = new Set<object>()): string | undefined {
@@ -101,7 +102,7 @@ function resolveRelativeUrl(base: URL, relativePath: string, root: string) {
     throw new Error(`Paths must be relative and remain within ${root}.`);
   let decodedPath: string;
   try {
-    decodedPath = decodeURIComponent(relativePath.split("?", 1)[0]);
+    decodedPath = decodeURIComponent(relativePath.split("?", 1)[0] ?? "");
   } catch {
     throw new Error("Paths must use valid percent encoding.");
   }
@@ -196,8 +197,7 @@ export interface ApiClient {
     mediaId: string,
     kind: "thumbnails" | "waveform",
     params: Record<string, number>,
-    init?: RequestInit,
-  ): Promise<Response>;
+  ): Effect.Effect<Blob, Error>;
 }
 
 export interface StreamingApiClient extends ApiClient {
@@ -263,24 +263,25 @@ export function createApiClient(
       "error",
     );
 
-  const assetRequest = (
-    mediaId: string,
-    kind: "thumbnails" | "waveform",
-    params: Record<string, number>,
-    init: RequestInit = {},
-  ) => {
-    const query = new URLSearchParams(
-      Object.entries(params).map(([key, value]) => [key, String(value)]),
-    );
-    return authenticatedFetch(
-      configuration,
-      fetchImplementation,
-      mediaUrl(`media/${encodeURIComponent(mediaId)}/${kind}?${query}`),
-      init,
-      reportUnauthorized,
-      "error",
-    );
-  };
+  const assetRequest: ApiClient["assetRequest"] = (mediaId, kind, params) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        const query = new URLSearchParams(
+          Object.entries(params).map(([key, value]) => [key, String(value)]),
+        );
+        const response = await mediaRequest(
+          `media/${encodeURIComponent(mediaId)}/${kind}?${query}`,
+          { signal },
+        );
+        if (!response.ok || signal.aborted || !response.body) {
+          await response.body?.cancel();
+          throw new Error("Media asset unavailable.");
+        }
+        return response.blob();
+      },
+      catch: (cause) =>
+        new Error(`${kind === "thumbnails" ? "Thumbnail" : "Waveform"} request failed.`, { cause }),
+    });
   return { url, mediaUrl, request, mediaRequest, assetRequest, reportUnauthorized };
 }
 
@@ -302,7 +303,7 @@ export function createNativeHttpClientLayer(
     const rawPath =
       pathStart < 0 || afterAuthority[pathStart] !== "/"
         ? "/"
-        : afterAuthority.slice(pathStart).split(/[?#]/, 1)[0];
+        : (afterAuthority.slice(pathStart).split(/[?#]/, 1)[0] ?? "/");
     let decodedRawPath: string;
     try {
       decodedRawPath = decodeURIComponent(rawPath);

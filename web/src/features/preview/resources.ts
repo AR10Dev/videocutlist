@@ -1,4 +1,4 @@
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option } from "effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -56,8 +56,8 @@ async function composeThumbnailStrip(
     ),
   );
   if (signal.aborted) return undefined;
-  images.forEach((image, index) => {
-    if (results[index].thumbnailURL && !image) results[index].thumbnailFailed = true;
+  results.forEach((result, index) => {
+    if (result.thumbnailURL && !images[index]) result.thumbnailFailed = true;
   });
   if (!images.some(Boolean)) return undefined;
   const tileHeight = Math.max(1, ...images.map((image) => image?.naturalHeight || 180));
@@ -66,67 +66,15 @@ async function composeThumbnailStrip(
   canvas.height = tileHeight;
   const context = canvas.getContext("2d");
   if (!context) return undefined;
-  images.forEach((image, index) => {
-    const range = results[index].range;
+  results.forEach(({ range }, index) => {
+    const image = images[index];
+    if (!image) return;
     const left = ((range.startMs - viewport.startMs) / viewport.durationMs) * canvas.width;
     const width = (range.durationMs / viewport.durationMs) * canvas.width;
-    if (image) context.drawImage(image, left, 0, width, tileHeight);
+    context.drawImage(image, left, 0, width, tileHeight);
   });
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   return signal.aborted ? undefined : (blob ?? undefined);
-}
-
-function readPreviewAsset(
-  api: NativeMediaApiClient,
-  mediaId: string,
-  kind: "thumbnails" | "waveform",
-  params: Record<string, number>,
-): Effect.Effect<Blob, Error> {
-  const onError = () =>
-    new Error(`${kind === "thumbnails" ? "Thumbnail" : "Waveform"} request failed.`);
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const controller = yield* Effect.acquireRelease(
-        Effect.sync(() => new AbortController()),
-        (controller) => Effect.sync(() => controller.abort()),
-      );
-      const response = yield* Effect.acquireRelease(
-        Effect.tryPromise({
-          try: async (signal) => {
-            const response = await api.assetRequest(mediaId, kind, params, {
-              signal: AbortSignal.any([signal, controller.signal]),
-            });
-
-            if (controller.signal.aborted || signal.aborted) {
-              await response.body?.cancel().catch(() => undefined);
-              throw onError();
-            }
-            return response;
-          },
-          catch: onError,
-        }),
-        (response) =>
-          Effect.promise(async () => {
-            controller.abort();
-            await response.body?.cancel().catch(() => undefined);
-          }),
-        { interruptible: true },
-      );
-      if (!response.ok) return yield* Effect.fail(onError());
-      if (!response.body) return new Blob();
-      const chunks = yield* Stream.fromReadableStream({
-        evaluate: () => response.body!,
-        onError,
-        releaseLockOnEnd: true,
-      }).pipe(Stream.runCollect);
-      return new Blob(
-        Array.from(chunks, (chunk) => new Uint8Array(chunk)),
-        {
-          type: response.headers.get("Content-Type") ?? "",
-        },
-      );
-    }),
-  );
 }
 
 export function createPreviewAssets(
@@ -158,7 +106,7 @@ export function createPreviewAssets(
         const results = yield* Effect.all(
           ranges.map((range) =>
             Effect.gen(function* () {
-              const blob = yield* readPreviewAsset(api, item.id, "thumbnails", {
+              const blob = yield* api.assetRequest(item.id, "thumbnails", {
                 startMs: range.startMs,
                 durationMs: range.durationMs,
                 count: 16,
@@ -221,7 +169,7 @@ export function createPreviewAssets(
         const results = yield* Effect.all(
           ranges.map((range) =>
             Effect.gen(function* () {
-              const blob = yield* readPreviewAsset(api, item.id, "waveform", {
+              const blob = yield* api.assetRequest(item.id, "waveform", {
                 startMs: range.startMs,
                 durationMs: range.durationMs,
                 samples: Math.max(
