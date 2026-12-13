@@ -2,7 +2,7 @@ import type * as EffectApiTypes from "../../generated/effect-api";
 import type { Segment } from "../segments/model";
 
 export type DetectionKind = EffectApiTypes.DetectionInput["kind"];
-export type RangeCandidate = Extract<
+type RangeCandidate = Extract<
   NonNullable<EffectApiTypes.DetectionJob["candidates"]>[number],
   { source: "silence" | "black" }
 >;
@@ -57,7 +57,7 @@ export function candidateRange(
   return { startMs: fields.startMs as number, endMs: fields.endMs as number };
 }
 
-export function candidateSkipReason(
+function candidateSkipReason(
   candidate: Candidate,
   project: DetectionProject,
   durationMs: number,
@@ -136,15 +136,6 @@ export function acceptCandidates(
     })),
   ].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
   return { segments, accepted, skipped };
-}
-
-export function acceptCandidate(
-  candidate: Candidate,
-  project: DetectionProject,
-  durationMs: number,
-) {
-  const result = acceptCandidates([candidate], project, durationMs);
-  return result.accepted.length ? { ...project, segments: result.segments } : null;
 }
 
 export function skippedCandidateSummary(skipped: SkippedCandidate[]) {

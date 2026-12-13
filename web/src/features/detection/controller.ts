@@ -30,7 +30,6 @@ type Project = EffectApiTypes.Project;
 type DetectionJob = EffectApiTypes.DetectionJob;
 type DetectionInput = EffectApiTypes.DetectionInput;
 
-export type { DetectionReviewContext } from "./review";
 import {
   synchronizeReview,
   newDetectionReview,
@@ -50,6 +49,8 @@ type DetectionSubmissionAttempt = {
   kind: DetectionKind;
   options: Pick<EffectApiTypes.DetectionInput, "noiseDb" | "minDurationMs" | "sceneThreshold">;
 };
+
+const decodeDetectionJob = Schema.decodeUnknownOption(DetectionJobSchema);
 
 function mutableDetectionJob(job: GeneratedDetectionJob): DetectionJob {
   const { candidates, ...fields } = job;
@@ -91,13 +92,10 @@ export interface DetectionController {
   detectionStatus: Accessor<string>;
   setDetectionStatus: Setter<string>;
   detectionCandidates: Accessor<Candidate[]>;
-  setDetectionCandidates: Setter<Candidate[]>;
   detectionLoading: Accessor<boolean>;
   detectionQueryError: Accessor<string>;
   clearDetectionContext: () => void;
   detectionStarting: Accessor<boolean>;
-  startResult: Accessor<AsyncResult.AsyncResult<void, Error>>;
-  cancelResult: Accessor<AsyncResult.AsyncResult<void, Error>>;
   detectionOptions: Accessor<DetectionSubmissionAttempt["options"]>;
   setDetectionOptions: Setter<DetectionSubmissionAttempt["options"]>;
   startDetection: (
@@ -135,14 +133,6 @@ export function createDetectionController(
     const status = typeof input === "function" ? input(registry.get(reviewState).status) : input;
     registry.update(reviewState, (value) => ({ ...value, status }));
     return status;
-  };
-  const setDetectionCandidates: Setter<Candidate[]> = (input) => {
-    const value = registry.get(reviewState);
-    const candidates = (typeof input === "function" ? input(value.candidates) : input).filter(
-      (candidate) => !value.reviewedIDs.includes(candidate.id),
-    );
-    registry.update(reviewState, (value) => ({ ...value, candidates }));
-    return candidates;
   };
   const submissionState = Atom.keepAlive(
     Atom.make({
@@ -217,21 +207,27 @@ export function createDetectionController(
     const id = activeDetectionID();
     const result = status();
     if (!id || !AsyncResult.isSuccess(result) || result.value.id !== id) return;
-    try {
-      const job = mutableDetectionJob(Schema.decodeUnknownSync(DetectionJobSchema)(result.value));
-      return localCancellation() === id && isActiveState(job.state)
-        ? { ...job, state: "cancelled" }
-        : job;
-    } catch {
-      return;
-    }
+    const decoded = Option.getOrUndefined(decodeDetectionJob(result.value));
+    if (!decoded) return;
+    const job = mutableDetectionJob(decoded);
+    return localCancellation() === id && isActiveState(job.state)
+      ? { ...job, state: "cancelled" }
+      : job;
   };
   const setDetectionResult = (job: DetectionJob) => {
     createDetectionReview(job);
-    const candidates = [...(job.candidates ?? [])];
-    setDetectionCandidates(candidates);
-    if (!registry.get(reviewState).reviewedIDs.length)
-      setDetectionStatus(`${candidates.length} candidates found. Review each before accepting.`);
+    registry.update(reviewState, (value) => {
+      const candidates = (job.candidates ?? []).filter(
+        (item) => !value.reviewedIDs.includes(item.id),
+      );
+      return {
+        ...value,
+        candidates,
+        status: value.reviewedIDs.length
+          ? value.status
+          : `${candidates.length} candidates found. Review each before accepting.`,
+      };
+    });
   };
   const receiveDetectionJob = (next: DetectionJob) => {
     if (next.id !== activeDetectionID()) return;
@@ -262,12 +258,9 @@ export function createDetectionController(
     const error = Option.getOrUndefined(AsyncResult.error(result));
     if (error && registry.get(submissionState).failedCancellation !== activeID)
       setDetectionStatus(error.message);
-    const snapshot = AsyncResult.isSuccess(result) ? result.value : undefined;
-    if (!snapshot) return;
-    try {
-      const next = Schema.decodeUnknownSync(DetectionJobSchema)(snapshot);
-      receiveDetectionJob(mutableDetectionJob(next));
-    } catch {}
+    if (!AsyncResult.isSuccess(result)) return;
+    const next = Option.getOrUndefined(decodeDetectionJob(result.value));
+    if (next) receiveDetectionJob(mutableDetectionJob(next));
   };
 
   const observation = Atom.make((get) => {
@@ -492,14 +485,9 @@ export function createDetectionController(
     releaseCancel();
   });
   const observedStart = useAtomValue(() => start);
-  const observedCancel = useAtomValue(() => cancel);
   const startResult = () => {
     observedStart();
     return registry.get(start);
-  };
-  const cancelResult = () => {
-    observedCancel();
-    return registry.get(cancel);
   };
   const startDetection = (kind: DetectionKind, options = detectionOptions()) => {
     clearDetectionContext();
@@ -563,6 +551,17 @@ export function createDetectionController(
       return result.value;
     };
   };
+  const markReviewed = (candidates: Candidate[]) => {
+    registry.update(reviewState, (value) => {
+      const reviewed = new Set(value.reviewedIDs);
+      for (const candidate of candidates) reviewed.add(candidate.id);
+      return {
+        ...value,
+        reviewedIDs: [...reviewed],
+        candidates: value.candidates.filter((candidate) => !reviewed.has(candidate.id)),
+      };
+    });
+  };
   const acceptDetection = command((candidate: Candidate): CandidateAcceptance => {
     const result = acceptanceFor([candidate]);
     if (!result.accepted.length) {
@@ -574,24 +573,12 @@ export function createDetectionController(
       return result;
     }
     applyAcceptedSegments(result.segments);
-    registry.update(reviewState, (value) => ({
-      ...value,
-      reviewedIDs: [...new Set([...value.reviewedIDs, candidate.id])],
-    }));
-    setDetectionCandidates((items: Candidate[]) =>
-      items.filter((item) => item.id !== candidate.id),
-    );
+    markReviewed(result.accepted);
     setDetectionStatus("Candidate accepted; save the project to persist it.");
     return result;
   });
   const rejectDetection = command((candidate: Candidate) => {
-    registry.update(reviewState, (value) => ({
-      ...value,
-      reviewedIDs: [...new Set([...value.reviewedIDs, candidate.id])],
-    }));
-    setDetectionCandidates((items: Candidate[]) =>
-      items.filter((item) => item.id !== candidate.id),
-    );
+    markReviewed([candidate]);
     setDetectionStatus("Candidate dismissed.");
     return true;
   });
@@ -605,16 +592,7 @@ export function createDetectionController(
       return result;
     }
     applyAcceptedSegments(result.segments);
-    registry.update(reviewState, (value) => ({
-      ...value,
-      reviewedIDs: [
-        ...new Set([...value.reviewedIDs, ...result.accepted.map((candidate) => candidate.id)]),
-      ],
-    }));
-    const acceptedIDs = new Set(result.accepted.map((candidate) => candidate.id));
-    setDetectionCandidates((items: Candidate[]) =>
-      items.filter((item) => !acceptedIDs.has(item.id)),
-    );
+    markReviewed(result.accepted);
     const skipped = skippedCandidateSummary(result.skipped);
     setDetectionStatus(
       skipped
@@ -627,14 +605,11 @@ export function createDetectionController(
   return {
     detectionJob,
     detectionStarting: () => startResult().waiting,
-    startResult,
-    cancelResult,
     detectionOptions,
     setDetectionOptions,
     detectionStatus,
     setDetectionStatus,
     detectionCandidates,
-    setDetectionCandidates,
     detectionLoading: () => {
       const id = activeDetectionID();
       if (!id) return false;
