@@ -1,4 +1,4 @@
-import type { Project } from "../src/generated/effect-api";
+import type { FolderPage, Project } from "../src/generated/effect-api";
 import { expect, test } from "./fixtures";
 import { openRealMedia, openTask, addSelectedMediaToProject } from "./actions";
 
@@ -160,4 +160,50 @@ test("real silence detection streams candidates, supports review, bulk undo, and
   const sceneCount = await candidates.count();
   await candidates.first().getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(candidates).toHaveCount(sceneCount - 1);
+  for (let remaining = sceneCount - 1; remaining > 0; remaining--) {
+    await expect(candidates.first()).toBeFocused();
+    await page.keyboard.press("x");
+    await expect(candidates).toHaveCount(remaining - 1);
+  }
+  await expect(page.getByText("All candidates reviewed").locator("..")).toBeVisible();
+  await expect(page.locator(".detection-empty-state-result")).toBeFocused();
+});
+
+test("root and nested media pagers append independently", async ({ page, app }) => {
+  const browser = /\/api\/v2\/media\/tree(?:\?|$)/;
+  const upstream = await page.request.get("/api/v2/media/tree", {
+    headers: { Authorization: `Bearer ${app.token}` },
+  });
+  expect(upstream.ok()).toBe(true);
+  const { items } = (await upstream.json()) as FolderPage;
+  expect(items).toHaveLength(2);
+  const [first, second] = items;
+  if (!first || !second) throw new Error("The fixture must contain two media files.");
+  await page.route(browser, (route) => {
+    const { searchParams } = new URL(route.request().url());
+    const nested = searchParams.has("folderId");
+    const cursor = searchParams.get("cursor");
+    const next = nested ? "nested-next" : "root-next";
+    return route.fulfill({
+      json: {
+        folders: nested || cursor ? [] : [{ id: "test-folder", label: "Test folder" }],
+        items: cursor === null ? items.slice(0, 1) : cursor === next ? items.slice(1) : [],
+        nextCursor: cursor === null ? next : null,
+      },
+    });
+  });
+  await page.goto("/");
+  const library = page.getByRole("region", { name: "Media library", exact: true });
+  const folders = library.getByRole("navigation", { name: "Media folders" });
+  const select = { name: `Select ${second.name}` };
+  await expect(folders.getByRole("button", select)).toHaveCount(0);
+  await library.getByRole("button", { name: "Load more", exact: true }).press("Enter");
+  await expect(folders.getByRole("button", select)).toBeFocused();
+  const nested = folders.getByRole("list", { name: "Virtual folders", exact: true });
+  await nested.getByRole("button", { name: "Test folder", exact: true }).click();
+  await nested.getByRole("button", { name: "Load more", exact: true }).press("Enter");
+  await expect(nested.getByRole("button", select)).toBeFocused();
+  await expect(folders.getByRole("button", select)).toHaveCount(2);
+  await expect(library.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
+  await expect(folders.getByRole("button", { name: `Select ${first.name}` })).toHaveCount(2);
 });
