@@ -3,7 +3,6 @@ package model
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 )
 
 type DetectionKind string
@@ -74,22 +73,6 @@ func (c *Candidate) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
 	if c.Source == DetectScene && c.PointMS == nil && payload.StartMS != nil && payload.EndMS != nil && *payload.EndMS > *payload.StartMS && *payload.EndMS-*payload.StartMS == 1 {
 		point := *payload.StartMS
 		c.PointMS = &point
-	}
-	return nil
-}
-
-func ValidateCandidate(c Candidate, durationMS int64, mediaID, projectID string, revision int64) error {
-	if c.ID == "" || c.MediaID != mediaID || c.ProjectID != projectID || c.ProjectRevision != revision || !c.Source.Valid() {
-		return errors.New("stale or invalid candidate")
-	}
-	if c.Source == DetectScene {
-		if c.PointMS == nil || *c.PointMS < 0 || *c.PointMS > durationMS {
-			return errors.New("invalid candidate point")
-		}
-		return nil
-	}
-	if c.PointMS != nil || durationMS < 0 || c.StartMS < 0 || c.StartMS >= c.EndMS || c.EndMS > durationMS {
-		return errors.New("invalid candidate range")
 	}
 	return nil
 }

@@ -2,22 +2,11 @@ package preview
 
 import "fmt"
 
-const (
-	DefaultBeforeMS = int64(2_000)
-	DefaultAfterMS  = int64(6_000)
-	DefaultMaxMS    = int64(15_000)
-	DefaultGridMS   = int64(500)
-)
-
 type WindowConfig struct {
 	BeforeMS int64
 	AfterMS  int64
 	MaxMS    int64
 	GridMS   int64
-}
-
-func DefaultWindowConfig() WindowConfig {
-	return WindowConfig{BeforeMS: DefaultBeforeMS, AfterMS: DefaultAfterMS, MaxMS: DefaultMaxMS, GridMS: DefaultGridMS}
 }
 
 type Window struct {
