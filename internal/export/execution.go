@@ -12,6 +12,7 @@ import (
 
 	jobs "videocutlist/internal/jobs"
 	jobqueue "videocutlist/internal/jobs/model"
+	librarymedia "videocutlist/internal/library/media"
 	"videocutlist/internal/library/media/index"
 	"videocutlist/internal/library/media/probe"
 	"videocutlist/internal/preview"
@@ -219,9 +220,18 @@ func (e Executor) RunSnapshot(ctx context.Context, id string, snapshot ExportSna
 	}
 	file, media, location, err := e.Scanner.OpenResolved(ctx, e.Media, snapshot.Source.MediaID)
 	if err != nil {
+		if errors.Is(err, index.ErrSourceChanged) {
+			return "", fmt.Errorf("%w: %w", jobs.ErrSourceChanged, err)
+		}
 		return "", fmt.Errorf("open batch source: %w", err)
 	}
 	defer func() { err = closeBatchSource(err, file) }()
+	if err := ValidateSnapshot(snapshot, librarymedia.Media{
+		ID: media.ID, RootID: location.RootAlias, ETag: index.SourceFingerprint(media),
+		SizeBytes: media.SizeBytes, DurationMS: media.Metadata.DurationMS,
+	}); err != nil {
+		return "", err
+	}
 	service := e.Service
 	if snapshot.RuntimeSettings != nil {
 		applyRuntimeSettings(&service, *snapshot.RuntimeSettings)
