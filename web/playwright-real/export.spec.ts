@@ -8,6 +8,14 @@ import { expect, test } from "./fixtures";
 import { addMediaWithSegments, addSegment, saveProject } from "./actions";
 const run = promisify(execFile);
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 async function openExport(page: Page) {
   const taskToggle = page.getByRole("button", { name: /editing tools/ }).first();
   if ((await taskToggle.getAttribute("aria-expanded")) === "false") await taskToggle.click();
@@ -29,9 +37,10 @@ async function createClips(page: Page, jobCount: number) {
   expect(response.status()).toBe(202);
   const submission = (await response.json()) as EffectApiTypes.BatchExportSubmission;
   expect(submission.jobs).toHaveLength(jobCount);
-  await page.locator(".queue-footer > summary").click();
+  await expect(create).toBeFocused();
+  await page.getByRole("button", { name: "View job", exact: true }).press("Enter");
   const batch = page.getByRole("article", { name: "Export batch 1", exact: true });
-  await batch.locator(":scope > details > summary").click();
+  await expect(batch.locator(":scope > details > summary")).toBeFocused();
   await expect(
     batch.locator(".export-job-card").getByText("succeeded", { exact: true }),
   ).toHaveCount(jobCount, {
@@ -49,6 +58,7 @@ async function downloadAndProbe(
 ) {
   const downloadPromise = page.waitForEvent("download");
   await button.click();
+  await expect(button).toBeFocused();
   const download = await downloadPromise;
   const path = testInfo.outputPath(filename);
   await download.saveAs(path);
@@ -121,15 +131,60 @@ async function downloadBatch(page: Page, batch: Locator, testInfo: TestInfo) {
   expect([...entries].sort()).toEqual([...expectedNames].sort());
 }
 
-test("downloads with independent frontend and backend path prefixes", async ({
+test("registers the accepted batch after the output arrangement changes", async ({ page }) => {
+  const post = /\/api\/v2\/projects\/[^/]+\/exports$/;
+  const accepted = deferred<EffectApiTypes.BatchExportSubmission>();
+  const response = deferred<void>();
+  await page.route(post, async (route) => {
+    const upstream = await route.fetch();
+    expect(upstream.status()).toBe(202);
+    accepted.resolve((await upstream.json()) as EffectApiTypes.BatchExportSubmission);
+    await response.promise;
+    await route.fulfill({ response: upstream });
+  });
+  try {
+    await page.goto("/");
+    await addMediaWithSegments(page, "sintel-trailer.mp4");
+    await openExport(page);
+    const arrangement = page.getByLabel("Output arrangement");
+    await arrangement.selectOption("merge");
+    await page.getByLabel("What to export").selectOption("gaps");
+    await page.getByLabel("Processing").selectOption("precise_reencode");
+    await page.locator(".queue-footer > summary").click();
+    await page.getByRole("button", { name: "Create clips" }).click();
+    const { batchId } = await accepted.promise;
+    const listed = page.waitForResponse((result) => /\/api\/v2\/batches\?/.test(result.url()));
+    await page.getByRole("button", { name: "Refresh export queue" }).click();
+    const { items } = (await (await listed).json()) as { items: EffectApiTypes.Batch[] };
+    expect(items.find((batch) => batch.batchId === batchId)?.state).toBe("running");
+    const cancel = page.getByRole("button", { name: "Cancel export", exact: true });
+    await expect(cancel).toBeVisible();
+    await arrangement.selectOption("separate");
+    const status = page.getByRole("status", { name: "Export status" });
+    await expect(status).toHaveText("Creating clips…");
+    response.resolve();
+    await expect(status).toBeEmpty();
+    await expect(cancel).toHaveCount(0);
+    const batch = page.getByRole("article", { name: "Export batch 1", exact: true });
+    await expect(batch.getByText("1 job · 1 output published")).toBeVisible({ timeout: 120_000 });
+  } finally {
+    response.resolve();
+  }
+});
+
+test("downloads with path prefixes while the batch moves into History", async ({
   page,
   context,
   app,
 }, testInfo) => {
   const paths: string[] = [];
+  const downloadResponse = deferred<void>();
+  const requestedDownload = deferred<void>();
+  const outputPath = /^\/backend\/media\/v2\/jobs\/[^/]+\/outputs\/0$/;
   const proxy = createServer((request, response) => {
     paths.push(request.url ?? "/");
-    const path = (request.url ?? "/").replace(/^\/backend\//, "/");
+    const requestPath = request.url ?? "/";
+    const path = requestPath.replace(/^\/backend\//, "/");
     const upstream = proxyRequest(
       new URL(path, app.baseURL),
       {
@@ -137,9 +192,18 @@ test("downloads with independent frontend and backend path prefixes", async ({
         headers: request.headers,
       },
       (incoming) => {
-        response.writeHead(incoming.statusCode ?? 502, incoming.headers);
-        incoming.pipe(response);
         response.on("close", () => incoming.destroy());
+        const forward = () => {
+          if (response.destroyed) return;
+          response.writeHead(incoming.statusCode ?? 502, incoming.headers);
+          incoming.pipe(response);
+        };
+        if (outputPath.test(requestPath)) {
+          requestedDownload.resolve();
+          downloadResponse.promise
+            .then(forward, () => incoming.destroy())
+            .catch(() => response.destroy());
+        } else forward();
       },
     );
     upstream.on("error", () => {
@@ -170,7 +234,7 @@ test("downloads with independent frontend and backend path prefixes", async ({
     await page.getByLabel("Output container").selectOption("mp4");
     await page.getByLabel("Processing").selectOption("precise_reencode");
     const batch = await createClips(page, 1);
-    await downloadAndProbe(
+    const download = downloadAndProbe(
       page,
       batch.getByRole("button", { name: "Download output 1" }).first(),
       testInfo,
@@ -182,10 +246,27 @@ test("downloads with independent frontend and backend path prefixes", async ({
         audio: true,
       },
     );
+    const oldBatch = page.locator('article[aria-label="Export batch 2"]');
+    try {
+      await requestedDownload.promise;
+      await page.getByLabel("Output arrangement").selectOption("separate");
+      await page.getByRole("button", { name: "Create clips" }).click();
+      const history = page.getByRole("button", { name: "History", exact: true });
+      await expect(history).toBeVisible({ timeout: 120_000 });
+      await expect(oldBatch).toBeHidden();
+      await history.click();
+      const cancelDownload = oldBatch
+        .getByRole("button", { name: "Cancel download", exact: true })
+        .first();
+      await expect(cancelDownload).toBeVisible();
+      await cancelDownload.focus();
+    } finally {
+      downloadResponse.resolve();
+      await download;
+    }
+    await expect(oldBatch.getByRole("button", { name: "Download output 1" }).first()).toBeFocused();
     expect(paths.some((path) => path.startsWith("/download-sw.js?"))).toBe(true);
-    expect(paths.some((path) => /^\/backend\/media\/v2\/jobs\/[^/]+\/outputs\/0$/.test(path))).toBe(
-      true,
-    );
+    expect(paths.some((path) => outputPath.test(path))).toBe(true);
     expect(paths.some((path) => path.startsWith("/backend/download-sw.js"))).toBe(false);
   } finally {
     proxy.closeAllConnections();

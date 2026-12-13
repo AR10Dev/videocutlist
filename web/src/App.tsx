@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { Tabs } from "@kobalte/core/tabs";
@@ -79,6 +79,12 @@ export function App() {
   let projectMenuTrigger: HTMLButtonElement | undefined;
   let settingsTrigger: HTMLButtonElement | undefined;
   let shortcutReturnFocus: HTMLElement | undefined;
+  let queueDetails!: HTMLDetailsElement;
+  const [queueTarget, setQueueTarget] = createSignal<{ batchId: string }>();
+  const viewExportJob = (batchId: string) => {
+    queueDetails.open = true;
+    setQueueTarget({ batchId });
+  };
   let disposed = false;
   const scheduledFrames = new Set<number>();
   const scheduleFrame = (callback: () => void) => {
@@ -521,7 +527,7 @@ export function App() {
               forceMount
               hidden={activeTask() !== "export"}
             >
-              <ExportView />
+              <ExportView onViewJob={viewExportJob} />
             </Tabs.Content>
             <Tabs.Content
               id="detection-tabpanel"
@@ -531,11 +537,14 @@ export function App() {
             >
               <DetectionView />
             </Tabs.Content>
-            <details class="queue-footer mt-4 border-t border-base-300 pt-3">
+            <details
+              ref={(element) => (queueDetails = element)}
+              class="queue-footer mt-4 border-t border-base-300 pt-3"
+            >
               <summary class="cursor-pointer text-sm">
                 Queue <span class="badge badge-sm">{controller.export.batches().length}</span>
               </summary>
-              <QueueView />
+              <QueueView target={queueTarget()} />
             </details>
           </Tabs>
           <Show when={settingsOpen()}>

@@ -34,6 +34,7 @@ const trackDetails = (track: Track) => {
 type ExportViewProps = {
   dialog?: boolean;
   onClose?: () => void;
+  onViewJob?: (batchId: string) => void;
 };
 
 export function ExportView(props: ExportViewProps = {}) {
@@ -85,6 +86,11 @@ export function ExportView(props: ExportViewProps = {}) {
     planReady,
   } = createExportPlan(workspace);
   const headingId = props.dialog ? "export-dialog-heading" : "export-heading";
+  const submissionUnavailable = () => !planReady() || exportPending() || exportActive();
+  const viewableBatch = () => {
+    const id = exportFeature.batchId();
+    return id && exportFeature.batches().some((batch) => batch.batchId === id) ? id : undefined;
+  };
   const setTrack = (track: Track, checked: boolean) => {
     const all = streamIndexes().length ? streamIndexes() : tracks().map((item) => item.index);
     exportFeature.setStreams(
@@ -106,17 +112,36 @@ export function ExportView(props: ExportViewProps = {}) {
         </Show>
       </header>
 
-      <Show when={exportStatus()}>
-        <Notice variant="info" busy={exportPending() || exportActive()} label="Export status">
-          <Show when={exportPending() || exportActive()}>
-            <LoaderCircle class="spin" size={17} aria-hidden="true" />
-          </Show>
-          <span>{exportStatus()}</span>
-          <Show when={exportJobLoading()}>
-            <LoaderCircle class="spin" size={14} aria-label="Updating job status" />
-          </Show>
-        </Notice>
-      </Show>
+      <div
+        class={
+          exportStatus()
+            ? "alert alert-info alert-soft flex flex-wrap items-center gap-2"
+            : "contents"
+        }
+      >
+        <Show when={exportStatus() && (exportPending() || exportActive() || exportJobLoading())}>
+          <LoaderCircle class="spin shrink-0" size={17} aria-hidden="true" />
+        </Show>
+        <p
+          class={exportStatus() ? "min-w-0 wrap-anywhere" : "sr-only"}
+          role="status"
+          aria-label="Export status"
+        >
+          {exportStatus()}
+        </p>
+        <Show when={props.onViewJob && viewableBatch() && exportStatus() && !exportPending()}>
+          <button
+            class="btn btn-ghost btn-sm"
+            type="button"
+            onClick={() => {
+              const id = viewableBatch();
+              if (id) props.onViewJob?.(id);
+            }}
+          >
+            View job
+          </button>
+        </Show>
+      </div>
 
       <Show when={workspace.selected()} fallback={<EmptyExportState />}>
         <div
@@ -484,10 +509,12 @@ export function ExportView(props: ExportViewProps = {}) {
           </div>
           <div class="controls">
             <button
-              class="btn btn-primary"
+              class="btn btn-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               type="button"
-              disabled={!planReady() || exportPending() || exportActive()}
-              onClick={() => void exportProject()}
+              aria-disabled={submissionUnavailable() ? "true" : undefined}
+              onClick={() => {
+                if (!submissionUnavailable()) void exportProject();
+              }}
             >
               <Download size={16} aria-hidden="true" /> Create clips
             </button>

@@ -1807,6 +1807,9 @@
     padding-block: 9px;
     border-top: 1px solid var(--panel-border);
   }
+  .queue-batch[hidden] {
+    display: none;
+  }
   .queue-batch-summary {
     margin: 0;
     color: var(--text-muted);
@@ -1822,17 +1825,6 @@
   .queue-destination-notes p {
     margin: 0;
     font-size: 0.72rem;
-  }
-  .queue-history {
-    border-top: 1px solid var(--panel-border);
-  }
-  .queue-history .collapse-title {
-    min-height: 38px;
-    padding: 9px 34px 9px 10px;
-    font-size: 0.78rem;
-  }
-  .queue-history .collapse-content {
-    padding: 0 8px 8px;
   }
   @media (max-width: 380px) {
     .detection-method-row {
