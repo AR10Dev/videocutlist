@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { DownloadControls } from "./DownloadControls";
 import { createApiClient, resolveBrowserConfiguration } from "../../api";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { createExportDownload, downloadExport } from "./download";
@@ -16,17 +16,14 @@ export function OutputDownload(props: { jobId: string; position: number; name: s
   );
   return (
     <div>
-      <button class="btn btn-link" type="button" disabled={pending()} onClick={download}>
-        {pending() ? "Downloading…" : `Download output ${props.position + 1}`}
-      </button>
-      <Show when={pending()}>
-        <button class="btn btn-ghost btn-sm" type="button" onClick={cancel}>
-          Cancel download
-        </button>
-      </Show>
-      <Show when={error()}>
-        <p role="alert">{error()}</p>
-      </Show>
+      <DownloadControls
+        label={`Download output ${props.position + 1}`}
+        buttonClass="btn btn-link"
+        pending={pending()}
+        error={error()}
+        download={download}
+        cancel={cancel}
+      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { DownloadControls } from "./DownloadControls";
 import { createApiClient, resolveBrowserConfiguration } from "../../api";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { createExportDownload, downloadExport } from "./download";
@@ -15,26 +15,16 @@ export function BatchDownload(props: { batchId: string; outputCount: number }) {
     ),
   );
   return (
-    <div class="controls" aria-busy={pending() ? "true" : "false"}>
-      <button
-        class="btn btn-sm"
-        type="button"
-        disabled={pending() || props.outputCount < 2}
-        onClick={() => {
-          if (props.outputCount < 2) return;
-          download();
-        }}
-      >
-        {pending() ? "Downloading all clips…" : "Download all clips"}
-      </button>
-      <Show when={pending()}>
-        <button class="btn btn-ghost btn-sm" type="button" onClick={cancel}>
-          Cancel download
-        </button>
-      </Show>
-      <Show when={error()}>
-        <p role="alert">{error()}</p>
-      </Show>
+    <div class="controls">
+      <DownloadControls
+        label="Download all clips"
+        buttonClass="btn btn-sm"
+        pending={pending()}
+        error={error()}
+        disabled={props.outputCount < 2}
+        download={download}
+        cancel={cancel}
+      />
     </div>
   );
 }
