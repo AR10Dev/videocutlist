@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"videocutlist/internal/contextio"
+	"videocutlist/internal/exportpolicy"
 	jobs "videocutlist/internal/jobs"
 	jobqueue "videocutlist/internal/jobs/model"
 )
@@ -30,7 +31,6 @@ const (
 
 type batchArchiveOutput struct {
 	jobID    string
-	name     string
 	position int
 }
 
@@ -73,8 +73,8 @@ func (e BatchArchiveService) DownloadBatch(ctx context.Context, batchID string) 
 		if expires.IsZero() || result.RetainUntil.Before(expires) {
 			expires = result.RetainUntil
 		}
-		for position, name := range names {
-			outputs = append(outputs, batchArchiveOutput{jobID: job.ID, name: name, position: position})
+		for position := range names {
+			outputs = append(outputs, batchArchiveOutput{jobID: job.ID, position: position})
 		}
 	}
 	if len(outputs) == 0 || archiveRoot == "" || !expires.After(time.Now().UTC()) {
@@ -85,6 +85,10 @@ func (e BatchArchiveService) DownloadBatch(ctx context.Context, batchID string) 
 
 func (e BatchArchiveService) downloadBatchWithLock(ctx context.Context, batchID, archiveRoot string, outputs []batchArchiveOutput, expires time.Time) (io.ReadCloser, string, error) {
 
+	archiveRoot, err := filepath.EvalSymlinks(archiveRoot)
+	if err != nil {
+		return nil, "", ErrOutputUnavailable
+	}
 	unlock, err := acquireBatchArchiveLock(ctx, filepath.Join(archiveRoot, ".videocutlist-batches.lock"))
 	if err != nil {
 		return nil, "", err
@@ -103,7 +107,7 @@ func (e BatchArchiveService) downloadBatchWithLock(ctx context.Context, batchID,
 }
 
 func (e BatchArchiveService) openPublishedBatchArchive(ctx context.Context, batchID, archiveRoot string, count int) (io.ReadCloser, string, bool, error) {
-	manifestPath := filepath.Join(archiveRoot, ".videocutlist-export-"+batchID+".json")
+	manifestPath := filepath.Join(archiveRoot, manifestPrefix+batchID+".json")
 	data, err := os.ReadFile(manifestPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", false, nil
@@ -111,35 +115,19 @@ func (e BatchArchiveService) openPublishedBatchArchive(ctx context.Context, batc
 	if err != nil {
 		return nil, "", true, ErrOutputUnavailable
 	}
-	var manifest struct {
-		JobID        string   `json:"jobId"`
-		Kind         string   `json:"kind"`
-		Container    string   `json:"container"`
-		Expires      string   `json:"expires"`
-		OutputNames  []string `json:"outputNames"`
-		OutputOwners []struct {
-			Name   string `json:"name"`
-			Device uint64 `json:"device"`
-			Inode  uint64 `json:"inode"`
-		} `json:"outputOwners"`
-	}
-	if json.Unmarshal(data, &manifest) != nil || manifest.JobID != batchID || manifest.Kind != KindDownload ||
-		manifest.Container != "zip" || len(manifest.OutputNames) != 1 || len(manifest.OutputOwners) != 1 {
+	var manifest artifactManifest
+	if json.Unmarshal(data, &manifest) != nil || !e.Service.Artifacts.ownsManifest(manifest) || manifest.JobID != batchID || manifest.Kind != KindDownload ||
+		!isBatchManifest(manifest) || len(manifest.OutputOwners) != 1 || !validManifestEntries(manifest) {
 		return nil, "", true, ErrOutputUnavailable
 	}
 	name, owner := manifest.OutputNames[0], manifest.OutputOwners[0]
 	expiry, err := time.Parse(time.RFC3339Nano, manifest.Expires)
-	if err != nil || !expiry.After(time.Now().UTC()) || owner.Name != name || owner.Device == 0 || owner.Inode == 0 ||
-		!safeArtifactName(name) || !strings.HasPrefix(name, "videocutlist-clips-"+batchID) || filepath.Ext(name) != ".zip" {
+	if err != nil || !expiry.After(time.Now().UTC()) ||
+		!exportpolicy.SafeName(name) || !strings.HasPrefix(name, "videocutlist-clips-"+batchID) || filepath.Ext(name) != ".zip" {
 		return nil, "", true, ErrOutputUnavailable
 	}
 	path := filepath.Join(archiveRoot, name)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, "", true, ErrOutputUnavailable
-	}
-	device, inode, ok := batchArchiveFileIdentity(info)
-	if !ok || device != owner.Device || inode != owner.Inode {
+	if !manifestOutputOwned(path, owner) {
 		return nil, "", true, ErrOutputUnavailable
 	}
 	if err := validateBatchArchive(ctx, path, count, -1); err != nil {
@@ -151,12 +139,7 @@ func (e BatchArchiveService) openPublishedBatchArchive(ctx context.Context, batc
 		return nil, "", true, err
 	}
 	stat, err := file.(interface{ Stat() (os.FileInfo, error) }).Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, "", true, ErrOutputUnavailable
-	}
-	device, inode, ok = batchArchiveFileIdentity(stat)
-	if !ok || device != owner.Device || inode != owner.Inode {
+	if err != nil || !owner.matches(stat) {
 		_ = file.Close()
 		return nil, "", true, ErrOutputUnavailable
 	}
@@ -165,21 +148,30 @@ func (e BatchArchiveService) openPublishedBatchArchive(ctx context.Context, batc
 }
 
 func (e BatchArchiveService) prepareBatchArchive(ctx context.Context, batchID, archiveRoot string, outputs []batchArchiveOutput, expires time.Time) (reader io.ReadCloser, name string, err error) {
-	temporary, err := os.CreateTemp(archiveRoot, ".videocutlist-batch-*.zip")
+	root, err := os.OpenRoot(archiveRoot)
 	if err != nil {
 		return nil, "", ErrOutputUnavailable
 	}
-	temporaryPath := temporary.Name()
-	published := false
-	defer func() {
-
-		if published {
-			return
-		}
-		if removeErr := os.Remove(temporaryPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			err = errors.Join(err, fmt.Errorf("remove temporary batch archive: %w", removeErr))
-		}
-	}()
+	prepared := preparedDestination{root: root, path: archiveRoot}
+	defer func() { prepared.close() }()
+	directory, err := root.Open(".")
+	if err != nil {
+		return nil, "", ErrOutputUnavailable
+	}
+	prepared.directory = directory
+	workRoot, workDirectory, scratch, err := prepared.createScratch(e.Service.Artifacts)
+	if err != nil {
+		return nil, "", ErrOutputUnavailable
+	}
+	defer prepared.removeAll(scratch)
+	defer func() { _ = workRoot.Close() }()
+	defer func() { _ = workDirectory.Close() }()
+	const temporaryName = "batch.zip"
+	temporary, err := workRoot.OpenFile(temporaryName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, "", ErrOutputUnavailable
+	}
+	temporaryPath := filepath.Join(archiveRoot, scratch, temporaryName)
 	archiveWriter := zip.NewWriter(temporary)
 	cleanup := func(primary error) error {
 		if closeErr := archiveWriter.Close(); closeErr != nil {
@@ -251,8 +243,17 @@ func (e BatchArchiveService) prepareBatchArchive(ctx context.Context, batchID, a
 	if err := validateBatchArchive(ctx, temporaryPath, len(outputs), total); err != nil {
 		return nil, "", err
 	}
-	name, path, err := publishBatchArchiveWithManifest(temporaryPath, archiveRoot, batchID, func(candidate, _ string) (func(), error) {
-		manifest, err := WriteManifestWithOwners(archiveRoot, batchID, KindDownload, []string{candidate}, []string{temporaryPath}, expires, "zip")
+	info, err := workRoot.Lstat(temporaryName)
+	if err != nil {
+		return nil, "", ErrOutputUnavailable
+	}
+	device, inode, ok := manifestFileIdentity(info)
+	if !ok {
+		return nil, "", ErrOutputUnavailable
+	}
+	name, err = prepared.publishBatchArchive(workDirectory, temporaryName, batchID, func(candidate string) (func(), error) {
+		owner := manifestOutput{Name: candidate, Device: device, Inode: inode}
+		manifest, err := prepared.writeManifest(scratch, e.Service.Artifacts.newManifest(batchID, KindDownload, "", []string{candidate}, []manifestOutput{owner}, expires, manifestArchiveContainer))
 		if err != nil {
 			return nil, ErrOutputUnavailable
 		}
@@ -262,11 +263,11 @@ func (e BatchArchiveService) prepareBatchArchive(ctx context.Context, batchID, a
 	if err != nil {
 		return nil, "", err
 	}
-	published = true
+	path := filepath.Join(archiveRoot, name)
 	e.Service.Artifacts.Put(batchID, []Artifact{{Path: path, Name: name, Kind: KindDownload, Expires: expires}})
 	file, artifact, err := e.Service.Artifacts.Open(batchID, 0, time.Now().UTC())
 	if err != nil {
-		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		if removeErr := removeManifestOutputs(path, []manifestOutput{{Name: name, Device: device, Inode: inode}}); removeErr != nil {
 			err = errors.Join(err, fmt.Errorf("remove unpublished batch archive: %w", removeErr))
 		} else {
 			e.Service.Artifacts.ClearManifest(batchID)
@@ -276,7 +277,12 @@ func (e BatchArchiveService) prepareBatchArchive(ctx context.Context, batchID, a
 	return file, artifact.Name, nil
 }
 
+// A negative count or byte total means that expectation is unavailable during recovery.
 func validateBatchArchive(ctx context.Context, path string, count int, expectedBytes int64) (err error) {
+	pathInfo, err := os.Lstat(path)
+	if err != nil || !pathInfo.Mode().IsRegular() {
+		return ErrOutputUnavailable
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return ErrOutputUnavailable
@@ -287,11 +293,11 @@ func validateBatchArchive(ctx context.Context, path string, count int, expectedB
 		}
 	}()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxBatchArchiveBytes {
+	if err != nil || !os.SameFile(pathInfo, info) || info.Size() == 0 || info.Size() > maxBatchArchiveBytes {
 		return ErrOutputUnavailable
 	}
 	archive, err := zip.NewReader(file, info.Size())
-	if err != nil || len(archive.File) != count {
+	if err != nil || len(archive.File) == 0 || len(archive.File) > maxBatchArchiveOutputs || count >= 0 && len(archive.File) != count {
 		return ErrOutputUnavailable
 	}
 	var total int64
@@ -299,7 +305,7 @@ func validateBatchArchive(ctx context.Context, path string, count int, expectedB
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !safeArtifactName(entry.Name) || entry.FileInfo().IsDir() || entry.FileInfo().Mode()&os.ModeSymlink != 0 || entry.UncompressedSize64 > uint64(maxBatchArchiveBytes-total) {
+		if !exportpolicy.SafeName(entry.Name) || entry.FileInfo().IsDir() || entry.FileInfo().Mode()&os.ModeSymlink != 0 || entry.UncompressedSize64 > uint64(maxBatchArchiveBytes-total) {
 			return ErrOutputUnavailable
 		}
 		reader, err := entry.Open()
@@ -323,53 +329,34 @@ func validateBatchArchive(ctx context.Context, path string, count int, expectedB
 	return nil
 }
 
-func publishBatchArchiveWithManifest(temporaryPath, archiveRoot, batchID string, beforePublish func(name, path string) (func(), error)) (string, string, error) {
-	root, err := os.OpenRoot(archiveRoot)
-	if err != nil {
-		return "", "", ErrOutputUnavailable
-	}
-	defer func() { _ = root.Close() }()
-	directory, err := root.Open(".")
-	if err != nil {
-		return "", "", ErrOutputUnavailable
-	}
-	defer func() { _ = directory.Close() }()
-	token := "batch"
-	if validBatchArchiveToken(batchID) {
-		token = batchID
+func (p preparedDestination) publishBatchArchive(source *os.File, temporaryName, batchID string, beforePublish func(string) (func(), error)) (string, error) {
+	if !validManifestOwner(batchID) {
+		return "", ErrOutputUnavailable
 	}
 	for attempt := range 100 {
-		name := "videocutlist-clips-" + token + ".zip"
+		name := "videocutlist-clips-" + batchID + ".zip"
 		if attempt > 0 {
-			name = fmt.Sprintf("videocutlist-clips-%s-%d.zip", token, attempt)
+			name = fmt.Sprintf("videocutlist-clips-%s-%d.zip", batchID, attempt)
 		}
-		path := filepath.Join(archiveRoot, name)
-		if _, err := root.Lstat(name); err == nil {
+		if _, err := p.root.Lstat(name); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", "", ErrOutputUnavailable
+			return "", ErrOutputUnavailable
 		}
-		var cleanup func()
-		if beforePublish != nil {
-			var err error
-			cleanup, err = beforePublish(name, path)
-			if err != nil {
-				return "", "", err
-			}
+		cleanup, err := beforePublish(name)
+		if err != nil {
+			return "", err
 		}
-		if err := PublishOpenedNoReplace(directory, directory, filepath.Base(temporaryPath), name); err == nil {
-			return name, path, nil
-		} else if !errors.Is(err, os.ErrExist) {
-			if cleanup != nil {
-				cleanup()
-			}
-			return "", "", ErrOutputUnavailable
+		err = p.publishFrom(source, temporaryName, name)
+		if err == nil {
+			return name, nil
 		}
-		if cleanup != nil {
-			cleanup()
+		cleanup()
+		if !errors.Is(err, os.ErrExist) {
+			return "", ErrOutputUnavailable
 		}
 	}
-	return "", "", ErrOutputUnavailable
+	return "", ErrOutputUnavailable
 }
 
 func uniqueBatchArchiveName(name string, used map[string]int) string {
@@ -387,16 +374,4 @@ func uniqueBatchArchiveName(name string, used map[string]int) string {
 			return candidate
 		}
 	}
-}
-
-func validBatchArchiveToken(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
-			return false
-		}
-	}
-	return true
 }

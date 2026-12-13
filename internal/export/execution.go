@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"videocutlist/internal/exportpolicy"
 	jobs "videocutlist/internal/jobs"
 	jobqueue "videocutlist/internal/jobs/model"
 	librarymedia "videocutlist/internal/library/media"
@@ -172,46 +173,25 @@ func (e Executor) Download(ctx context.Context, jobID string, position int) (io.
 	if !ok || position < 0 || position >= len(names) {
 		return nil, "", jobqueue.ErrJobNotFound
 	}
-	artifacts := make([]Artifact, len(names))
-	for i, name := range names {
-		artifacts[i] = Artifact{Path: filepath.Join(destination.Root, name), Name: name, Kind: result.DestinationKind, Expires: result.RetainUntil}
+	now := time.Now().UTC()
+	if !result.RetainUntil.After(now) {
+		return nil, "", ErrOutputUnavailable
 	}
-	e.Service.Artifacts.Put(jobID, artifacts)
-	file, artifact, err := e.Service.Artifacts.Open(jobID, position, time.Now().UTC())
+	if file, artifact, err := e.Service.Artifacts.Open(jobID, position, now); err == nil {
+		return file, artifact.Name, nil
+	}
+	// A persisted result can still be read without granting cleanup ownership.
+	name := names[position]
+	file, err := openDownloadArtifact(Artifact{Path: filepath.Join(destination.Root, name)})
 	if err != nil {
 		return nil, "", err
 	}
-	return file, artifact.Name, nil
+	return file, name, nil
 }
 
 func resultOutputNames(result Result) ([]string, bool) {
-	if result.OutputName != "" {
-		if len(result.OutputNames) != 0 || !safeArtifactName(result.OutputName) {
-			return nil, false
-		}
-		return []string{result.OutputName}, true
-	}
-	if len(result.OutputNames) == 0 || len(result.OutputNames) > MaxExportOutputs {
-		return nil, false
-	}
-	for _, name := range result.OutputNames {
-		if !safeArtifactName(name) {
-			return nil, false
-		}
-	}
-	return result.OutputNames, true
-}
-
-func safeArtifactName(name string) bool {
-	if name == "" || name == "." || name == ".." || len(name) > 255 || filepath.Base(name) != name {
-		return false
-	}
-	for _, r := range name {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '-' && r != '_' {
-			return false
-		}
-	}
-	return true
+	names, _ := exportpolicy.ResultOutputs(result.Container, result.OutputName, result.OutputNames)
+	return names, names != nil
 }
 
 func (e Executor) RunSnapshot(ctx context.Context, id string, snapshot ExportSnapshot) (resultJSON string, err error) {

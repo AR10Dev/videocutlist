@@ -249,31 +249,25 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			}
 		}()
 	}
-	temporaryOutput, temporaryName, err := prepared.createTemp(".videocutlist-export-", "."+policy.Extension)
+	workRoot, workDirectory, workDirName, err := prepared.createScratch(s.Artifacts)
+	if err != nil {
+		return Result{}, err
+	}
+	defer prepared.removeAll(workDirName)
+	defer func() { _ = workRoot.Close() }()
+	defer func() { _ = workDirectory.Close() }()
+
+	temporaryName := "merged." + policy.Extension
+	temporaryOutput, err := workRoot.OpenFile(temporaryName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return Result{}, fmt.Errorf("create export temporary file: %w", err)
 	}
 	temporaryOutputClosed := false
-	defer prepared.remove(temporaryName)
 	defer func() {
 		if !temporaryOutputClosed {
 
 			_ = temporaryOutput.Close()
 		}
-	}()
-
-	workRoot, workDirectory, workDirName, err := prepared.createTempDir(".videocutlist-segments-")
-	if err != nil {
-		return Result{}, err
-	}
-	defer prepared.removeAll(workDirName)
-	defer func() {
-
-		_ = workRoot.Close()
-	}()
-	defer func() {
-
-		_ = workDirectory.Close()
 	}()
 
 	segmentFiles := make([]string, len(segments))
@@ -300,52 +294,26 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	appliedStrategies := segmentStrategies(request.CutStrategy, segments, keyframes)
 	if request.Mode == "separate" {
 		result := newResult(request.Container, destination, s, appliedStrategies)
-		result.OutputNames = make([]string, 0, len(segmentFiles))
 		result.OutputFailures = segmentFailures
-		publishedOwners := make([]manifestOutput, 0, len(segmentFiles))
-		committed := false
-		separateNames := make([]string, len(segmentFiles))
-		separateOwners := make([]manifestOutput, len(segmentFiles))
-		reservedNames := make(map[string]bool, len(segmentFiles))
-		for i := range separateNames {
-			if segmentFiles[i] == "" {
-				continue
-			}
-			separateNames[i], err = prepared.outputFileName(request, sourceName, i, now(s))
-			if err != nil {
-				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_name_failed", Message: safeFailureMessage(err)})
-				continue
-			}
-			base := separateNames[i]
-			for suffix := 1; reservedNames[separateNames[i]]; suffix++ {
-				extension := filepath.Ext(base)
-				separateNames[i] = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(base, extension), suffix, extension)
-			}
-			if err := validateAllocatedFilename(separateNames[i]); err != nil {
-				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_name_failed", Message: safeFailureMessage(err)})
-				separateNames[i] = ""
-				continue
-			}
-			reservedNames[separateNames[i]] = true
-			info, statErr := workRoot.Stat(segmentFiles[i])
-			if statErr != nil {
-				return Result{}, statErr
-			}
-			device, inode, ok := manifestFileIdentity(info)
-			if !ok {
-				return Result{}, errors.New("cannot establish temporary output ownership")
-			}
-			separateOwners[i] = manifestOutput{Name: separateNames[i], Device: device, Inode: inode}
-		}
-		defer func() {
-			if !committed {
-				for _, owner := range publishedOwners {
-					prepared.removeOwned(owner)
+		applyResultMetadata(&result, request.CutStrategy, segments, keyframes, hybridInterior)
+		owners := make([]manifestOutput, len(segmentFiles))
+		sizes := make([]int64, len(segmentFiles))
+		reserved := make(map[string]bool, len(segmentFiles))
+		allocateName := func(segment int) (string, error) {
+			for range 100 {
+				name, err := prepared.outputFileName(request, sourceName, segment, now(s))
+				if err != nil {
+					return "", err
+				}
+				if !reserved[name] {
+					reserved[name] = true
+					return name, nil
 				}
 			}
-		}()
+			return "", errors.New("could not allocate distinct export name")
+		}
 		for i, segmentFile := range segmentFiles {
-			if segmentFile == "" || separateNames[i] == "" {
+			if segmentFile == "" {
 				continue
 			}
 			tempFile, openErr := workRoot.Open(segmentFile)
@@ -378,70 +346,88 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			if !identityOK {
 				return Result{}, errors.New("cannot establish temporary output ownership")
 			}
-			name := separateNames[i]
-			for attempt := 0; ; attempt++ {
-				if s.Artifacts != nil && request.JobID != "" {
-					separateNames[i] = name
-					separateOwners[i] = manifestOutput{Name: name, Device: device, Inode: inode}
-					pendingNames := make([]string, 0, len(separateNames))
-					pendingOwners := make([]manifestOutput, 0, len(separateOwners))
-					for position, plannedName := range separateNames {
-						if plannedName != "" {
-							pendingNames = append(pendingNames, plannedName)
-							pendingOwners = append(pendingOwners, separateOwners[position])
-						}
-					}
-					manifestPath, err = writeManifestAtWithOwners(prepared.root, outputDir, request.JobID, destination.Kind, destination.ID, pendingNames, pendingOwners, result.RetainUntil, request.Container)
-					if err != nil {
-						return Result{}, err
-					}
-					s.Artifacts.RegisterManifest(request.JobID, manifestPath)
-				}
-				err = prepared.publishFrom(workDirectory, segmentFile, name)
-				if err == nil {
-					break
-				}
-				if !errors.Is(err, fs.ErrExist) || attempt == 99 {
-					if ctx.Err() != nil {
-						return Result{}, fmt.Errorf("publish export: %w", err)
-					}
-					result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_publish_failed", Message: safeFailureMessage(err)})
-					name = ""
-					break
-				}
-				name, err = prepared.outputFileName(request, sourceName, i, now(s))
-				if err != nil {
-					result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_name_failed", Message: safeFailureMessage(err)})
-					name = ""
-					break
-				}
-			}
-			if name == "" {
+			name, err := allocateName(i)
+			if err != nil {
+				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_name_failed", Message: safeFailureMessage(err)})
 				continue
 			}
-			publishedOwners = append(publishedOwners, manifestOutput{Name: name, Device: device, Inode: inode})
-			info, err := prepared.root.Lstat(name)
-			if err != nil {
-				return Result{}, err
-			}
-			if !info.Mode().IsRegular() || !os.SameFile(currentInfo, info) {
-				return Result{}, errors.New("published output changed")
-			}
-			result.OutputNames = append(result.OutputNames, name)
-			result.AppliedStrategies[i].OutputName = name
-			result.SizeBytes += info.Size()
+			owners[i] = manifestOutput{Name: name, Device: device, Inode: inode}
+			sizes[i] = currentInfo.Size()
 		}
-		applyResultMetadata(&result, request.CutStrategy, segments, keyframes, hybridInterior)
-		if len(result.OutputNames) == 0 {
-			return Result{}, errors.New("all separate outputs failed")
+		// Write the exact planned result before publishing. Recovery accepts it only if all owners match.
+		saveResult := func() error {
+			result.OutputNames = result.OutputNames[:0]
+			result.SizeBytes = 0
+			entries := make([]manifestOutput, 0, len(owners))
+			for i, owner := range owners {
+				result.AppliedStrategies[i].OutputName = owner.Name
+				if owner.Name != "" {
+					entries = append(entries, owner)
+					result.OutputNames = append(result.OutputNames, owner.Name)
+					result.SizeBytes += sizes[i]
+				}
+			}
+			if len(entries) == 0 {
+				return errors.New("all separate outputs failed")
+			}
+			if s.Artifacts != nil && request.JobID != "" {
+				manifest := s.Artifacts.newManifest(request.JobID, destination.Kind, destination.ID, result.OutputNames, entries, result.RetainUntil, request.Container)
+				manifest.Result = &result
+				path, err := prepared.writeManifest(workDirName, manifest)
+				if err != nil {
+					return err
+				}
+				s.Artifacts.RegisterManifest(request.JobID, path)
+			}
+			return nil
+		}
+		if err := saveResult(); err != nil {
+			return Result{}, err
+		}
+		published := make([]manifestOutput, 0, len(result.OutputNames))
+		defer func() {
+			if !manifestPublished {
+				for _, owner := range published {
+					prepared.removeOwned(owner)
+				}
+			}
+		}()
+		for i, owner := range owners {
+			if owner.Name == "" {
+				continue
+			}
+			for attempt := 0; ; attempt++ {
+				err := prepared.publishFrom(workDirectory, segmentFiles[i], owner.Name)
+				if err == nil {
+					published = append(published, owner)
+					info, err := prepared.root.Lstat(owner.Name)
+					if err != nil || !owner.matches(info) || info.Size() != sizes[i] {
+						return Result{}, errors.New("published output changed")
+					}
+					break
+				}
+				if ctx.Err() != nil {
+					return Result{}, fmt.Errorf("publish export: %w", err)
+				}
+				code := "output_publish_failed"
+				owner.Name = ""
+				if errors.Is(err, fs.ErrExist) && attempt < 99 {
+					owner.Name, err = allocateName(i)
+					code = "output_name_failed"
+				}
+				owners[i] = owner
+				if owner.Name == "" {
+					result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: code, Message: safeFailureMessage(err)})
+				}
+				if err := saveResult(); err != nil {
+					return Result{}, err
+				}
+				if owner.Name == "" {
+					break
+				}
+			}
 		}
 		if s.Artifacts != nil && request.JobID != "" {
-			manifestNames := result.OutputNames
-			manifestPath, err = writeManifestAtWithOwners(prepared.root, outputDir, request.JobID, destination.Kind, destination.ID, manifestNames, publishedOwners, result.RetainUntil, request.Container)
-			if err != nil {
-				return Result{}, err
-			}
-			s.Artifacts.RegisterManifest(request.JobID, manifestPath)
 			values := make([]Artifact, len(result.OutputNames))
 			for i, name := range result.OutputNames {
 				values[i] = Artifact{Path: filepath.Join(outputDir, name), Name: name, Kind: destination.Kind, Expires: result.RetainUntil}
@@ -449,7 +435,6 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			s.Artifacts.Put(request.JobID, values)
 		}
 		manifestPublished = true
-		committed = true
 		return result, nil
 	}
 	if len(segmentFiles) == 1 {
@@ -490,18 +475,22 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		return Result{}, err
 	}
 	temporaryOutputClosed = true
-	finalPath := filepath.Join(outputDir, outputName)
+	result := newResult(request.Container, destination, s, appliedStrategies)
+	result.SizeBytes = temporaryInfo.Size()
+	applyResultMetadata(&result, request.CutStrategy, segments, keyframes, hybridInterior)
 	for attempt := 0; ; attempt++ {
+		result.OutputName = outputName
 		mergeOwner = manifestOutput{Name: outputName, Device: device, Inode: inode}
 		if s.Artifacts != nil && request.JobID != "" {
-			owners := []manifestOutput{{Name: outputName, Device: device, Inode: inode}}
-			manifestPath, err = writeManifestAtWithOwners(prepared.root, outputDir, request.JobID, destination.Kind, destination.ID, []string{outputName}, owners, now(s).Add(destinationRetention(destination, s)), request.Container)
+			manifest := s.Artifacts.newManifest(request.JobID, destination.Kind, destination.ID, []string{outputName}, []manifestOutput{mergeOwner}, result.RetainUntil, request.Container)
+			manifest.Result = &result
+			manifestPath, err = prepared.writeManifest(workDirName, manifest)
 			if err != nil {
 				return Result{}, err
 			}
 			s.Artifacts.RegisterManifest(request.JobID, manifestPath)
 		}
-		err = prepared.publish(temporaryName, outputName)
+		err = prepared.publishFrom(workDirectory, temporaryName, outputName)
 		if err == nil {
 			mergePublished = true
 			break
@@ -513,7 +502,6 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		if err != nil {
 			return Result{}, err
 		}
-		finalPath = filepath.Join(outputDir, outputName)
 	}
 	info, err := prepared.root.Lstat(outputName)
 	if err != nil {
@@ -522,12 +510,8 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	if !info.Mode().IsRegular() || !os.SameFile(temporaryInfo, info) {
 		return Result{}, errors.New("published output changed")
 	}
-	result := newResult(request.Container, destination, s, appliedStrategies)
-	result.OutputName = outputName
-	result.SizeBytes = info.Size()
-	applyResultMetadata(&result, request.CutStrategy, segments, keyframes, hybridInterior)
 	if s.Artifacts != nil {
-		s.Artifacts.Put(request.JobID, []Artifact{{Path: finalPath, Name: outputName, Kind: destination.Kind, Expires: result.RetainUntil}})
+		s.Artifacts.Put(request.JobID, []Artifact{{Path: filepath.Join(outputDir, outputName), Name: outputName, Kind: destination.Kind, Expires: result.RetainUntil}})
 	}
 	manifestPublished = true
 	mergeCommitted = true
