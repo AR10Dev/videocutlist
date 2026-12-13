@@ -472,7 +472,7 @@
     border: 1px solid var(--panel-border);
     border-radius: 4px;
     user-select: none;
-    touch-action: none;
+    touch-action: pan-y pinch-zoom;
   }
   .timeline-playhead-input {
     position: absolute;
@@ -558,9 +558,7 @@
   .timeline-segment {
     width: auto;
     margin-left: 0;
-    display: flex;
     container-type: inline-size;
-    align-items: flex-start;
     overflow: hidden;
     background: var(--color-secondary);
     opacity: 0.38;
@@ -596,10 +594,17 @@
     outline: 2px solid var(--color-primary-content);
     outline-offset: -2px;
   }
-  .timeline-segment:focus-visible,
+  .timeline-segment:has(.timeline-segment-select:focus-visible),
   .cut-handle:focus-visible {
     outline: 2px solid var(--color-warning);
-    outline-offset: 2px;
+    outline-offset: -2px;
+  }
+  .timeline-segment-select {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    align-items: flex-start;
+    cursor: grab;
   }
   .timeline-segment-label {
     min-width: 0;
@@ -650,22 +655,9 @@
   .cut-handle {
     position: absolute;
     inset-block: 0;
-    width: 12px;
+    width: min(24px, 50%);
     background: inherit;
     cursor: ew-resize;
-  }
-  .cut-handle::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    width: min(24px, 50cqw);
-    background: transparent;
-  }
-  .cut-handle-start::before {
-    left: 0;
-  }
-  .cut-handle-end::before {
-    right: 0;
   }
   .cut-handle-start {
     left: 0;

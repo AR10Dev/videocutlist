@@ -135,6 +135,69 @@ test("each timecode field keeps its own validation message", async ({ page }) =>
   await expect(page.locator(".cut-summary")).toHaveText("1 cut · 00:01.500");
 });
 
+test("a timeline drag ignores other pointers and rolls back if capture is lost", async ({
+  page,
+}) => {
+  await openMedia(page);
+  await setRange(page, 5000, 20000);
+  const timeline = page.locator(".timeline-visual");
+  const playhead = page.getByRole("slider", { name: "Timeline playhead" });
+  const bounds = (await timeline.boundingBox())!;
+  const width = bounds.width;
+  const y = bounds.y + bounds.height / 2;
+  const seekX = bounds.x + width * 0.75;
+  const initial = await playhead.inputValue();
+  await page.mouse.click(seekX, y, { button: "right" });
+  await expect(playhead).toHaveValue(initial);
+  await page.mouse.click(seekX, y);
+  await expect(playhead).not.toHaveValue(initial);
+
+  const end = page.getByRole("slider", { name: "Resize cut 1 end" });
+  const endBox = (await end.boundingBox())!;
+  const x = endBox.x + endBox.width / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - bounds.height);
+  await expect(end).toHaveAttribute("aria-valuenow", "20000");
+  await page.mouse.move(x + width * 0.1, y - bounds.height);
+  await expect(end).not.toHaveAttribute("aria-valuenow", "20000");
+  const preview = (await end.getAttribute("aria-valuenow"))!;
+  await timeline.dispatchEvent("pointermove", {
+    pointerId: 99,
+    pointerType: "touch",
+    clientX: x,
+    bubbles: true,
+  });
+  await timeline.dispatchEvent("pointerup", { pointerId: 99, pointerType: "touch", bubbles: true });
+  await expect(end).toHaveAttribute("aria-valuenow", preview);
+  await page.mouse.move(x + width * 0.15, y);
+  await expect(end).not.toHaveAttribute("aria-valuenow", preview);
+
+  await timeline.evaluate((element: HTMLDivElement) => {
+    element.addEventListener(
+      "pointermove",
+      (event) => element.releasePointerCapture(event.pointerId),
+      { once: true },
+    );
+  });
+  await page.mouse.move(x + width * 0.16, y);
+  await page.mouse.move(x + width * 0.17, y);
+  await expect(end).toHaveAttribute("aria-valuenow", "20000");
+  await page.mouse.up();
+  await expect(end).toHaveAttribute("aria-valuenow", "20000");
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 0.1, y);
+  await expect(end).not.toHaveAttribute("aria-valuenow", "20000");
+  const committed = (await end.getAttribute("aria-valuenow"))!;
+  await page.mouse.up();
+  await expect(end).toHaveAttribute("aria-valuenow", committed);
+  await page.getByRole("heading", { name: "Timeline" }).focus();
+  await page.keyboard.press("Control+z");
+  await expect(end).toHaveAttribute("aria-valuenow", "20000");
+});
+
 test("adds, selects, splits, and safely removes cuts with the redesigned controls", async ({
   page,
 }) => {

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { animate } from "motion";
 import { viewportScale } from "../preview/assets";
 import { formatTime } from "../preview/model";
@@ -11,6 +11,22 @@ import {
 } from "./timeline";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { TimelineCanvas } from "./TimelineCanvas";
+import { segmentBoundaryLimits } from "./segmentEditing";
+
+function boundaryKeyValue(key: string, value: number, [min, max]: readonly [number, number]) {
+  switch (key) {
+    case "ArrowLeft":
+    case "ArrowDown":
+      return Math.max(min, value - timelineNudgeMs);
+    case "ArrowRight":
+    case "ArrowUp":
+      return Math.min(max, value + timelineNudgeMs);
+    case "Home":
+      return min;
+    case "End":
+      return max;
+  }
+}
 
 type DragTarget =
   | { kind: "playhead" | "draft-in" | "draft-out" }
@@ -25,7 +41,7 @@ const segmentTone = (segment: { id?: string }) => {
 
 export function Timeline() {
   const workspace = useWorkspace();
-  const [dragTarget, setDragTarget] = createSignal<DragTarget>();
+  let drag: { pointerId: number; lastX: number; target: DragTarget } | undefined;
   const [hoverMs, setHoverMs] = createSignal<number>();
   const zoom = () => workspace.editor.present().zoom;
   const [measuredWindow, setMeasuredWindow] = createSignal<{ startMs: number; endMs: number }>();
@@ -59,7 +75,7 @@ export function Timeline() {
     )
       workspace.setVisibleTimelineRange(next);
   };
-  const positionFromPointer = (clientX: number, target: DragTarget = { kind: "playhead" }) => {
+  const positionFromPointer = (clientX: number, target: DragTarget) => {
     const value = pointerTime(clientX);
     setHoverMs(value);
     if (target.kind === "playhead") workspace.editor.updateTimeline({ playheadMs: value });
@@ -80,41 +96,34 @@ export function Timeline() {
     else if (target.kind === "segment-body")
       workspace.editor.previewSegment(target.index, { startMs: value - target.offsetMs });
   };
-  const beginDrag = (target: DragTarget, event: PointerEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    workspace.editor.beginDrag();
-    setDragTarget(target);
-    if (target.kind !== "playhead") workspace.preview.pausePlayback();
-    try {
-      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    } catch {}
+  const scaleTimeline = (scaleY: number) => {
     if (timeline && !globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches)
-      animate(timeline, { scaleY: 0.985 }, { duration: 0.1 });
+      animate(timeline, { scaleY }, { duration: 0.1 });
   };
-  const beginMouseDrag = (target: DragTarget, event: MouseEvent) => {
-    event.preventDefault();
+  const beginDrag = (target: DragTarget, event: PointerEvent) => {
     event.stopPropagation();
+    if (drag || !event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    if (target.kind === "segment-body") workspace.editor.setActiveSegmentIndex(target.index);
     workspace.editor.beginDrag();
-    setDragTarget(target);
-    if (target.kind !== "playhead") workspace.preview.pausePlayback();
+    drag = { pointerId: event.pointerId, lastX: event.clientX, target };
+    try {
+      timeline?.setPointerCapture(event.pointerId);
+    } catch {
+      // Window listeners still track the pointer if the browser rejects capture.
+    }
+    if (target.kind === "playhead") positionFromPointer(event.clientX, target);
+    else workspace.preview.pausePlayback();
+    scaleTimeline(0.985);
   };
-  const finishDrag = () => {
-    const target = dragTarget();
-    setDragTarget();
-    if (target)
-      workspace.editor.commitDrag(
-        target.kind === "playhead" || target.kind === "draft-in" || target.kind === "draft-out"
-          ? target.kind
-          : "segment",
-      );
-    if (timeline) animate(timeline, { scaleY: 1 }, { duration: 0.1 });
-  };
-  const cancelDrag = () => {
-    if (!dragTarget()) return;
-    setDragTarget();
-    workspace.editor.cancelDrag();
-    if (timeline) animate(timeline, { scaleY: 1 }, { duration: 0.1 });
+  const endDrag = (commit: boolean) => {
+    if (!drag) return;
+    const { pointerId, target } = drag;
+    drag = undefined;
+    if (timeline?.hasPointerCapture(pointerId)) timeline.releasePointerCapture(pointerId);
+    if (commit) workspace.editor.commitDrag("index" in target ? "segment" : target.kind);
+    else workspace.editor.cancelDrag();
+    scaleTimeline(1);
   };
   const fitSelection = () => {
     const segment = workspace.editor.activeSegment();
@@ -168,31 +177,40 @@ export function Timeline() {
       return () => cancelAnimationFrame(frame);
     },
   );
-  const handlePointerMove = (event: PointerEvent | MouseEvent) => {
-    const target = dragTarget();
-    if (target) positionFromPointer(event.clientX, target);
+  const handlePointerMove = (event: PointerEvent) => {
+    if (!drag || event.pointerId !== drag.pointerId || event.clientX === drag.lastX) return;
+    drag.lastX = event.clientX;
+    positionFromPointer(event.clientX, drag.target);
   };
+  const handlePointerUp = (event: PointerEvent) => {
+    if (event.pointerId === drag?.pointerId) endDrag(true);
+  };
+  const handlePointerCancel = (event: PointerEvent) => {
+    if (event.pointerId === drag?.pointerId) endDrag(false);
+  };
+  const handleWindowBlur = () => endDrag(false);
   const handleKeyDown = (event: KeyboardEvent) => {
     const target = event.target;
     const isEditable =
       target instanceof HTMLElement &&
       target.closest("input, textarea, select, [contenteditable='true']");
-    if (event.key !== "Escape" || !dragTarget() || isEditable) return;
+    if (event.key !== "Escape" || !drag || isEditable || event.isComposing || event.keyCode === 229)
+      return;
     event.preventDefault();
     event.stopPropagation();
-    cancelDrag();
+    endDrag(false);
   };
   globalThis.addEventListener("pointermove", handlePointerMove);
-  globalThis.addEventListener("pointerup", finishDrag);
-  globalThis.addEventListener("mousemove", handlePointerMove);
-  globalThis.addEventListener("mouseup", finishDrag);
+  globalThis.addEventListener("pointerup", handlePointerUp);
+  globalThis.addEventListener("pointercancel", handlePointerCancel);
+  globalThis.addEventListener("blur", handleWindowBlur);
   globalThis.addEventListener("keydown", handleKeyDown, true);
   onCleanup(() => {
-    cancelDrag();
+    endDrag(false);
     globalThis.removeEventListener("pointermove", handlePointerMove);
-    globalThis.removeEventListener("pointerup", finishDrag);
-    globalThis.removeEventListener("mousemove", handlePointerMove);
-    globalThis.removeEventListener("mouseup", finishDrag);
+    globalThis.removeEventListener("pointerup", handlePointerUp);
+    globalThis.removeEventListener("pointercancel", handlePointerCancel);
+    globalThis.removeEventListener("blur", handleWindowBlur);
     globalThis.removeEventListener("keydown", handleKeyDown, true);
   });
 
@@ -219,22 +237,12 @@ export function Timeline() {
           ref={(element) => (timeline = element)}
           class="timeline-visual"
           style={{ width: `${viewportScale(zoom()) * 100}%` }}
-          onClick={(event) => {
-            if (!(event.target as HTMLElement).closest(".timeline-overlay, .timeline-segment"))
-              positionFromPointer(event.clientX);
-          }}
-          onPointerDown={(event) => {
-            if (!(event.target as HTMLElement).closest(".timeline-overlay, .timeline-segment"))
-              beginDrag({ kind: "playhead" }, event);
-          }}
+          onPointerDown={(event) => beginDrag({ kind: "playhead" }, event)}
           onPointerMove={(event) => {
-            setHoverMs(pointerTime(event.clientX));
-            const target = dragTarget();
-            if (target) positionFromPointer(event.clientX, target);
+            if (!drag && event.isPrimary) setHoverMs(pointerTime(event.clientX));
           }}
-          onPointerLeave={() => !dragTarget() && setHoverMs()}
-          onPointerUp={finishDrag}
-          onPointerCancel={cancelDrag}
+          onPointerLeave={() => !drag && setHoverMs()}
+          onLostPointerCapture={handlePointerCancel}
         >
           <input
             class="timeline-playhead-input"
@@ -287,16 +295,11 @@ export function Timeline() {
             >
               <span
                 class="timeline-overlay timeline-in"
-                aria-label="In marker"
+                aria-hidden="true"
                 style={{
                   left: `${(workspace.editor.present().inMs! / workspace.editor.duration()) * 100}%`,
                 }}
                 onPointerDown={(event) => beginDrag({ kind: "draft-in" }, event)}
-                onMouseDown={(event) => beginMouseDrag({ kind: "draft-in" }, event)}
-                onPointerMove={(event) =>
-                  dragTarget() && positionFromPointer(event.clientX, dragTarget())
-                }
-                onPointerUp={finishDrag}
               />
             </Show>
             <Show
@@ -306,132 +309,124 @@ export function Timeline() {
             >
               <span
                 class="timeline-overlay timeline-out"
-                aria-label="Out marker"
+                aria-hidden="true"
                 style={{
                   left: `${(workspace.editor.present().outMs! / workspace.editor.duration()) * 100}%`,
                 }}
                 onPointerDown={(event) => beginDrag({ kind: "draft-out" }, event)}
-                onMouseDown={(event) => beginMouseDrag({ kind: "draft-out" }, event)}
-                onPointerMove={(event) =>
-                  dragTarget() && positionFromPointer(event.clientX, dragTarget())
-                }
-                onPointerUp={finishDrag}
               />
             </Show>
-            <For each={workspace.editor.present().segments}>
-              {(segment, index) => (
-                <span
-                  class={`timeline-segment segment-tone-${segmentTone(segment)} ${workspace.editor.activeSegmentIndex() === index() ? "is-active" : ""} ${segmentIncluded(segment) ? "is-included" : "is-excluded"}`}
-                  role="button"
-                  aria-pressed={
-                    workspace.editor.activeSegmentIndex() === index() ? "true" : "false"
-                  }
-                  aria-label={`${segment.label || `Segment ${String(index() + 1).padStart(3, "0")}`} · ${segmentIncluded(segment) ? "included" : "excluded"} · ${workspace.editor.activeSegmentIndex() === index() ? "selected" : "not selected"}`}
-                  aria-keyshortcuts="ArrowLeft ArrowRight"
-                  tabindex={0}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    workspace.editor.setActiveSegmentIndex(index());
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      workspace.editor.setActiveSegmentIndex(index());
-                    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      workspace.editor.setActiveSegmentIndex(index());
-                      workspace.editor.updateSegment(index(), {
-                        startMs:
-                          segment.startMs + (event.key === "ArrowLeft" ? -1 : 1) * timelineNudgeMs,
-                      });
-                    }
-                  }}
-                  onPointerDown={(event) => {
-                    workspace.editor.setActiveSegmentIndex(index());
-                    beginDrag(
-                      {
-                        kind: "segment-body",
-                        index: index(),
-                        offsetMs: pointerTime(event.clientX) - segment.startMs,
-                      },
-                      event,
-                    );
-                  }}
-                  style={{
-                    left: `${(segment.startMs / workspace.editor.duration()) * 100}%`,
-                    width: `${((segment.endMs - segment.startMs) / workspace.editor.duration()) * 100}%`,
-                  }}
-                >
-                  <span class="timeline-segment-label">
-                    {segment.label || `Segment ${String(index() + 1).padStart(3, "0")}`}
-                  </span>
-                  <Show when={workspace.editor.activeSegmentIndex() === index()}>
-                    <span
-                      class="cut-handle cut-handle-start"
-                      role="slider"
-                      tabindex={0}
-                      aria-label={`Resize cut ${index() + 1} start`}
-                      aria-valuemin="0"
-                      aria-valuemax={segment.endMs - 1}
-                      aria-valuenow={segment.startMs}
-                      aria-valuetext={formatTime(segment.startMs, workspace.editor.duration())}
+            <For each={workspace.editor.present().segments} keyed={(segment) => segment.id}>
+              {(segment, index) => {
+                const label = () =>
+                  segment().label || `Segment ${String(index() + 1).padStart(3, "0")}`;
+                const included = () => segmentIncluded(segment());
+                const active = () => workspace.editor.activeSegmentIndex() === index();
+                return (
+                  <div
+                    class={`timeline-segment segment-tone-${segmentTone(segment())} ${active() ? "is-active" : ""} ${included() ? "is-included" : "is-excluded"}`}
+                    style={{
+                      left: `${(segment().startMs / workspace.editor.duration()) * 100}%`,
+                      width: `${((segment().endMs - segment().startMs) / workspace.editor.duration()) * 100}%`,
+                    }}
+                  >
+                    <button
+                      class="timeline-segment-select"
+                      type="button"
+                      aria-pressed={active() ? "true" : "false"}
+                      aria-label={`${label()} · ${included() ? "included" : "excluded"}`}
+                      aria-keyshortcuts="ArrowLeft ArrowRight"
+                      onClick={() => workspace.editor.setActiveSegmentIndex(index())}
                       onKeyDown={(event) => {
                         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                         event.preventDefault();
                         event.stopPropagation();
+                        workspace.editor.setActiveSegmentIndex(index());
                         workspace.editor.updateSegment(index(), {
-                          boundary: "start",
-                          valueMs:
-                            segment.startMs +
+                          startMs:
+                            segment().startMs +
                             (event.key === "ArrowLeft" ? -1 : 1) * timelineNudgeMs,
                         });
                       }}
                       onPointerDown={(event) =>
-                        beginDrag({ kind: "segment-start", index: index() }, event)
+                        beginDrag(
+                          {
+                            kind: "segment-body",
+                            index: index(),
+                            offsetMs: pointerTime(event.clientX) - segment().startMs,
+                          },
+                          event,
+                        )
                       }
-                    />
-                    <span
-                      class="cut-handle cut-handle-end"
-                      role="slider"
-                      tabindex={0}
-                      aria-label={`Resize cut ${index() + 1} end`}
-                      aria-valuemin={segment.startMs + 1}
-                      aria-valuemax={workspace.editor.duration()}
-                      aria-valuenow={segment.endMs}
-                      aria-valuetext={formatTime(segment.endMs, workspace.editor.duration())}
-                      onKeyDown={(event) => {
-                        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        workspace.editor.updateSegment(index(), {
-                          boundary: "end",
-                          valueMs:
-                            segment.endMs + (event.key === "ArrowLeft" ? -1 : 1) * timelineNudgeMs,
-                        });
-                      }}
-                      onPointerDown={(event) =>
-                        beginDrag({ kind: "segment-end", index: index() }, event)
-                      }
-                    />
-                  </Show>
-                </span>
-              )}
+                    >
+                      <span class="timeline-segment-label">{label()}</span>
+                    </button>
+                    <Show when={active()}>
+                      <For each={["start", "end"] as const}>
+                        {(boundary) => {
+                          const value = () =>
+                            boundary === "start" ? segment().startMs : segment().endMs;
+                          const limits = createMemo(() =>
+                            segmentBoundaryLimits(
+                              workspace.editor.present().segments,
+                              segment(),
+                              boundary,
+                              workspace.editor.duration(),
+                            ),
+                          );
+                          return (
+                            <span
+                              class={`cut-handle cut-handle-${boundary}`}
+                              role="slider"
+                              tabindex={0}
+                              aria-label={`Resize cut ${index() + 1} ${boundary}`}
+                              aria-valuemin={limits()[0]}
+                              aria-valuemax={limits()[1]}
+                              aria-valuenow={value()}
+                              aria-valuetext={formatTime(value(), workspace.editor.duration())}
+                              onKeyDown={(event) => {
+                                const next = boundaryKeyValue(event.key, value(), limits());
+                                if (next === undefined) return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                workspace.editor.updateSegment(index(), {
+                                  boundary,
+                                  valueMs: next,
+                                });
+                              }}
+                              onPointerDown={(event) =>
+                                beginDrag(
+                                  {
+                                    kind: boundary === "start" ? "segment-start" : "segment-end",
+                                    index: index(),
+                                  },
+                                  event,
+                                )
+                              }
+                            />
+                          );
+                        }}
+                      </For>
+                    </Show>
+                  </div>
+                );
+              }}
             </For>
             <span
-              class="timeline-overlay timeline-playhead"
+              class="timeline-overlay timeline-playhead pointer-events-none"
               style={{
                 left: `${(workspace.editor.playheadMs() / workspace.editor.duration()) * 100}%`,
               }}
             />
           </div>
           <Show when={hoverMs() !== undefined}>
-            <output
+            <span
               class="timeline-timecode"
+              aria-hidden="true"
               style={{ left: `${(hoverMs()! / workspace.editor.duration()) * 100}%` }}
             >
               {formatTime(hoverMs()!, workspace.editor.duration())}
-            </output>
+            </span>
           </Show>
         </div>
       </div>
