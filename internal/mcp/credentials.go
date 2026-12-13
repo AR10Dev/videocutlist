@@ -278,7 +278,7 @@ func (s *CredentialStore) List(ctx context.Context, cursor string, limit int) ([
 	if err != nil {
 		return nil, nil, err
 	}
-	credentials := make([]Credential, 0, min(len(records), limit))
+	credentials := make([]Credential, 0, len(records))
 	for _, storageRecord := range records {
 		record, err := credentialFromStorageRecord(storageRecord)
 		if err != nil {

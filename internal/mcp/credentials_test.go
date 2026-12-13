@@ -8,6 +8,19 @@ import (
 	store "videocutlist/internal/db"
 )
 
+func TestCredentialPagination(t *testing.T) {
+	f := newRetryFixture(t)
+	f.createOtherCredential()
+	first, next, err := f.credentials.List(t.Context(), "", 1)
+	if err != nil || len(first) != 1 || next == nil || *next != first[0].ID {
+		t.Fatalf("first page: count=%d next=%v err=%v", len(first), next, err)
+	}
+	last, next, err := f.credentials.List(t.Context(), *next, 1)
+	if err != nil || len(last) != 1 || next != nil || last[0].ID <= first[0].ID {
+		t.Fatalf("last page: count=%d next=%v err=%v", len(last), next, err)
+	}
+}
+
 func TestCredentialLifecycle(t *testing.T) {
 	db, err := store.OpenDatabase(t.Context(), filepath.Join(t.TempDir(), "credentials.db"))
 	if err != nil {
