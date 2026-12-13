@@ -1,5 +1,4 @@
-export const workspaceTaskTabs = ["cuts", "detection", "export"] as const;
-export type WorkspaceTask = (typeof workspaceTaskTabs)[number];
+export type WorkspaceTask = "cuts" | "detection" | "export";
 
 export type WorkspacePanelState = {
   activeTask: WorkspaceTask;

@@ -11,7 +11,6 @@ import {
 } from "./panelPreferences";
 import type { WorkspaceTask } from "./panelState";
 
-export { workspaceTaskTabs } from "./panelState";
 export type { WorkspaceTask } from "./panelState";
 export type ResizablePanel = "media" | "segments";
 
