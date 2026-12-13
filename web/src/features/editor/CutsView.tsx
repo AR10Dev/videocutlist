@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { ArrowDown, ArrowUp, Play, Repeat2, Scissors, Trash2 } from "@lucide/solid";
 import { formatTime } from "../preview/model";
 import { segmentIncluded, type Segment } from "../segments/model";
@@ -7,6 +7,7 @@ import { useWorkspace } from "../../app/WorkspaceContext";
 export function CutsView() {
   const workspace = useWorkspace();
   const { boundaryDrafts, boundaryErrors, labelDrafts, labelErrors } = workspace.editor;
+  const [boundaryAnnouncement, setBoundaryAnnouncement] = createSignal("");
   const segmentKey = (id: string | undefined, index: number) => id ?? `index-${index}`;
   const segmentById = createMemo(
     () =>
@@ -30,6 +31,22 @@ export function CutsView() {
   };
   const labelValue = (segment: Segment, index: number) =>
     labelDrafts()[segmentKey(segment.id, index)] ?? segment.label ?? "";
+  const handleBoundaryKey = (
+    event: KeyboardEvent & { currentTarget: HTMLInputElement },
+    commit: () => void,
+    cancel: () => void,
+  ) => {
+    // Safari can report isComposing=false on the key that confirms composition.
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      cancel();
+      event.currentTarget.blur();
+    }
+  };
   return (
     <section class="cuts-panel" aria-labelledby="cuts-tab">
       <header class="task-heading flex items-baseline justify-between gap-2">
@@ -51,6 +68,9 @@ export function CutsView() {
           )}
         </div>
       </header>
+      <p class="sr-only" role="status">
+        {boundaryAnnouncement()}
+      </p>
       <Show
         when={workspace.editor.present().segments.length}
         fallback={
@@ -151,64 +171,61 @@ export function CutsView() {
                             )}
                           </Show>
                         </label>
-                        <div class="cut-boundaries" aria-label={`Bounds for cut ${index() + 1}`}>
-                          <label>
-                            In
-                            <input
-                              class="input input-sm"
-                              aria-label={`Cut ${index() + 1} In`}
-                              aria-invalid={boundaryErrors()[id] ? "true" : "false"}
-                              value={boundaryValue(segment(), index(), "start")}
-                              onInput={(event) =>
-                                workspace.editor.setBoundaryDraft(
-                                  id,
-                                  "start",
-                                  event.currentTarget.value,
-                                )
-                              }
-                              onBlur={() => workspace.editor.confirmBoundary(id, "start")}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter")
-                                  workspace.editor.confirmBoundary(id, "start");
-                                if (event.key === "Escape") {
-                                  workspace.editor.cancelBoundary(id, "start");
-                                  event.currentTarget.blur();
-                                }
-                              }}
-                            />
-                          </label>
-                          <label>
-                            Out
-                            <input
-                              class="input input-sm"
-                              aria-label={`Cut ${index() + 1} Out`}
-                              aria-invalid={boundaryErrors()[id] ? "true" : "false"}
-                              value={boundaryValue(segment(), index(), "end")}
-                              onInput={(event) =>
-                                workspace.editor.setBoundaryDraft(
-                                  id,
-                                  "end",
-                                  event.currentTarget.value,
-                                )
-                              }
-                              onBlur={() => workspace.editor.confirmBoundary(id, "end")}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter")
-                                  workspace.editor.confirmBoundary(id, "end");
-                                if (event.key === "Escape") {
-                                  workspace.editor.cancelBoundary(id, "end");
-                                  event.currentTarget.blur();
-                                }
-                              }}
-                            />
-                          </label>
-                          <Show when={boundaryErrors()[id]}>
-                            {(message) => (
-                              <small class="control-help" role="alert">
-                                {message()}
-                              </small>
-                            )}
-                          </Show>
+                        <div
+                          class="grid grid-cols-2 gap-2"
+                          role="group"
+                          aria-label={`Bounds for cut ${index() + 1}`}
+                        >
+                          <For each={["start", "end"] as const}>
+                            {(boundary) => {
+                              const label = boundary === "start" ? "In" : "Out";
+                              const name = () => `Cut ${index() + 1} ${label}`;
+                              const fieldId = createUniqueId();
+                              const errorId = `${fieldId}-error`;
+                              const error = () => boundaryErrors()[id]?.[boundary];
+                              const commit = () => {
+                                const message = workspace.editor.confirmBoundary(id, boundary);
+                                if (message) setBoundaryAnnouncement(`${name()}: ${message}`);
+                              };
+                              const cancel = () => {
+                                workspace.editor.cancelBoundary(id, boundary);
+                                setBoundaryAnnouncement("");
+                              };
+                              return (
+                                <div class="min-w-0">
+                                  <label for={fieldId}>{label}</label>
+                                  <input
+                                    id={fieldId}
+                                    class={[
+                                      "input input-sm w-full",
+                                      { "input-error": Boolean(error()) },
+                                    ]}
+                                    aria-label={name()}
+                                    aria-invalid={error() ? "true" : "false"}
+                                    aria-describedby={error() ? errorId : undefined}
+                                    value={boundaryValue(segment(), index(), boundary)}
+                                    onInput={(event) => {
+                                      workspace.editor.setBoundaryDraft(
+                                        id,
+                                        boundary,
+                                        event.currentTarget.value,
+                                      );
+                                      setBoundaryAnnouncement("");
+                                    }}
+                                    onBlur={commit}
+                                    onKeyDown={(event) => handleBoundaryKey(event, commit, cancel)}
+                                  />
+                                  <Show when={error()}>
+                                    {(message) => (
+                                      <small id={errorId} class="mt-1 block text-error">
+                                        {message()}
+                                      </small>
+                                    )}
+                                  </Show>
+                                </div>
+                              );
+                            }}
+                          </For>
                         </div>
                         <details class="cut-menu">
                           <summary class="btn btn-ghost btn-sm">Actions</summary>

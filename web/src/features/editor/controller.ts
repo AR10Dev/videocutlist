@@ -65,8 +65,8 @@ export function createEditorController(deps: {
       selectedId: undefined as string | undefined,
       status: "",
       discardedMarks: false,
-      boundaryDrafts: {} as Record<string, Partial<Record<"start" | "end", string>>>,
-      boundaryErrors: {} as Record<string, string>,
+      boundaryDrafts: {},
+      boundaryErrors: {},
       labelDrafts: {} as Record<string, string>,
       labelErrors: {} as Record<string, string>,
     }),
@@ -396,39 +396,30 @@ export function createEditorController(deps: {
   };
   const updateSegmentBoundary = (index: number, boundary: "start" | "end", valueMs: number) => {
     const segment = present().segments[index];
-    if (!segment || !Number.isInteger(valueMs) || valueMs < 0 || valueMs > duration()) {
-      setEditorStatus("In must be before Out and both must be within the video.");
-      return false;
-    }
+    if (!segment || !Number.isInteger(valueMs) || valueMs < 0 || valueMs > duration())
+      return "Enter a timecode within this video.";
     const currentValue = boundary === "start" ? segment.startMs : segment.endMs;
     if (currentValue === valueMs) {
       setEditorStatus("");
-      return true;
+      return;
     }
     const next = present().segments.map((item: Segment, position: number) =>
       position === index
         ? { ...item, [boundary === "start" ? "startMs" : "endMs"]: valueMs }
         : item,
     );
-    if (validateSegments(next, duration())) {
-      setEditorStatus("That boundary would overlap another cut or leave In before Out.");
-      return false;
-    }
+    if (validateSegments(next, duration()))
+      return "Keep In before Out without overlapping another cut.";
     updateTimeline({ segments: next });
-    return true;
   };
   const previewSegment = (index: number, change: SegmentChange) => {
     const { current, next } = calculateSegmentUpdate(index, change);
-    const preview =
-      "boundary" in change
-        ? resizeSegmentInteractive(current, index, change.boundary, change.valueMs, duration())
-        : next;
-    if (preview === current) return;
+    if (next === current) return;
     writeTimeline({
       ...timeline(),
       present: {
         ...present(),
-        segments: normalizeSegments(preview, segmentIdentityScope() ?? "media"),
+        segments: normalizeSegments(next, segmentIdentityScope() ?? "media"),
       },
     });
   };
@@ -473,7 +464,6 @@ export function createEditorController(deps: {
       present,
       updateSegmentBoundary,
       updateSegmentLabel,
-      editorStatus,
       setEditorStatus,
     });
 

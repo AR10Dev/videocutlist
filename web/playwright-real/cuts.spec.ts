@@ -75,6 +75,66 @@ test("typing a cut label keeps its input mounted across edits, selection, and re
   await expect(rows.nth(0)).toContainText("00:00.800");
 });
 
+test("timecode fields wait for IME composition before committing or cancelling", async ({
+  page,
+}) => {
+  await openMedia(page);
+  await setRange(page, 1000, 3000);
+  const summary = page.locator(".cut-summary");
+  const start = page.getByRole("textbox", { name: "Cut 1 In", exact: true });
+  await expect(summary).toHaveText("1 cut · 00:02.000");
+  await start.fill("00:01.500");
+  await start.dispatchEvent("keydown", { key: "Enter", bubbles: true, isComposing: true });
+  await start.dispatchEvent("keydown", { key: "Escape", bubbles: true, isComposing: true });
+  await expect(start).toBeFocused();
+  await expect(start).toHaveValue("00:01.500");
+  await expect(summary).toHaveText("1 cut · 00:02.000");
+  await start.press("Enter");
+  await expect(summary).toHaveText("1 cut · 00:01.500");
+
+  const end = page.getByRole("textbox", { name: "Cut 1 Out", exact: true });
+  await end.fill("00:04.000");
+  await end.dispatchEvent("keydown", { key: "Enter", bubbles: true, keyCode: 229 });
+  await expect(summary).toHaveText("1 cut · 00:01.500");
+  await end.press("Enter");
+  await expect(summary).toHaveText("1 cut · 00:02.500");
+  await end.fill("00:05.000");
+  await end.press("Escape");
+  await expect(end).toHaveValue("00:04.000");
+});
+
+test("each timecode field keeps its own validation message", async ({ page }) => {
+  await openMedia(page);
+  await setRange(page, 1000, 3000);
+  const start = page.getByRole("textbox", { name: "Cut 1 In", exact: true });
+  const end = page.getByRole("textbox", { name: "Cut 1 Out", exact: true });
+  await start.fill("not a timecode");
+  await expect(start).toHaveAttribute("aria-invalid", "false");
+  await start.press("Tab");
+  await expect(start).toHaveAttribute("aria-invalid", "true");
+  await expect(start).toHaveAccessibleDescription("Enter a timecode like 00:01.500.");
+  await expect(page.getByRole("status").filter({ hasText: "Cut 1 In:" })).toHaveText(
+    "Cut 1 In: Enter a timecode like 00:01.500.",
+  );
+  await expect(end).toHaveAttribute("aria-invalid", "false");
+
+  await end.fill("00:00.500");
+  await end.press("Enter");
+  await expect(end).toHaveAccessibleDescription(
+    "Keep In before Out without overlapping another cut.",
+  );
+  await expect(start).toHaveAccessibleDescription("Enter a timecode like 00:01.500.");
+  await end.press("Escape");
+  await expect(end).toHaveValue("00:03.000");
+  await expect(end).not.toHaveAttribute("aria-describedby");
+  await expect(start).toHaveAttribute("aria-invalid", "true");
+
+  await start.fill("00:01.500");
+  await expect(start).toHaveAttribute("aria-invalid", "false");
+  await start.press("Enter");
+  await expect(page.locator(".cut-summary")).toHaveText("1 cut · 00:01.500");
+});
+
 test("adds, selects, splits, and safely removes cuts with the redesigned controls", async ({
   page,
 }) => {
