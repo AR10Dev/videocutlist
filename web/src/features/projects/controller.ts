@@ -1,63 +1,27 @@
 import type * as EffectApiTypes from "../../generated/effect-api";
-import { type Accessor, type Setter } from "solid-js";
-import { useAtomValue } from "@effect/atom-solid";
-import { Cause, Effect, Exit } from "effect";
+import { untrack, type Accessor, type Setter } from "solid-js";
+import { Cause, Effect } from "effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { ApiFailure, apiErrorCode } from "../../api";
+import { readServerAtom, useServerAtom } from "../../app/server";
+import { newProjectId, validProjectId, type ProjectRecovery } from "./lifecycle";
 import {
-  readServerAtom,
-  runServerMutation,
-  useServerAtom,
-  type ServerState,
-} from "../../app/server";
-import {
-  newProjectId,
-  recentProjectsKey,
-  validProjectId,
-  recoverySchema,
-  recoveryKey,
-  rememberedProjectKey,
-  rememberedProjectSchema,
-  recentProjectsSchema,
-  type ProjectRecovery,
-} from "./lifecycle";
-import { restoreProjectItem, serializeProjectItem, type EditableProjectItem } from "./model";
+  copyProjectDocument,
+  restoreProjectItem,
+  type EditableProjectItem,
+  type Media,
+  type Project,
+} from "./model";
 import { validateSegments } from "../segments/model";
+import { createProjectRecovery } from "./recovery";
+import { createProjectSave, type ProjectSaveDeps } from "./save";
 import type { TimelineHistory } from "../editor/timeline";
 import type { AppSettings } from "../settings/model";
 
-type Project = EffectApiTypes.Project;
-type Media = EffectApiTypes.Media;
-export type SaveState = "unsaved" | "saving" | "saved" | "failed";
-
-const copyProjectDocument = (project: Project): Project => ({
-  ...project,
-  items: project.items.map((item) => ({
-    ...item,
-    segments: item.segments.map((segment) => ({ ...segment })),
-    exportOptions: {
-      ...item.exportOptions,
-      streamIndexes: item.exportOptions.streamIndexes
-        ? [...item.exportOptions.streamIndexes]
-        : undefined,
-    },
-  })),
-});
-
-export type ProjectsControllerDeps = {
-  server: ServerState;
+export type ProjectsControllerDeps = ProjectSaveDeps & {
   selected: Accessor<Media | undefined>;
-  projectId: Accessor<string>;
   activeItemId: Accessor<string | undefined>;
-  projectName: Accessor<string>;
-  revision: Accessor<number>;
-  setRevision: Setter<number>;
-  dirty: Accessor<boolean>;
-  setDirty: Setter<boolean>;
-  editorVersion: Accessor<number>;
-  contextKey: Accessor<string>;
   projectItems: Accessor<EditableProjectItem[]>;
   setProjectItems: Setter<EditableProjectItem[]>;
   setSelectedExportItems: Setter<string[]>;
@@ -73,276 +37,21 @@ export type ProjectsControllerDeps = {
   setPreviewCenterMs: (ms: number) => void;
   settings: Accessor<AppSettings>;
   setMuted: Setter<boolean>;
-  editableItems: () => EditableProjectItem[];
   clearDetectionContext: () => void;
   setDiagnostics: () => void;
-  setStatus: Setter<string>;
 };
 
 export function createProjectsController(deps: ProjectsControllerDeps) {
   const { registry, runtime } = deps.server;
   let disposed = false;
-  const conflict = Atom.keepAlive(Atom.make(false));
-  const observedConflict = useAtomValue(() => conflict);
-  const saveConflict = () => {
-    observedConflict();
-    return registry.get(conflict);
-  };
-  const setSaveConflict = (value: boolean) => registry.set(conflict, value);
-  const pendingSave = Atom.keepAlive(Atom.make<"auto" | "explicit" | undefined>(undefined));
-  const recoveryValue = deps.server.persistence.value({
-    key: recoveryKey,
-    schema: recoverySchema,
-    defaultValue: null,
-    removeWhen: (value) => value === null,
-  });
-  const recentValue = deps.server.persistence.value({
-    key: recentProjectsKey,
-    schema: recentProjectsSchema,
-    defaultValue: [],
-  });
-  const rememberedValue = deps.server.persistence.value({
-    key: rememberedProjectKey,
-    schema: rememberedProjectSchema,
-    defaultValue: null,
-    removeWhen: (value) => value === null,
-    legacy: {
-      onDecodeFailure: true,
-      restore: (_store, raw) => Effect.succeed(validProjectId(raw) ? raw : undefined),
-    },
-  });
-  const observedRecovery = useAtomValue(() => recoveryValue.value);
-  const recovery = () => {
-    observedRecovery();
-    return registry.get(recoveryValue.value) ?? undefined;
-  };
-  const observedRestoration = useAtomValue(() => recoveryValue.status);
-  const restoration = () => {
-    observedRestoration();
-    return registry.get(recoveryValue.status);
-  };
-  const observedRecent = useAtomValue(() => recentValue.value);
-  const recent = () => {
-    observedRecent();
-    return registry.get(recentValue.value);
-  };
-  const initialized = Effect.gen(function* () {
-    for (const value of [recoveryValue, recentValue, rememberedValue])
-      yield* AtomRegistry.getResult(registry, value.initialize, { suspendOnWaiting: true });
-  });
-  const rememberCommand = runtime.fn(({ id, label }: { id: string; label: string }) =>
-    initialized.pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          if (disposed || id !== deps.projectId()) return;
-          registry.set(
-            recentValue.value,
-            [
-              { id, label, lastOpened: Date.now() },
-              ...recent().filter((item) => item.id !== id),
-            ].slice(0, 20),
-          );
-          registry.set(rememberedValue.value, id);
-        }),
-      ),
-    ),
-  );
-  const releaseRemember = registry.mount(rememberCommand);
-  const remember = (id: string, label: string) => registry.set(rememberCommand, { id, label });
-  const captureRecovery = () => {
-    if (!deps.dirty()) return;
-    const items = deps.editableItems();
-    if (!items.length) return;
-    const snapshot: ProjectRecovery = {
-      version: 1,
-      projectId: deps.projectId(),
-      revision: deps.revision(),
-      schemaVersion: 2,
-      name: deps.projectName(),
-      items: items.map(serializeProjectItem),
-      savedAt: Date.now(),
-    };
-    registry.set(recoveryValue.value, snapshot);
-  };
-  const clearRecoveryCommand = runtime.fn(
-    (request: { id?: string; captured: typeof recoverySchema.Type; editorVersion: number }) =>
-      initialized.pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            if (disposed || request.editorVersion !== deps.editorVersion()) return;
-            if (
-              request.id &&
-              (recovery()?.projectId !== request.id ||
-                registry.get(recoveryValue.value) !== request.captured)
-            )
-              return;
-            registry.set(recoveryValue.value, null);
-          }),
-        ),
-      ),
-  );
-  const releaseClearRecovery = registry.mount(clearRecoveryCommand);
-  const clearRecovery = (id?: string) =>
-    registry.set(clearRecoveryCommand, {
-      id,
-      captured: registry.get(recoveryValue.value),
-      editorVersion: deps.editorVersion(),
-    });
-  const performSave = Effect.gen(function* () {
-    const snapshot = {
-      project: deps.projectId(),
-      editorVersion: deps.editorVersion(),
-      context: deps.contextKey(),
-      revision: deps.revision(),
-      name: deps.projectName(),
-      items: deps.editableItems(),
-    };
-    if (!validProjectId(snapshot.project))
-      return yield* Effect.fail(new Error("Project ID is invalid."));
-    if (!snapshot.name.trim()) return yield* Effect.fail(new Error("Project name is required."));
-    if (Array.from(snapshot.name).length > 120)
-      return yield* Effect.fail(new Error("Project name must be 120 Unicode characters or fewer."));
-    if (!snapshot.items.length) return yield* Effect.fail(new Error("Add media before saving."));
-    for (const item of snapshot.items) {
-      const error = validateSegments(item.timeline.present.segments, item.media.durationMs);
-      if (error) return yield* Effect.fail(new Error(`${item.media.name}: ${error}`));
-    }
+  const isDisposed = () => disposed;
+  const local = createProjectRecovery(deps, isDisposed);
+  const saves = createProjectSave(deps, local, isDisposed);
 
-    const payload = {
-      revision: snapshot.revision,
-      schemaVersion: 2 as const,
-      name: snapshot.name,
-      items: snapshot.items.map(serializeProjectItem),
-    };
-    const sameContext = () =>
-      !disposed && snapshot.context === deps.contextKey() && snapshot.project === deps.projectId();
-    const mutation = deps.server.generatedApi.mutation("default", "putProject");
-    const result = yield* Effect.exit(
-      runServerMutation(registry, mutation, {
-        params: { projectId: snapshot.project },
-        payload,
-      }),
-    );
-    if (!sameContext()) return;
-    if (Exit.isFailure(result)) {
-      if (Cause.hasInterrupts(result.cause)) return yield* Effect.interrupt;
-      const failure = Cause.squash(result.cause);
-      if (apiErrorCode(failure) === "revision_conflict") {
-        registry.set(pendingSave, undefined);
-        setSaveConflict(true);
-        return yield* Effect.fail(
-          new Error(
-            "Project changed on another client. Reload it or save local work as a new project.",
-          ),
-        );
-      }
-      return yield* Effect.fail(
-        new Error(
-          failure instanceof ApiFailure
-            ? failure.code === "invalid_project"
-              ? failure.message
-              : `Project save failed (${failure.status}). Retry when ready.`
-            : "Project save failed. Retry when ready.",
-        ),
-      );
-    }
-    const project = copyProjectDocument(result.value);
-    Atom.batch(() => {
-      deps.setRevision(project.revision);
-      setSaveConflict(false);
-      if (snapshot.editorVersion === deps.editorVersion()) {
-        deps.setDirty(false);
-        clearRecovery(snapshot.project);
-        remember(project.id, project.name);
-        deps.setStatus(`Project saved (revision ${project.revision}).`);
-      } else {
-        deps.setDirty(true);
-        captureRecovery();
-        registry.update(pendingSave, (kind) => kind ?? "auto");
-
-        registry.set(autosaveCommand, Atom.Interrupt);
-        deps.setStatus("Project saved; newer edits remain unsaved.");
-      }
-    });
-    return project;
-  });
-
-  const saveCommand = runtime.fn(() =>
-    Effect.gen(function* () {
-      yield* Effect.yieldNow;
-      let latest: Project | undefined;
-      while (registry.get(pendingSave) && !disposed) {
-        registry.set(pendingSave, undefined);
-        latest = yield* performSave;
-      }
-      return latest;
-    }).pipe(
-      Effect.tapError((error) => Effect.sync(() => deps.setStatus(error.message))),
-      Effect.ensuring(Effect.sync(() => registry.set(pendingSave, undefined))),
-    ),
-  );
-  const requestSave = (kind: "auto" | "explicit"): Effect.Effect<Project | undefined, Error> =>
-    Effect.suspend(() => {
-      if (disposed || (kind === "auto" && saveConflict())) return Effect.succeed(undefined);
-      registry.update(pendingSave, (pending) =>
-        kind === "explicit" ? "explicit" : (pending ?? "auto"),
-      );
-      if (!registry.get(saveCommand).waiting) registry.set(saveCommand, undefined);
-      return AtomRegistry.getResult(registry, saveCommand, { suspendOnWaiting: true });
-    });
-  const autosaveCommand = runtime.fn(() =>
-    Effect.sleep(750).pipe(Effect.flatMap(() => requestSave("auto"))),
-  );
-  const releaseSave = registry.mount(saveCommand);
-  const releaseAutosave = registry.mount(autosaveCommand);
-  const observedSave = useServerAtom(() => saveCommand);
-  const saveResult = () => {
-    observedSave.result();
-    return registry.get(saveCommand);
-  };
-  const saveError = () => {
-    const result = saveResult();
-    if (result.waiting || !AsyncResult.isFailure(result) || Cause.hasInterrupts(result.cause))
-      return "";
-    const failure = Cause.squash(result.cause);
-    return failure instanceof Error ? failure.message : "Project save failed. Retry when ready.";
-  };
-  const saveState = (): SaveState =>
-    saveResult().waiting
-      ? "saving"
-      : saveError()
-        ? "failed"
-        : deps.revision() > 0 && !deps.dirty()
-          ? "saved"
-          : "unsaved";
-  const cancelAutosave = () => {
-    registry.set(autosaveCommand, Atom.Interrupt);
-    registry.set(saveCommand, Atom.Interrupt);
-    registry.set(pendingSave, undefined);
-  };
-  const scheduleAutosave = () => {
-    if (disposed) return;
-    captureRecovery();
-    if (saveConflict()) return;
-    if (!registry.get(saveCommand).waiting) registry.set(saveCommand, Atom.Reset);
-    registry.set(autosaveCommand, undefined);
-  };
-  const saveProjectEffect = () =>
-    Effect.suspend(() => {
-      if (disposed) return Effect.succeed(undefined);
-      registry.set(autosaveCommand, Atom.Interrupt);
-      captureRecovery();
-      return requestSave("explicit");
-    });
-  const explicitSaveCommand = runtime.fn(() => saveProjectEffect());
-  const releaseExplicitSave = registry.mount(explicitSaveCommand);
-  const saveProject = () => registry.set(explicitSaveCommand, undefined);
-  const retrySave = () => {
-    if (!saveConflict()) saveProject();
-  };
   type LoadRequest = {
     id: string;
     imported?: Project;
+    recovery?: ProjectRecovery;
     editorVersion: number;
     project: string;
     context: string;
@@ -357,7 +66,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
 
   const performLoad = (request: LoadRequest) =>
     Effect.gen(function* () {
-      cancelAutosave();
+      saves.cancelAutosave();
       yield* Effect.yieldNow;
       const { id, imported } = request;
       let loadedProject: Project;
@@ -382,10 +91,11 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
           }),
         { concurrency: "unbounded" },
       );
-      if (!isCurrentLoad(request)) return "stale" as const;
-      if (!restored.length) return yield* Effect.fail(new Error("Project has no media."));
+      if (!isCurrentLoad(request) || (request.recovery && local.recovery() !== request.recovery))
+        return "stale" as const;
+      const [first] = restored;
+      if (!first) return yield* Effect.fail(new Error("Project has no media."));
       Atom.batch(() => {
-        const first = restored[0];
         deps.clearDetectionContext();
         deps.setDiagnostics();
         deps.replaceContext({
@@ -407,11 +117,16 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
         deps.setSelectedExportItems(exportableItems.length ? exportableItems : [first.id]);
         deps.replaceTimeline(first.timeline);
         deps.setPreviewCenterMs(first.timeline.present.playheadMs);
-        setSaveConflict(false);
+        saves.resetConflict();
         deps.setMuted(first.muted);
         if (!imported) {
-          remember(project.id, project.name);
-        } else captureRecovery();
+          local.remember(project.id, project.name);
+        } else if (request.recovery) {
+          // Keep the existing draft until this tab edits or saves the recovered work.
+          local.markRecovered();
+        } else {
+          local.captureRecovery();
+        }
         deps.setStatus(
           imported ? "Cut list imported. Save the project to keep it." : "Project loaded.",
         );
@@ -438,6 +153,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     id = deps.projectId(),
     imported?: Project,
     confirmed = !deps.dirty(),
+    snapshot?: ProjectRecovery,
   ): void => {
     if (disposed || !confirmed) return;
     if (!validProjectId(id)) {
@@ -447,6 +163,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     deps.server.registry.set(loadCommand, {
       id,
       imported,
+      recovery: snapshot,
       editorVersion: deps.editorVersion(),
       project: deps.projectId(),
       context: deps.contextKey(),
@@ -481,8 +198,9 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
   const newProjectCommand = deps.server.runtime.fn((confirmed: boolean) =>
     Effect.sync(() => {
       if (!confirmed || disposed) return;
-      cancelAutosave();
-      setSaveConflict(false);
+      if (deps.dirty()) local.clearRecovery(deps.projectId());
+      saves.cancelAutosave();
+      saves.resetConflict();
       deps.clearDetectionContext();
       deps.server.registry.set(loadCommand, Atom.Interrupt);
       deps.replaceContext({
@@ -491,7 +209,6 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
         revision: 0,
         dirty: false,
       });
-      clearRecovery();
       deps.setProjectItems([]);
       deps.setSelectedExportItems([]);
       deps.setPreviewCenterMs(0);
@@ -501,7 +218,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
         present: { playheadMs: 0, segments: [], zoom: 1 },
         future: [],
       });
-      registry.set(rememberedValue.value, null);
+      local.forget();
       deps.setStatus("New project ready.");
     }),
   );
@@ -511,7 +228,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     registry.get(newProjectCommand);
   };
   const recoverProject = () => {
-    const snapshot = recovery();
+    const snapshot = local.recovery();
     if (!snapshot) return;
     return loadProject(
       snapshot.projectId,
@@ -524,15 +241,15 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
         items: snapshot.items,
       },
       true,
+      snapshot,
     );
   };
-  const dismissRecovery = () => clearRecovery();
   const saveAsNewCommand = deps.server.runtime.fn(() =>
     Effect.sync(() => {
       if (disposed) return;
-      cancelAutosave();
+      saves.cancelAutosave();
       deps.server.registry.set(loadCommand, Atom.Interrupt);
-      setSaveConflict(false);
+      saves.resetConflict();
       deps.replaceContext({
         projectId: newProjectId(),
         projectName: deps.projectName(),
@@ -541,28 +258,26 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
         selected: deps.selected(),
         activeItemId: deps.activeItemId(),
       });
-      captureRecovery();
+      local.captureRecovery();
     }),
   );
   const saveAsNewAndSave = runtime.fn(() =>
     Effect.gen(function* () {
       registry.set(saveAsNewCommand, undefined);
       yield* AtomRegistry.getResult(registry, saveAsNewCommand, { suspendOnWaiting: true });
-      return yield* saveProjectEffect();
+      return yield* saves.saveProjectEffect();
     }),
   );
   const releaseSaveAsNew = registry.mount(saveAsNewAndSave);
   const saveAsNewProject = () => registry.set(saveAsNewAndSave, undefined);
   const reloadRemoteProject = () => loadProject(deps.projectId(), undefined, true);
-  const startupContext = deps.contextKey();
-  const startupVersion = deps.editorVersion();
+  const startupContext = untrack(deps.contextKey);
+  const startupVersion = untrack(deps.editorVersion);
   const startupCommand = runtime.fn(() =>
-    initialized.pipe(
-      Effect.flatMap(() => {
-        const id = registry.get(rememberedValue.value);
+    local.startupProject.pipe(
+      Effect.flatMap((id) => {
         if (
           disposed ||
-          recovery() ||
           !validProjectId(id) ||
           deps.dirty() ||
           startupContext !== deps.contextKey() ||
@@ -587,28 +302,28 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
   registry.set(startupCommand, undefined);
 
   return {
-    explicitSaveCommand,
+    explicitSaveCommand: saves.explicitSaveCommand,
     saveAsNewAndSave,
     loadCommand,
-    saveProject,
-    saveProjectEffect,
-    saveResult,
-    retrySave,
-    scheduleAutosave,
-    captureRecovery,
+    saveProject: saves.saveProject,
+    saveProjectEffect: saves.saveProjectEffect,
+    saveResult: saves.saveResult,
+    retrySave: saves.retrySave,
+    scheduleAutosave: saves.scheduleAutosave,
+    captureRecovery: local.captureRecovery,
     saveAsNewProject,
     reloadRemoteProject,
-    recovery,
-    recent,
-    restoration,
+    recovery: local.recovery,
+    recent: local.recent,
+    restoration: local.restoration,
     restorationEffect: () =>
       AtomRegistry.getResult(registry, startupCommand, { suspendOnWaiting: true }),
     recoverProject,
-    dismissRecovery,
-    saveConflict,
-    conflictAtom: conflict,
-    saveState,
-    saveError,
+    dismissRecovery: local.dismissRecovery,
+    saveConflict: saves.saveConflict,
+    conflictAtom: saves.conflictAtom,
+    saveState: saves.saveState,
+    saveError: saves.saveError,
     loadProject,
     loadProjectEffect,
     importProjectEffect,
@@ -632,23 +347,16 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      registry.set(explicitSaveCommand, Atom.Interrupt);
       registry.set(saveAsNewAndSave, Atom.Interrupt);
       registry.set(newProjectCommand, Atom.Interrupt);
-      releaseExplicitSave();
+      registry.set(loadCommand, Atom.Interrupt);
+      registry.set(startupCommand, Atom.Interrupt);
+      saves.dispose();
+      local.dispose();
       releaseSaveAsNew();
       releaseNewProject();
-      cancelAutosave();
-      deps.server.registry.set(loadCommand, Atom.Interrupt);
-      registry.set(startupCommand, Atom.Interrupt);
-      registry.set(rememberCommand, Atom.Interrupt);
-      registry.set(clearRecoveryCommand, Atom.Interrupt);
       releaseStartup();
-      releaseRemember();
-      releaseClearRecovery();
       releaseLoad();
-      releaseSave();
-      releaseAutosave();
     },
   };
 }

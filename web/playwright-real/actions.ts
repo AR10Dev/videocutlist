@@ -1,4 +1,6 @@
 import { expect, type Page } from "@playwright/test";
+import * as Schema from "effect/Schema";
+import { Project } from "../src/generated/effect-api";
 
 export async function openProjectControls(page: Page) {
   const mediaToggle = page.getByRole("button", { name: /media library/ }).first();
@@ -58,8 +60,10 @@ export async function saveProject(page: Page) {
   await openProjectControls(page);
   const saving = waitForProjectSave(page);
   await page.getByRole("button", { name: "Save project from project header", exact: true }).click();
-  expect((await saving).status()).toBe(200);
+  const response = await saving;
+  expect(response.status()).toBe(200);
   await expect(page.getByRole("status", { name: "Project status" })).toHaveText("Saved");
+  return Schema.decodeUnknownSync(Project)(await response.json());
 }
 
 export async function loadProject(page: Page, id: string, name: string) {
@@ -83,7 +87,7 @@ export async function loadProject(page: Page, id: string, name: string) {
 
 export async function openRealMedia(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Select sintel-trailer.mp4", exact: true }).click();
+  await page.getByRole("button", { name: "Select sintel-trailer.mp4" }).click();
 }
 
 export async function addSegment(page: Page, startMs: number, endMs: number, startNew = false) {

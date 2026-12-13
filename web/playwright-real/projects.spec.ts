@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 import { Project } from "../src/generated/effect-api";
-import { addMediaWithSegments, loadProject, saveProject, waitForProjectSave } from "./actions";
+import {
+  addMediaWithSegments,
+  loadProject,
+  newProject,
+  saveProject,
+  waitForProjectSave,
+} from "./actions";
 import { connectContext, expect, test } from "./fixtures";
 
 test("empty export options conform to the project contract on save and load", async ({
@@ -10,9 +16,7 @@ test("empty export options conform to the project contract on save and load", as
 }) => {
   await page.goto("/");
   await addMediaWithSegments(page, "sintel-trailer.mp4");
-  const saving = waitForProjectSave(page);
-  await saveProject(page);
-  const saved = Schema.decodeUnknownSync(Project)(await (await saving).json());
+  const saved = await saveProject(page);
   const url = `${app.baseURL}/api/v2/projects/${saved.id}`;
   const headers = { Authorization: `Bearer ${app.token}` };
   const updated = await request.put(url, {
@@ -25,15 +29,81 @@ test("empty export options conform to the project contract on save and load", as
     },
   });
   expect(updated.status()).toBe(200);
-  expect(Schema.decodeUnknownSync(Project)(await updated.json()).items[0].exportOptions).toEqual(
+  expect(Schema.decodeUnknownSync(Project)(await updated.json()).items[0]?.exportOptions).toEqual(
     {},
   );
   const loaded = await request.get(url, { headers });
   expect(loaded.status()).toBe(200);
-  expect(Schema.decodeUnknownSync(Project)(await loaded.json()).items[0].exportOptions).toEqual({});
+  expect(Schema.decodeUnknownSync(Project)(await loaded.json()).items[0]?.exportOptions).toEqual(
+    {},
+  );
   await page.reload();
   await loadProject(page, saved.id, saved.name);
   await expect(page.locator(".cut-row[data-segment-id]")).toHaveCount(2);
+});
+
+test("an edit during the first save of an imported project is autosaved as the next revision", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await addMediaWithSegments(page, "sintel-trailer.mp4");
+  const original = await saveProject(page);
+
+  await page.getByRole("button", { name: "Project menu" }).click();
+  await page.getByRole("menuitem", { name: "Project tools" }).click();
+  await page.getByText("Interchange", { exact: true }).click();
+  await page.getByLabel("Import cut list").setInputFiles({
+    name: "cuts.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...original, name: "Imported" })),
+  });
+  const name = page.getByLabel("Project name", { exact: true });
+  await expect(name).toHaveValue("Imported");
+  await expect(page.getByText(/Revision 0$/)).toBeVisible();
+
+  await page.route(
+    "**/api/v2/projects/*",
+    async (route) => {
+      const response = await route.fetch();
+      await name.fill("Edited while saving");
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const latest = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.request().postData()?.includes("Edited while saving") === true,
+  );
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  const saved = Schema.decodeUnknownSync(Project)(await (await latest).json());
+  expect(saved.id).not.toBe(original.id);
+  expect(saved.revision).toBe(2);
+  expect(saved.name).toBe("Edited while saving");
+  expect(saved.items[0]?.segments).toEqual(original.items[0]?.segments);
+  await expect(page.getByText(/Revision 2$/)).toBeVisible();
+});
+
+test("a pending load cannot overwrite a newer local edit", async ({ page }) => {
+  await page.goto("/");
+  await addMediaWithSegments(page, "sintel-trailer.mp4");
+  const saved = await saveProject(page);
+  await page.getByRole("button", { name: "Project menu" }).click();
+  await page.getByRole("menuitem", { name: "Load project" }).click();
+  await page.route(
+    `**/api/v2/projects/${saved.id}`,
+    async (route) => {
+      const response = await route.fetch();
+      await page.getByLabel("Project name", { exact: true }).fill("Newer edit");
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const autosave = waitForProjectSave(page);
+  await page.getByRole("button", { name: saved.name, exact: true }).click();
+  const updated = Schema.decodeUnknownSync(Project)(await (await autosave).json());
+  expect(updated.name).toBe("Newer edit");
+  await expect(page.getByLabel("Project name", { exact: true })).toHaveValue(updated.name);
 });
 
 test("saves real cuts and restores them after a process restart", async ({
@@ -53,7 +123,7 @@ test("saves real cuts and restores them after a process restart", async ({
   expect(response.status()).toBe(200);
   const saved = (await response.json()) as Project;
   expect(saved.items).toHaveLength(1);
-  expect(saved.items[0].segments).toHaveLength(2);
+  expect(saved.items[0]?.segments).toHaveLength(2);
   await page.getByRole("button", { name: "Close project tools", exact: true }).click();
   await expect(page.getByRole("status", { name: "Project status" })).toHaveText("Saved");
   await page.reload();

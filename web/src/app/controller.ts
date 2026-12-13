@@ -37,7 +37,12 @@ export function createWorkspaceController() {
     clearDetectionContext();
   });
   const identity = createWorkspaceIdentity(server);
-  const workspaceState = useAtomValue(() => identity.state);
+  const observedWorkspace = useAtomValue(() => identity.state);
+  const workspaceState = () => {
+    observedWorkspace();
+    // Commands can resume after an atom write but before Solid's next flush.
+    return registry.get(identity.state);
+  };
   const projectId = () => workspaceState().projectId;
   const projectName = () => workspaceState().projectName;
   const revision = () => workspaceState().revision;
@@ -45,7 +50,11 @@ export function createWorkspaceController() {
   const status = () => workspaceState().status;
   const activeItemId = () => workspaceState().activeItemId;
   const editorVersion = () => workspaceState().editVersion;
-  const editorContext = useAtomValue(() => identity.context);
+  const observedEditorContext = useAtomValue(() => identity.context);
+  const editorContext = () => {
+    observedEditorContext();
+    return registry.get(identity.context);
+  };
   const setStatus: Setter<string> = (input) => {
     const value = typeof input === "function" ? input(status()) : input;
     identity.setStatus(value);

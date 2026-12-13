@@ -5,7 +5,7 @@ import { normalizeSegments } from "../segments/model";
 export type Media = EffectApiTypes.Media;
 export type Project = EffectApiTypes.Project;
 export type ProjectItem = EffectApiTypes.Project["items"][number];
-export type ProjectExportOptions = EffectApiTypes.Project["items"][number]["exportOptions"];
+type ProjectExportOptions = ProjectItem["exportOptions"];
 export type ExportContainer = NonNullable<ProjectExportOptions["container"]>;
 
 export type EditableProjectItem = {
@@ -24,10 +24,22 @@ export type EditableProjectItem = {
   };
 };
 
-export const newProjectItemId = () => `i_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
+export const copyProjectDocument = (project: Project): Project => ({
+  ...project,
+  items: project.items.map((item) => ({
+    ...item,
+    segments: item.segments.map((segment) => ({ ...segment })),
+    exportOptions: {
+      ...item.exportOptions,
+      streamIndexes: item.exportOptions.streamIndexes
+        ? [...item.exportOptions.streamIndexes]
+        : undefined,
+    },
+  })),
+});
 
 export const createProjectItem = (media: Media, destinationId?: string): EditableProjectItem => ({
-  id: newProjectItemId(),
+  id: `i_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
   media,
   timeline: createTimelineHistory({
     playheadMs: 0,
@@ -95,8 +107,10 @@ export const moveProjectItem = (
 ): EditableProjectItem[] => {
   const index = items.findIndex((item) => item.id === id);
   const next = index + direction;
-  if (index < 0 || next < 0 || next >= items.length) return items;
+  const item = items[index];
+  const other = items[next];
+  if (!item || !other) return items;
   const result = [...items];
-  [result[index], result[next]] = [result[next], result[index]];
+  [result[index], result[next]] = [other, item];
   return result;
 };
