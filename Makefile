@@ -62,6 +62,7 @@ test: test-unit e2e
 
 test-unit:
 	$(GO) test $(GO_PACKAGES)
+	$(PNPM) --dir web run test
 
 test-podman:
 	./scripts/deploy-podman-local.sh --smoke-test
