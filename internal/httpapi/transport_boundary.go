@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"videocutlist/internal/detection"
@@ -75,21 +76,10 @@ func exportCapabilitiesTransport(result export.Capabilities) transport.ExportCap
 }
 
 func exportPreflightTransport(result export.PreflightResult) transport.ExportPreflight {
-	mapped := transport.ExportPreflight{Allowed: result.Allowed}
-	if result.Selection != nil {
-		mapped.Selection = make([]int, len(result.Selection))
-		copy(mapped.Selection, result.Selection)
+	return transport.ExportPreflight{
+		Allowed: result.Allowed, Selection: slices.Clone(result.Selection),
+		Findings: exportFindingsToTransport(result.Findings),
 	}
-	if result.Findings != nil {
-		mapped.Findings = make([]transport.ExportFinding, len(result.Findings))
-		for index, finding := range result.Findings {
-			mapped.Findings[index] = transport.ExportFinding{
-				Code: finding.Code, Message: finding.Message,
-				Severity: transport.ExportFindingSeverity(finding.Severity), StreamIndex: finding.StreamIndex,
-			}
-		}
-	}
-	return mapped
 }
 
 func detectionCandidateTransport(candidate model.Candidate) (transport.DetectionCandidate, bool, error) {
@@ -137,93 +127,61 @@ func detectionCandidateTransport(candidate model.Candidate) (transport.Detection
 	return mapped, true, mapped.FromDetectionRangeCandidate(concrete)
 }
 
-func jobResultTransport(result view.JobResult) *struct {
-	AppliedStrategies *[]struct {
-		OutputName *string `json:"outputName,omitzero"`
-		Segment    int     `json:"segment"`
-		Strategy   string  `json:"strategy"`
-	} `json:"appliedStrategies,omitzero"`
-	Container       *transport.JobResultContainer       `json:"container,omitzero"`
-	DestinationId   *string                             `json:"destinationId,omitzero"` //nolint:revive // Must match the generated Job.Result anonymous type.
-	DestinationKind *transport.JobResultDestinationKind `json:"destinationKind,omitzero"`
-	OutputFailures  *[]struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-		Segment int    `json:"segment"`
-	} `json:"outputFailures,omitzero"`
-	OutputName  *string   `json:"outputName,omitzero"`
-	OutputNames *[]string `json:"outputNames,omitzero"`
-	RetainUntil time.Time `json:"retainUntil"`
-	SizeBytes   int64     `json:"sizeBytes"`
-} {
-	mapped := &struct {
-		AppliedStrategies *[]struct {
-			OutputName *string `json:"outputName,omitzero"`
-			Segment    int     `json:"segment"`
-			Strategy   string  `json:"strategy"`
-		} `json:"appliedStrategies,omitzero"`
-		Container       *transport.JobResultContainer       `json:"container,omitzero"`
-		DestinationId   *string                             `json:"destinationId,omitzero"` //nolint:revive // Must match the generated Job.Result anonymous type.
-		DestinationKind *transport.JobResultDestinationKind `json:"destinationKind,omitzero"`
-		OutputFailures  *[]struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-			Segment int    `json:"segment"`
-		} `json:"outputFailures,omitzero"`
-		OutputName  *string   `json:"outputName,omitzero"`
-		OutputNames *[]string `json:"outputNames,omitzero"`
-		RetainUntil time.Time `json:"retainUntil"`
-		SizeBytes   int64     `json:"sizeBytes"`
-	}{RetainUntil: result.RetainUntil, SizeBytes: result.SizeBytes}
-	if result.Container != "" {
-		container := transport.JobResultContainer(result.Container)
-		mapped.Container = &container
+func nonzero[T comparable](value T) *T {
+	var zero T
+	if value == zero {
+		return nil
 	}
-	if result.DestinationID != "" {
-		mapped.DestinationId = &result.DestinationID
-	}
-	if result.DestinationKind != "" {
-		kind := transport.JobResultDestinationKind(result.DestinationKind)
-		mapped.DestinationKind = &kind
-	}
-	if result.OutputName != "" {
-		mapped.OutputName = &result.OutputName
+	return &value
+}
+
+// These aliases match the anonymous fields of the generated transport.Job.
+type appliedStrategyJSON = struct {
+	OutputName *string `json:"outputName,omitzero"`
+	Segment    int     `json:"segment"`
+	Strategy   string  `json:"strategy"`
+}
+
+type outputFailureJSON = struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Segment int    `json:"segment"`
+}
+
+type jobResultJSON = struct {
+	AppliedStrategies *[]appliedStrategyJSON              `json:"appliedStrategies,omitzero"`
+	Container         *transport.JobResultContainer       `json:"container,omitzero"`
+	DestinationId     *string                             `json:"destinationId,omitzero"` //nolint:revive // Must match the generated Job.Result anonymous type.
+	DestinationKind   *transport.JobResultDestinationKind `json:"destinationKind,omitzero"`
+	OutputFailures    *[]outputFailureJSON                `json:"outputFailures,omitzero"`
+	OutputName        *string                             `json:"outputName,omitzero"`
+	OutputNames       *[]string                           `json:"outputNames,omitzero"`
+	RetainUntil       time.Time                           `json:"retainUntil"`
+	SizeBytes         int64                               `json:"sizeBytes"`
+}
+
+func jobResultTransport(result view.JobResult) *jobResultJSON {
+	mapped := &jobResultJSON{
+		RetainUntil: result.RetainUntil, SizeBytes: result.SizeBytes,
+		Container:       nonzero(transport.JobResultContainer(result.Container)),
+		DestinationId:   nonzero(result.DestinationID),
+		DestinationKind: nonzero(transport.JobResultDestinationKind(result.DestinationKind)),
+		OutputName:      nonzero(result.OutputName),
 	}
 	if len(result.OutputNames) > 0 {
-		values := make([]string, len(result.OutputNames))
-		copy(values, result.OutputNames)
-		mapped.OutputNames = &values
+		mapped.OutputNames = new(slices.Clone(result.OutputNames))
 	}
 	if len(result.OutputFailures) > 0 {
-		values := make([]struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-			Segment int    `json:"segment"`
-		}, len(result.OutputFailures))
-		for index, failure := range result.OutputFailures {
-			values[index] = struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-				Segment int    `json:"segment"`
-			}{Code: failure.Code, Message: failure.Message, Segment: failure.Segment}
+		values := make([]outputFailureJSON, len(result.OutputFailures))
+		for i, failure := range result.OutputFailures {
+			values[i] = outputFailureJSON{Code: failure.Code, Message: failure.Message, Segment: failure.Segment}
 		}
 		mapped.OutputFailures = &values
 	}
 	if len(result.AppliedStrategies) > 0 {
-		values := make([]struct {
-			OutputName *string `json:"outputName,omitzero"`
-			Segment    int     `json:"segment"`
-			Strategy   string  `json:"strategy"`
-		}, len(result.AppliedStrategies))
-		for index, applied := range result.AppliedStrategies {
-			values[index] = struct {
-				OutputName *string `json:"outputName,omitzero"`
-				Segment    int     `json:"segment"`
-				Strategy   string  `json:"strategy"`
-			}{Segment: applied.Segment, Strategy: applied.Strategy}
-			if applied.OutputName != "" {
-				values[index].OutputName = &applied.OutputName
-			}
+		values := make([]appliedStrategyJSON, len(result.AppliedStrategies))
+		for i, applied := range result.AppliedStrategies {
+			values[i] = appliedStrategyJSON{Segment: applied.Segment, Strategy: applied.Strategy, OutputName: nonzero(applied.OutputName)}
 		}
 		mapped.AppliedStrategies = &values
 	}
@@ -238,7 +196,12 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 	mapped := transport.Job{
 		Id: job.ID, CreatedAt: job.CreatedAt, Revision: revision,
 		State: transport.JobState(job.State), Type: transport.JobType(job.Type), UpdatedAt: job.UpdatedAt,
-		Progress: new(job.Progress), ErrorCode: job.ErrorCode,
+		Progress: new(job.Progress), ErrorCode: job.ErrorCode, Verified: nonzero(job.Verified),
+		BatchId: nonzero(job.BatchID), ProjectItemId: nonzero(job.ProjectItemID),
+		MediaLabel: nonzero(job.MediaLabel), Strategy: nonzero(job.Strategy),
+		Container: nonzero(transport.JobContainer(job.Container)), AppliedStrategy: nonzero(job.AppliedStrategy),
+		Mode: nonzero(transport.JobMode(job.Mode)), Selection: nonzero(transport.JobSelection(job.Selection)),
+		MediaId: nonzero(job.MediaID), ProjectId: nonzero(job.ProjectID), Kind: nonzero(string(job.Kind)),
 	}
 	if len(job.RootResults) > 0 {
 		roots := make(map[string]transport.RootLibraryStatus, len(job.RootResults))
@@ -262,33 +225,6 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 		}
 		mapped.Candidates = &candidates
 	}
-	if job.BatchID != "" {
-		mapped.BatchId = &job.BatchID
-	}
-	if job.ProjectItemID != "" {
-		mapped.ProjectItemId = &job.ProjectItemID
-	}
-	if job.MediaLabel != "" {
-		mapped.MediaLabel = &job.MediaLabel
-	}
-	if job.Strategy != "" {
-		mapped.Strategy = &job.Strategy
-	}
-	if job.Container != "" {
-		container := transport.JobContainer(job.Container)
-		mapped.Container = &container
-	}
-	if job.AppliedStrategy != "" {
-		mapped.AppliedStrategy = &job.AppliedStrategy
-	}
-	if job.Mode != "" {
-		mode := transport.JobMode(job.Mode)
-		mapped.Mode = &mode
-	}
-	if job.Selection != "" {
-		selection := transport.JobSelection(job.Selection)
-		mapped.Selection = &selection
-	}
 	if job.ProjectRevision != 0 {
 		projectRevision, ok := transportInteger(job.ProjectRevision)
 		if !ok {
@@ -296,31 +232,14 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 		}
 		mapped.ProjectRevision = &projectRevision
 	}
-	if job.MediaID != "" {
-		mapped.MediaId = &job.MediaID
-	}
-	if job.ProjectID != "" {
-		mapped.ProjectId = &job.ProjectID
-	}
-	if job.Kind != "" {
-		kind := string(job.Kind)
-		mapped.Kind = &kind
-	}
 	if job.Result != nil {
 		mapped.Result = jobResultTransport(*job.Result)
 	}
 	if len(job.SelectedStreams) > 0 {
-		streams := make([]int, len(job.SelectedStreams))
-		copy(streams, job.SelectedStreams)
-		mapped.SelectedStreams = &streams
-	}
-	if job.Verified {
-		mapped.Verified = new(job.Verified)
+		mapped.SelectedStreams = new(slices.Clone(job.SelectedStreams))
 	}
 	if len(job.Warnings) > 0 {
-		warnings := make([]string, len(job.Warnings))
-		copy(warnings, job.Warnings)
-		mapped.Warnings = &warnings
+		mapped.Warnings = new(slices.Clone(job.Warnings))
 	}
 	if len(job.WarningDetails) > 0 {
 		findings := make([]struct {
@@ -330,12 +249,10 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 			StreamIndex *int   `json:"streamIndex,omitzero"`
 		}, len(job.WarningDetails))
 		for index, finding := range job.WarningDetails {
-			findings[index] = struct {
-				Code        string `json:"code"`
-				Message     string `json:"message"`
-				Severity    string `json:"severity"`
-				StreamIndex *int   `json:"streamIndex,omitzero"`
-			}{Code: finding.Code, Message: finding.Message, Severity: finding.Severity, StreamIndex: finding.StreamIndex}
+			findings[index].Code = finding.Code
+			findings[index].Message = finding.Message
+			findings[index].Severity = finding.Severity
+			findings[index].StreamIndex = finding.StreamIndex
 		}
 		mapped.WarningDetails = &findings
 	}
