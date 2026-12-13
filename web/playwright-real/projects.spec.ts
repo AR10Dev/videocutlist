@@ -159,6 +159,39 @@ test("discard confirmation keeps focus in the topmost dialog and restores it on 
   await expect(projectMenu).toBeFocused();
 });
 
+test("saved project pagination keeps focus until the final page", async ({ page }) => {
+  await page.route("**/api/v2/projects?*", (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    const position = cursor === "last" ? 3 : cursor === "next" ? 2 : 1;
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            id: `p_projectfixture${position}`,
+            name: `Saved project ${position}`,
+            revision: 1,
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+        ],
+        nextCursor: position === 1 ? "next" : position === 2 ? "last" : null,
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Project menu" }).click();
+  await page.getByRole("menuitem", { name: "Load project", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Project tools" });
+  const more = dialog.getByRole("button", { name: "Load more projects", exact: true });
+  await expect(more).toBeEnabled();
+  await more.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Saved project 2" })).toBeVisible();
+  await expect(more).toBeFocused();
+  await expect(more).toBeEnabled();
+  await more.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Saved project 3" })).toBeFocused();
+  await expect(more).toHaveCount(0);
+});
+
 test("saves real cuts and restores them after a process restart", async ({
   page,
   context,
