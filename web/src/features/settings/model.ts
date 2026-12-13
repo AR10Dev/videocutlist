@@ -1,4 +1,5 @@
 import type * as EffectApiTypes from "../../generated/effect-api";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { validDestinationId } from "../export/destination";
 
@@ -118,7 +119,7 @@ export const maxFilenameTemplateLength = 160;
 
 export const validFilenameTemplateLength = (template: string) =>
   new TextEncoder().encode(template).length <= maxFilenameTemplateLength;
-export const defaultSettings: AppSettings = {
+const defaultSettings: AppSettings = {
   filenameTemplate: "{source}-{segment}.{ext}",
   cutStrategy: "stream_copy_preferred",
   muted: false,
@@ -130,7 +131,7 @@ export const defaultBrowserPreferences: BrowserPreferences = {
   loopSelectedSegment: false,
 };
 
-export function resolveAppearance(appearance: Appearance, prefersDark: boolean): Appearance {
+function resolveAppearance(appearance: Appearance, prefersDark: boolean): Appearance {
   return appearance === "system" ? (prefersDark ? "dark" : "light") : appearance;
 }
 
@@ -138,7 +139,7 @@ export function applyAppearance(appearance: Appearance, prefersDark = false): vo
   document.documentElement.dataset.theme = resolveAppearance(appearance, prefersDark);
 }
 
-export const filenameTemplateSchema = Schema.String.check(
+const filenameTemplateSchema = Schema.String.check(
   Schema.makeFilter((value) =>
     validFilenameTemplateLength(value) ? undefined : "UTF-8 filename template is too long",
   ),
@@ -165,34 +166,21 @@ export const browserPreferencesSchema = Schema.Struct({
   lastDestinationId: Schema.optionalKey(destinationIdSchema),
 });
 
-function decodeOrDefault<S extends Schema.ConstraintDecoder<unknown>>(
-  schema: S,
-  value: unknown,
-  fallback: S["Type"],
-): S["Type"] {
-  try {
-    return Schema.decodeUnknownSync(schema)(value);
-  } catch {
-    return fallback;
-  }
-}
-
 function legacySettings(value: unknown): AppSettings {
   const settings = value !== null && typeof value === "object" ? value : {};
-  const field = (key: string): unknown => Object.getOwnPropertyDescriptor(settings, key)?.value;
+  const field = <K extends keyof AppSettings>(
+    key: K,
+    schema: Schema.ConstraintDecoder<AppSettings[K]>,
+  ) =>
+    Option.getOrElse(
+      Schema.decodeUnknownOption(schema)(Object.getOwnPropertyDescriptor(settings, key)?.value),
+      () => defaultSettings[key],
+    );
   return {
-    filenameTemplate: decodeOrDefault(
-      filenameTemplateSchema,
-      field("filenameTemplate"),
-      defaultSettings.filenameTemplate,
-    ),
-    cutStrategy: decodeOrDefault(
-      cutStrategySchema,
-      field("cutStrategy"),
-      defaultSettings.cutStrategy,
-    ),
-    muted: decodeOrDefault(Schema.Boolean, field("muted"), defaultSettings.muted),
-    appearance: decodeOrDefault(appearanceSchema, field("appearance"), defaultSettings.appearance),
+    filenameTemplate: field("filenameTemplate", filenameTemplateSchema),
+    cutStrategy: field("cutStrategy", cutStrategySchema),
+    muted: field("muted", Schema.Boolean),
+    appearance: field("appearance", appearanceSchema),
   };
 }
 

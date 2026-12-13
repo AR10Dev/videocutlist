@@ -10,13 +10,13 @@ export const panelPreferencesSchema = Schema.Struct({
   segmentsCollapsed: Schema.Boolean,
 });
 
-export const PANEL_MIN_WIDTH = 200;
-export const PANEL_MAX_MEDIA_WIDTH = 360;
-export const PANEL_MAX_SEGMENTS_WIDTH = 420;
-export const PANEL_DEFAULT_MEDIA_WIDTH = 240;
-export const PANEL_DEFAULT_SEGMENTS_WIDTH = 300;
-export const CENTER_MIN_WIDTH = 400;
-export const WORKSPACE_EDGE_SPACE = 48;
+const PANEL_MIN_WIDTH = 200;
+const PANEL_MAX_MEDIA_WIDTH = 360;
+const PANEL_MAX_SEGMENTS_WIDTH = 420;
+const PANEL_DEFAULT_MEDIA_WIDTH = 240;
+const PANEL_DEFAULT_SEGMENTS_WIDTH = 300;
+const CENTER_MIN_WIDTH = 400;
+const WORKSPACE_EDGE_SPACE = 48;
 
 export type PanelPreferences = Schema.Schema.Type<typeof panelPreferencesSchema>;
 
