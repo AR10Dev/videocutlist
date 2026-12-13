@@ -1,4 +1,4 @@
-import type { Segment } from "../preview/model";
+import type { Segment } from "../segments/model";
 
 export const timelineNudgeMs = 100;
 
@@ -44,7 +44,7 @@ export type TimelineHistory = {
   future: TimelineSnapshot[];
 };
 
-export const timelineHistoryLimit = 100;
+const timelineHistoryLimit = 100;
 
 const retainRecentHistory = (snapshots: TimelineSnapshot[]) =>
   snapshots.slice(-timelineHistoryLimit);

@@ -1,6 +1,6 @@
 import type * as EffectApiTypes from "../../generated/effect-api";
 import { createTimelineHistory, type TimelineHistory } from "../editor/timeline";
-import { normalizeSegments } from "../preview/model";
+import { normalizeSegments } from "../segments/model";
 
 export type Media = EffectApiTypes.Media;
 export type Project = EffectApiTypes.Project;

@@ -2,67 +2,9 @@ import type { NativeMediaApiClient } from "../../api";
 import type * as EffectApiTypes from "../../generated/effect-api";
 import { Cause, Effect } from "effect";
 import type { Scope } from "effect/Scope";
+import type { Segment } from "../segments/model";
 
 export type Media = EffectApiTypes.Media;
-
-export type Segment = EffectApiTypes.Project["items"][number]["segments"][number];
-
-export const MAX_SEGMENT_LABEL_CODEPOINTS = 200;
-
-export const segmentLabelCodePointCount = (label: string) => Array.from(label).length;
-
-export const validateSegmentLabel = (label: string): string | undefined =>
-  segmentLabelCodePointCount(label) > MAX_SEGMENT_LABEL_CODEPOINTS
-    ? `Segment labels must be ${MAX_SEGMENT_LABEL_CODEPOINTS} Unicode characters or fewer.`
-    : undefined;
-
-export const segmentIncluded = (segment: Segment) => segment.included !== false;
-
-export const newSegmentId = () => {
-  const randomUUID = globalThis.crypto?.randomUUID?.();
-  if (randomUUID) return `s_${randomUUID.replaceAll("-", "")}`;
-  return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
-};
-
-const defaultSegmentName = /^Segment (\d+)$/;
-
-export const nextSegmentName = (segments: Segment[]) => {
-  const names = new Set(
-    segments.flatMap((segment) => (typeof segment.label === "string" ? [segment.label] : [])),
-  );
-  let largest = 0;
-  for (const name of names) {
-    const match = defaultSegmentName.exec(name);
-    if (match) largest = Math.max(largest, Number(match[1]));
-  }
-  let number = largest + 1;
-  let name = `Segment ${String(number).padStart(3, "0")}`;
-  while (names.has(name)) {
-    number += 1;
-    name = `Segment ${String(number).padStart(3, "0")}`;
-  }
-  return name;
-};
-
-const legacySegmentId = (scope: string, segment: Segment) => {
-  let hash = 2166136261;
-  const value = `${scope}:${segment.startMs}:${segment.endMs}`;
-  for (let position = 0; position < value.length; position += 1) {
-    hash ^= value.charCodeAt(position);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `s_legacy_${(hash >>> 0).toString(36)}`;
-};
-
-export const normalizeSegments = (segments: Segment[], scope = "media") => {
-  const used = new Set<string>();
-  return segments.map((segment, index) => {
-    let id = segment.id || legacySegmentId(scope, segment);
-    if (used.has(id)) id = `${id}_${index.toString(36)}`;
-    used.add(id);
-    return { ...segment, id, included: segmentIncluded(segment) };
-  });
-};
 
 export type PreviewDiagnostics = {
   cache: string;
@@ -99,7 +41,7 @@ export const previewRange = (
     : { startMs: 0, endMs: durationMs };
 };
 
-export const previewMime = 'video/mp4; codecs="avc1.42C01F, mp4a.40.2"';
+const previewMime = 'video/mp4; codecs="avc1.42C01F, mp4a.40.2"';
 
 export const clampMediaPosition = (positionMs: number, durationMs: number) =>
   Math.max(0, Math.min(durationMs, Math.round(Number.isFinite(positionMs) ? positionMs : 0)));
@@ -129,22 +71,6 @@ export const watchedMediaPosition = (
   currentTimeSeconds: number,
   durationMs: number,
 ) => clampMediaPosition(previewStartMs + currentTimeSeconds * 1000, durationMs);
-
-export function validateSegments(segments: Segment[], durationMs: number): string | undefined {
-  const ordered = [...segments].sort((a, b) => a.startMs - b.startMs);
-  for (let index = 0; index < ordered.length; index += 1) {
-    const segment = ordered[index];
-    if (typeof segment.label === "string") {
-      const labelError = validateSegmentLabel(segment.label);
-      if (labelError) return labelError;
-    }
-    if (!Number.isInteger(segment.startMs) || !Number.isInteger(segment.endMs))
-      return "Markers use whole milliseconds.";
-    if (segment.startMs < 0 || segment.endMs > durationMs || segment.startMs >= segment.endMs)
-      return "Each segment must be inside the media and have In before Out.";
-    if (index > 0 && ordered[index - 1].endMs > segment.startMs) return "Segments cannot overlap.";
-  }
-}
 
 export function canStreamPreview() {
   return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(previewMime);

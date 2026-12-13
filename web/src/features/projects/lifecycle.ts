@@ -1,6 +1,6 @@
 import * as EffectApiTypes from "../../generated/effect-api";
 import * as Schema from "effect/Schema";
-import { validateSegmentLabel } from "../preview/model";
+import { validateSegmentLabel } from "../segments/model";
 
 export const recentProjectsKey = "videocutlist.recent-projects.v1";
 const projectId = /^p_[A-Za-z0-9_-]{12,64}$/;

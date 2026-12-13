@@ -1,7 +1,8 @@
 import type { Accessor } from "solid-js";
 import type { ServerState } from "../../app/server";
 import type * as Atom from "effect/reactivity/Atom";
-import { parseTimecode, validateSegmentLabel, type Segment } from "../preview/model";
+import { parseTimecode } from "../preview/model";
+import { validateSegmentLabel, type Segment } from "../segments/model";
 
 export type EditorInteraction = {
   selectedId: string | undefined;

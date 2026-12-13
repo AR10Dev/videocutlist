@@ -1,5 +1,5 @@
 import type { EditableProjectItem } from "../projects/model";
-import { segmentIncluded, type Segment } from "../preview/model";
+import { segmentIncluded, type Segment } from "../segments/model";
 
 export type ExportSummary = {
   id: string;
@@ -18,7 +18,7 @@ export function exportRanges(segments: Segment[], selection: string, duration: n
   if (selection !== "gaps") return included;
   const gaps: Segment[] = [];
   let cursor = 0;
-  for (const segment of [...included].sort((a, b) => a.startMs - b.startMs)) {
+  for (const segment of included.sort((a, b) => a.startMs - b.startMs)) {
     if (cursor < segment.startMs) gaps.push({ startMs: cursor, endMs: segment.startMs });
     cursor = Math.max(cursor, segment.endMs);
   }
@@ -57,8 +57,7 @@ export function summarizeExports(items: EditableProjectItem[]): ExportSummary[] 
       const sourceIndex = sourceSegments.indexOf(range);
       const label =
         sourceIndex >= 0
-          ? sourceSegments[sourceIndex].label?.trim() ||
-            `Segment ${String(sourceIndex + 1).padStart(3, "0")}`
+          ? range.label?.trim() || `Segment ${String(sourceIndex + 1).padStart(3, "0")}`
           : String(index + 1);
       return previewFilename(filenameTemplate, item.media.name, label, index + 1, mode, container);
     });

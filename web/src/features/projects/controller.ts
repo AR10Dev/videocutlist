@@ -24,7 +24,7 @@ import {
   type ProjectRecovery,
 } from "./lifecycle";
 import { restoreProjectItem, serializeProjectItem, type EditableProjectItem } from "./model";
-import { validateSegments } from "../preview/model";
+import { validateSegments } from "../segments/model";
 import type { TimelineHistory } from "../editor/timeline";
 import type { AppSettings } from "../settings/model";
 
