@@ -5,14 +5,26 @@ import (
 	"reflect"
 	"testing"
 
+	"videocutlist/internal/export"
 	"videocutlist/internal/httpapi/transport"
 	"videocutlist/internal/jobs/view"
 	librarymedia "videocutlist/internal/library/media"
 	"videocutlist/internal/projects/model"
 )
 
-func TestJobTransportPreservesCandidatesAndRootResults(t *testing.T) {
+func TestJobTransportPreservesWireFormat(t *testing.T) {
 	for name, job := range map[string]view.Job{
+		"export": {
+			ID: "export", Type: "export", State: "succeeded", Revision: 2, Verified: true,
+			BatchID: "batch", ProjectID: "project", MediaID: "media", Container: "mp4",
+			Mode: "separate", Selection: "segments", SelectedStreams: []int{0, 2},
+			Warnings: []string{"warning"}, WarningDetails: []export.Finding{{Severity: "warn", Message: "warning"}},
+			Result: &view.JobResult{
+				OutputNames: []string{"clip.mp4"}, Container: "mp4", DestinationKind: "download",
+				OutputFailures:    []export.OutputFailure{{Segment: 2, Code: "failed", Message: "error"}},
+				AppliedStrategies: []export.AppliedStrategy{{Segment: 1, Strategy: "stream_copy", OutputName: "clip.mp4"}},
+			},
+		},
 		"scan": {
 			ID: "scan", Type: "library_scan", State: "failed", Revision: 2,
 			RootResults: map[string]librarymedia.RootLibraryStatus{
