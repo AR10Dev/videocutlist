@@ -207,10 +207,11 @@ func jobResult(record jobqueue.Job) Job {
 			} `json:"warnings"`
 			Verified bool `json:"verified"`
 		}
-		if json.Unmarshal([]byte(record.ResultJSON.String), &result) == nil && safeOutputNames(result.OutputName, result.OutputNames) && safeOutputFailures(result.OutputFailures) && safeAppliedStrategies(result.AppliedStrategies) && safeResultContainer(result.Container, result.OutputName, result.OutputNames) && result.SizeBytes >= 0 && !result.RetainUntil.IsZero() {
-			if result.Container == "" {
-				result.Container = inferredOutputContainer(result.OutputName, result.OutputNames)
-			}
+		if json.Unmarshal([]byte(record.ResultJSON.String), &result) != nil {
+			return job
+		}
+		_, result.Container = exportpolicy.ResultOutputs(result.Container, result.OutputName, result.OutputNames)
+		if result.Container != "" && safeOutputFailures(result.OutputFailures) && safeAppliedStrategies(result.AppliedStrategies) && result.SizeBytes >= 0 && !result.RetainUntil.IsZero() {
 			job.Result = &result.JobResult
 			job.AppliedStrategy = result.AppliedStrategy
 			job.Verified = result.Verified
@@ -229,74 +230,12 @@ func jobResult(record jobqueue.Job) Job {
 	return job
 }
 
-func safeOutputNames(name string, names []string) bool {
-	if name != "" {
-		return len(names) == 0 && safeOutputName(name)
-	}
-	if len(names) == 0 || len(names) > exportpolicy.MaxOutputs {
-		return false
-	}
-	for _, output := range names {
-		if !safeOutputName(output) {
-			return false
-		}
-	}
-	return true
-}
-
-func inferredOutputContainer(name string, names []string) string {
-	if name != "" {
-		if policy, ok := exportpolicy.ForFilename(name); ok {
-			return policy.Name
-		}
-	}
-	for _, output := range names {
-		if policy, ok := exportpolicy.ForFilename(output); ok {
-			return policy.Name
-		}
-	}
-	return ""
-}
-
-func safeResultContainer(container, name string, names []string) bool {
-	if container == "" {
-		return inferredOutputContainer(name, names) != ""
-	}
-	policy, ok := exportpolicy.For(container)
-	if !ok {
-		return false
-	}
-	outputs := names
-	if name != "" {
-		outputs = []string{name}
-	}
-	for _, output := range outputs {
-		inferred, ok := exportpolicy.ForFilename(output)
-		if !ok || inferred.Name != policy.Name {
-			return false
-		}
-	}
-	return true
-}
-
-func safeOutputName(name string) bool {
-	if name == "" || name == "." || name == ".." || len(name) > 255 {
-		return false
-	}
-	for _, r := range name {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '-' && r != '_' {
-			return false
-		}
-	}
-	return true
-}
-
 func safeOutputFailures(failures []OutputFailure) bool {
 	if len(failures) > exportpolicy.MaxOutputs {
 		return false
 	}
 	for _, failure := range failures {
-		if failure.Segment < 1 || !safeOutputName(failure.Code) || failure.Code == "." || failure.Code == ".." || len(failure.Message) > 500 || strings.ContainsAny(failure.Message, "/\\") {
+		if failure.Segment < 1 || !exportpolicy.SafeName(failure.Code) || len(failure.Message) > 500 || strings.ContainsAny(failure.Message, "/\\") {
 			return false
 		}
 		for _, character := range failure.Message {
@@ -310,7 +249,7 @@ func safeOutputFailures(failures []OutputFailure) bool {
 
 func safeAppliedStrategies(strategies []AppliedStrategy) bool {
 	for _, strategy := range strategies {
-		if strategy.Segment < 1 || (strategy.OutputName != "" && !safeOutputName(strategy.OutputName)) || (strategy.Strategy != "stream_copy" && strategy.Strategy != "stream_copy_preferred" && strategy.Strategy != "precise_reencode" && strategy.Strategy != "hybrid_smart_cut") {
+		if strategy.Segment < 1 || (strategy.OutputName != "" && !exportpolicy.SafeName(strategy.OutputName)) || (strategy.Strategy != "stream_copy" && strategy.Strategy != "stream_copy_preferred" && strategy.Strategy != "precise_reencode" && strategy.Strategy != "hybrid_smart_cut") {
 			return false
 		}
 	}

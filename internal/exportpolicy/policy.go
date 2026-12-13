@@ -3,6 +3,7 @@ package exportpolicy
 import (
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 const MaxOutputs = 1000
@@ -58,8 +59,44 @@ func For(name string) (Policy, bool) {
 }
 
 func ForFilename(name string) (Policy, bool) {
-	extension := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+	extension := strings.TrimPrefix(filepath.Ext(name), ".")
+	if extension == "" {
+		return Policy{}, false
+	}
 	return For(extension)
+}
+
+func SafeName(name string) bool {
+	if name == "" || name == "." || name == ".." || len(name) > 255 || filepath.Base(name) != name {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// ResultOutputs returns no names for malformed results, including legacy results with mixed containers.
+func ResultOutputs(container, name string, names []string) ([]string, string) {
+	if name != "" {
+		if len(names) != 0 {
+			return nil, ""
+		}
+		names = []string{name}
+	}
+	if len(names) == 0 || len(names) > MaxOutputs {
+		return nil, ""
+	}
+	for _, output := range names {
+		policy, ok := ForFilename(output)
+		if !ok || !SafeName(output) || container != "" && !strings.EqualFold(container, policy.Name) {
+			return nil, ""
+		}
+		container = policy.Name
+	}
+	return names, container
 }
 
 func MIMEForOutputName(name string) string {
