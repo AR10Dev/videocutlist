@@ -1,5 +1,5 @@
-import { onMount, For, Show } from "solid-js";
-import { ArrowLeft, Settings2 } from "lucide-solid";
+import { onSettled, For, Show } from "solid-js";
+import { ArrowLeft, Settings2 } from "@lucide/solid";
 import { canStreamPreview } from "../preview/model";
 import {
   appearances,
@@ -12,22 +12,12 @@ import {
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { MCPSettings } from "./MCPSettings";
 
-export function SettingsView(props: { onClose?: () => void } = {}) {
+export function SettingsView(props: { onClose: () => void }) {
   let closeButton: HTMLButtonElement | undefined;
-  let returnFocus: HTMLElement | null = null;
-  onMount(() => {
-    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeButton?.focus();
-  });
-  const close = () => {
-    if (props.onClose) props.onClose();
-    else setSettingsOpen(false);
-    returnFocus?.focus();
-  };
+  onSettled(() => closeButton?.focus());
   const workspace = useWorkspace();
   const {
     settings,
-    setSettingsOpen,
     appearance,
     serverSettingsStatus,
     libraryRoots,
@@ -57,7 +47,7 @@ export function SettingsView(props: { onClose?: () => void } = {}) {
           type="button"
           aria-label="Back to editor"
           ref={(element) => (closeButton = element)}
-          onClick={close}
+          onClick={() => props.onClose()}
         >
           <ArrowLeft size={15} aria-hidden="true" /> Back to editor
         </button>
@@ -78,7 +68,7 @@ export function SettingsView(props: { onClose?: () => void } = {}) {
             <For each={appearances}>
               {(theme) => (
                 <option value={theme}>
-                  {theme === "cmyk" ? "CMYK" : theme[0].toUpperCase() + theme.slice(1)}
+                  {theme === "cmyk" ? "CMYK" : theme.charAt(0).toUpperCase() + theme.slice(1)}
                 </option>
               )}
             </For>
@@ -169,7 +159,7 @@ export function SettingsView(props: { onClose?: () => void } = {}) {
           Filename template
           <input
             class="input input-sm mt-1 w-full min-w-0"
-            maxLength={maxFilenameTemplateLength}
+            maxlength={maxFilenameTemplateLength}
             value={settings().filenameTemplate}
             onInput={(event) => {
               const value = event.currentTarget.value;
@@ -399,7 +389,7 @@ export function SettingsView(props: { onClose?: () => void } = {}) {
         </dl>
         <p>Settings revision {settingsRevision()}</p>
       </details>
-      <div aria-busy={settingsPending() || serverSettingsLoading()}>
+      <div aria-busy={settingsPending() || serverSettingsLoading() ? "true" : "false"}>
         <p role="status">{serverSettingsStatus()}</p>
         <button
           class="btn btn-ghost btn-sm"

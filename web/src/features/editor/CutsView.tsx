@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
-import { ArrowDown, ArrowUp, Play, Repeat2, Scissors, Trash2 } from "lucide-solid";
+import { ArrowDown, ArrowUp, Play, Repeat2, Scissors, Trash2 } from "@lucide/solid";
 import { formatTime } from "../preview/model";
 import { segmentIncluded, type Segment } from "../segments/model";
 import { useWorkspace } from "../../app/WorkspaceContext";
@@ -74,22 +74,26 @@ export function CutsView() {
                     const index = () => entry().index;
                     return (
                       <li
-                        class="cut-row"
-                        classList={{
-                          "is-active": workspace.editor.activeSegmentIndex() === index(),
-                          "is-excluded": !segmentIncluded(segment()),
-                        }}
+                        class={[
+                          "cut-row",
+                          {
+                            "is-active": workspace.editor.activeSegmentIndex() === index(),
+                            "is-excluded": !segmentIncluded(segment()),
+                          },
+                        ]}
                         aria-label={`${segment().label || `Segment ${String(index() + 1).padStart(3, "0")}`}${segmentIncluded(segment()) ? " included" : " excluded"}`}
                         data-segment-id={id}
                       >
                         <button
                           class="cut-select"
                           type="button"
-                          aria-label={`Select cut ${index() + 1}`}
-                          aria-pressed={workspace.editor.activeSegmentIndex() === index()}
+                          aria-pressed={
+                            workspace.editor.activeSegmentIndex() === index() ? "true" : "false"
+                          }
                           onClick={() => workspace.editor.setActiveSegmentIndex(index())}
                         >
                           <strong>
+                            <span class="sr-only">Select cut {index() + 1}: </span>
                             {segment().label || `Segment ${String(index() + 1).padStart(3, "0")}`}
                           </strong>
                           <span class="text-xs">
@@ -119,12 +123,14 @@ export function CutsView() {
                         </label>
                         <label class="cut-label">
                           <input
-                            class="input input-sm validator"
-                            classList={{
-                              "input-error": Boolean(labelErrors()[id]),
-                            }}
+                            class={[
+                              "input input-sm validator",
+                              {
+                                "input-error": Boolean(labelErrors()[id]),
+                              },
+                            ]}
                             aria-label={`Label cut ${index() + 1}`}
-                            aria-invalid={Boolean(labelErrors()[id])}
+                            aria-invalid={labelErrors()[id] ? "true" : "false"}
                             aria-describedby={labelErrors()[id] ? `label-error-${id}` : undefined}
                             value={labelValue(segment(), index())}
                             placeholder="Custom name"
@@ -151,7 +157,7 @@ export function CutsView() {
                             <input
                               class="input input-sm"
                               aria-label={`Cut ${index() + 1} In`}
-                              aria-invalid={Boolean(boundaryErrors()[id])}
+                              aria-invalid={boundaryErrors()[id] ? "true" : "false"}
                               value={boundaryValue(segment(), index(), "start")}
                               onInput={(event) =>
                                 workspace.editor.setBoundaryDraft(
@@ -176,7 +182,7 @@ export function CutsView() {
                             <input
                               class="input input-sm"
                               aria-label={`Cut ${index() + 1} Out`}
-                              aria-invalid={Boolean(boundaryErrors()[id])}
+                              aria-invalid={boundaryErrors()[id] ? "true" : "false"}
                               value={boundaryValue(segment(), index(), "end")}
                               onInput={(event) =>
                                 workspace.editor.setBoundaryDraft(

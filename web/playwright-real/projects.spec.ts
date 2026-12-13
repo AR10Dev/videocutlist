@@ -106,6 +106,59 @@ test("a pending load cannot overwrite a newer local edit", async ({ page }) => {
   await expect(page.getByLabel("Project name", { exact: true })).toHaveValue(updated.name);
 });
 
+test("discard confirmation keeps focus in the topmost dialog and restores it on Escape", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await addMediaWithSegments(page, "sintel-trailer.mp4");
+  const saved = await saveProject(page);
+  // Keep the new project dirty even if the autosave timer fires during keyboard navigation.
+  await page.route("**/api/v2/projects/*", (route) =>
+    route.request().method() === "PUT" ? route.abort() : route.fallback(),
+  );
+  await newProject(page);
+  await addMediaWithSegments(page, "sintel-trailer.mp4");
+  const projectMenu = page.getByRole("button", { name: "Project menu", exact: true });
+  const confirmation = page.getByRole("dialog", { name: "Discard unsaved changes?", exact: true });
+  const cancel = confirmation.getByRole("button", { name: "Cancel", exact: true });
+  const discard = confirmation.getByRole("button", { name: "Discard changes", exact: true });
+
+  await newProject(page);
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(confirmation).toBeHidden();
+  await expect(projectMenu).toBeFocused();
+
+  await projectMenu.click();
+  await page.getByRole("menuitem", { name: "Load project", exact: true }).click();
+  const tools = page.getByRole("dialog", { name: "Project tools", exact: true });
+  const closeTools = tools.getByRole("button", { name: "Close project tools", exact: true });
+  await expect(closeTools).toBeFocused();
+  const savedProject = tools.getByRole("button", { name: saved.name, exact: true });
+  await savedProject.click();
+
+  await expect(cancel).toBeFocused();
+  await savedProject.evaluate((button) => button.focus());
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(discard).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toBeHidden();
+  await expect(savedProject).toBeFocused();
+
+  await savedProject.click();
+  const loading = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/v2/projects/${saved.id}`,
+  );
+  await discard.click();
+  expect((await loading).status()).toBe(200);
+  await expect(tools).toBeVisible();
+  await closeTools.click();
+  await expect(projectMenu).toBeFocused();
+});
+
 test("saves real cuts and restores them after a process restart", async ({
   page,
   context,

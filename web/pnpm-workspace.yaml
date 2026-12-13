@@ -1,18 +1,10 @@
-overrides:
-  "@redocly/openapi-core>js-yaml": 4.3.2
+# Only these pinned releases are newer than pnpm's minimum age.
 minimumReleaseAgeExclude:
-  - "@oxlint-tsgolint/darwin-arm64@7.0.2006"
-  - "@oxlint-tsgolint/darwin-x64@7.0.2006"
-  - "@oxlint-tsgolint/linux-arm64@7.0.2006"
-  - "@oxlint-tsgolint/linux-x64@7.0.2006"
-  - "@oxlint-tsgolint/win32-arm64@7.0.2006"
-  - "@oxlint-tsgolint/win32-x64@7.0.2006"
-  - "@playwright/test@1.65.0"
-  - caniuse-lite@1.0.30001822
-  - electron-to-chromium@1.5.477
-  - lucide-solid@1.69.0
-  - oxlint-tsgolint@7.0.2006
-  - playwright-core@1.65.0
-  - playwright@1.65.0
-  - undici@8.12.4
-  - vite@8.3.6
+  - "@lucide/solid@1.91.0"
+  - "@effect/tsgo@0.77.1"
+  - "@effect/tsgo-*@0.77.1"
+overrides:
+  # Give Solid and Tailwind the same Vite core as vite-plus.
+  vite@*: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  # Match the runner bundled with vite-plus for @effect/vitest's peer.
+  vitest@*: 5.1.2

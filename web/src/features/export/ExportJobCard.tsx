@@ -9,7 +9,7 @@ import {
   LoaderCircle,
   RotateCcw,
   X,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { BatchDownload } from "./BatchDownload";
 import { containerLabel } from "./labels";
 import { OutputDownload } from "./OutputDownload";
@@ -24,7 +24,7 @@ export const jobOutputNames = (job: Job): string[] =>
       ? [job.result.outputName]
       : [];
 
-export const formatBytes = (bytes: number) => {
+const formatBytes = (bytes: number) => {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1000) return `${bytes.toLocaleString()} bytes`;
   const units = ["KB", "MB", "GB", "TB"];
@@ -36,21 +36,6 @@ export const formatBytes = (bytes: number) => {
     if (value < 1000 || next === units.at(-1)) break;
   }
   return `${value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2)} ${unit}`;
-};
-
-export const strategyLabel = (value?: string) => {
-  switch (value) {
-    case "stream_copy_preferred":
-      return "Stream copy preferred";
-    case "stream_copy":
-      return "Stream copy fallback";
-    case "precise_reencode":
-      return "Precise re-encode";
-    case "hybrid_smart_cut":
-      return "Hybrid smart cut";
-    default:
-      return value || "Not reported";
-  }
 };
 
 const destinationKindLabel = (value?: string) => {
@@ -243,7 +228,7 @@ export function ExportJobCard(props: {
             class="btn btn-ghost btn-sm"
             type="button"
             disabled={actionPending()}
-            aria-busy={actionPending()}
+            aria-busy={actionPending() ? "true" : "false"}
             onClick={() => void props.onCancel?.(props.job.id, props.batchId)}
           >
             <Show when={actionPending()} fallback={<X size={15} aria-hidden="true" />}>
@@ -259,7 +244,7 @@ export function ExportJobCard(props: {
             class="btn btn-ghost btn-sm"
             type="button"
             disabled={actionPending()}
-            aria-busy={actionPending()}
+            aria-busy={actionPending() ? "true" : "false"}
             onClick={() => props.onRetry?.(props.job.id, props.batchId)}
           >
             <Show when={actionPending()} fallback={<RotateCcw size={15} aria-hidden="true" />}>

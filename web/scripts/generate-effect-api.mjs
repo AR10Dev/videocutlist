@@ -133,19 +133,17 @@ try {
     "waveform.openapi.yaml",
   );
   const waveformStart = waveformOutput.indexOf("export type Waveform = ");
-  const waveformEnd = waveformOutput.indexOf("\n// schemas", waveformStart);
-  if (waveformStart < 0 || waveformEnd < 0)
+  const waveformEnd = waveformOutput.indexOf("\nexport type NativeWaveformSchemaOnly200 = ");
+  if (waveformStart < 0 || waveformEnd <= waveformStart)
     throw new Error("Unexpected generator output; refusing to omit native Waveform schema");
   const waveformCodec = waveformOutput.slice(waveformStart, waveformEnd).trim();
+  if (!waveformCodec.includes("\nexport const Waveform = "))
+    throw new Error("Unexpected generator output; missing native Waveform codec");
   if (generated.includes("export type Waveform = "))
     throw new Error("Waveform unexpectedly entered the JSON API generation");
-  const importEnd = generated.indexOf("\n// non-recursive definitions");
-  if (importEnd < 0) throw new Error("Unexpected HttpApi output; refusing to add Waveform codec");
-  generated =
-    `${generated.slice(0, importEnd)}\n${waveformCodec}\n${generated.slice(importEnd)}`.replace(
-      /^\/\/ (?:non-recursive definitions|schemas)\n/gm,
-      "",
-    );
+  const firstType = generated.indexOf("export type ");
+  if (firstType < 0) throw new Error("Unexpected HttpApi output; refusing to add Waveform codec");
+  generated = `${generated.slice(0, firstType)}${waveformCodec}\n\n${generated.slice(firstType)}`;
 
   const generatedApiClose = ".add(DefaultGroup) {}";
   if (generated.split(generatedApiClose).length !== 2) {
@@ -156,11 +154,15 @@ try {
     `.annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" })\n  .annotate(HttpApi.SuccessParseOptions, { onExcessProperty: "error" })\n  ${generatedApiClose}`,
   );
 
-  const formatted = execFileSync("pnpm", ["exec", "oxfmt", "--stdin-filepath", "effect-api.ts"], {
-    cwd: webRoot,
-    input: generated,
-    encoding: "utf8",
-  });
+  const formatted = execFileSync(
+    "pnpm",
+    ["exec", "vp", "fmt", "--stdin-filepath", "effect-api.ts"],
+    {
+      cwd: webRoot,
+      input: generated,
+      encoding: "utf8",
+    },
+  );
   await writeFile(outputPath, formatted);
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });

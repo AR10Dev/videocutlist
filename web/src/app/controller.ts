@@ -120,7 +120,7 @@ export function createWorkspaceController() {
     registry.set(projectItemsAtom, items);
     return items;
   };
-  const previewMuted = Atom.keepAlive(Atom.make(settings().muted));
+  const previewMuted = Atom.keepAlive(Atom.make(registry.get(server.preferences.value).muted));
   const mutedAtom = Atom.writable<boolean, boolean>(
     (get) => {
       const id = get(identity.state).activeItemId;
@@ -365,15 +365,14 @@ export function createWorkspaceController() {
     }
     markDirty();
   };
-  createEffect(() => {
-    const isDirty = dirty();
+  createEffect(dirty, (isDirty) => {
     if (!isDirty) return;
     const handler = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handler);
-    onCleanup(() => window.removeEventListener("beforeunload", handler));
+    return () => window.removeEventListener("beforeunload", handler);
   });
   const detectionReviewContext = Atom.make((get) => {
     const context = get(identity.state);

@@ -90,6 +90,13 @@
 }
 
 @layer workbench {
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
   .app-shell {
     --media-panel-width: 240px;
     --segments-panel-width: 300px;
@@ -186,9 +193,6 @@
     gap: 4px;
     color: var(--text-muted);
     font-size: 0.68rem;
-  }
-  .project-save-state:has(svg:first-child) {
-    color: var(--color-success);
   }
   .project-save-state svg {
     flex: none;
@@ -673,6 +677,9 @@
   .task-panel section {
     min-width: 0;
   }
+  .workspace-task-tabs .tab[aria-selected="false"]:not(:disabled) {
+    color: var(--color-base-content);
+  }
   .project-panel,
   .export-panel,
   .detection-panel,
@@ -1089,6 +1096,9 @@
     body {
       overflow: auto;
     }
+    body.drawer-open {
+      overflow: hidden;
+    }
     .app-shell {
       height: auto;
       min-height: 100dvh;
@@ -1118,6 +1128,9 @@
     .task-panel {
       right: 8px;
     }
+    .drawer-open {
+      overscroll-behavior: contain;
+    }
     .drawer-backdrop {
       position: fixed;
       z-index: 40;
@@ -1131,9 +1144,6 @@
     }
     .editor-panel {
       overflow: visible;
-    }
-    .app-shell:has(.settings-view) .left-sidebar {
-      display: none;
     }
     .preview-surface {
       height: auto;

@@ -95,10 +95,14 @@ test("adds, selects, splits, and safely removes cuts with the redesigned control
     "true",
   );
   const startHandle = page.getByRole("slider", { name: "Resize cut 1 start" });
-  const originalStart = Number(await startHandle.getAttribute("aria-valuenow"));
-  await startHandle.press("ArrowRight");
-  expect(Number(await startHandle.getAttribute("aria-valuenow"))).toBeGreaterThan(originalStart);
-  await startHandle.press("ArrowLeft");
+  await startHandle.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowUp");
+  await expect(startHandle).toBeFocused();
+  await expect(startHandle).toHaveAttribute("aria-valuenow", "1200");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowDown");
+  await expect(startHandle).toHaveAttribute("aria-valuenow", "1000");
 
   await page.getByLabel("Timeline playhead").fill("2000");
   await page.getByRole("heading", { name: "Timeline" }).focus();

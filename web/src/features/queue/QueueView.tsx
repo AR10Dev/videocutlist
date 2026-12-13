@@ -1,7 +1,7 @@
 import type * as EffectApiTypes from "../../generated/effect-api";
 import { Notice } from "../../components/Notice";
 import { For, Show, createMemo } from "solid-js";
-import { CircleAlert, LoaderCircle, RefreshCw } from "lucide-solid";
+import { CircleAlert, LoaderCircle, RefreshCw } from "@lucide/solid";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { ExportJobCard, jobOutputNames } from "../export/ExportJobCard";
 import { OutputDownload } from "../export/OutputDownload";
@@ -63,11 +63,12 @@ function BatchCard(props: {
         </span>
       </header>
       <Show when={isBatchActive(props.batch)}>
-        <div class="queue-batch-progress" aria-label={`Export batch ${props.ordinal} progress`}>
+        <div class="queue-batch-progress">
           <progress
             class="progress progress-primary"
             value={Math.round(props.batch.progress * 100)}
             max="100"
+            aria-label={`Export batch ${props.ordinal} progress`}
           />
           <span>{Math.round(props.batch.progress * 100)}%</span>
         </div>
@@ -165,7 +166,7 @@ export function QueueView() {
             onClick={workspace.export.refreshBatches}
           >
             <RefreshCw
-              classList={{ spin: workspace.export.batchesRefreshing() }}
+              class={workspace.export.batchesRefreshing() ? "spin" : undefined}
               size={15}
               aria-hidden="true"
             />

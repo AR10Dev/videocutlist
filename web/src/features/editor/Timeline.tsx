@@ -27,10 +27,10 @@ export function Timeline() {
   const workspace = useWorkspace();
   const [dragTarget, setDragTarget] = createSignal<DragTarget>();
   const [hoverMs, setHoverMs] = createSignal<number>();
-  const [visibleWindow, setVisibleWindow] = createSignal({
-    startMs: 0,
-    endMs: workspace.editor.duration(),
-  });
+  const zoom = () => workspace.editor.present().zoom;
+  const [measuredWindow, setMeasuredWindow] = createSignal<{ startMs: number; endMs: number }>();
+  const visibleWindow = () =>
+    measuredWindow() ?? { startMs: 0, endMs: workspace.editor.duration() / zoom() };
   let scroller: HTMLDivElement | undefined;
   let timeline: HTMLDivElement | undefined;
 
@@ -50,7 +50,7 @@ export function Timeline() {
       ),
       widthPx: scroller.clientWidth,
     };
-    setVisibleWindow(next);
+    setMeasuredWindow(next);
     const current = workspace.visibleTimelineRange();
     if (
       current.startMs !== next.startMs ||
@@ -161,13 +161,13 @@ export function Timeline() {
     globalThis.removeEventListener("timeline-fit", onFit);
     globalThis.removeEventListener("timeline-fit-selection", fitSelection);
   });
-  createEffect(() => {
-    setVisibleWindow({
-      startMs: 0,
-      endMs: workspace.editor.duration() / workspace.editor.present().zoom,
-    });
-    requestAnimationFrame(updateWindow);
-  });
+  createEffect(
+    () => [workspace.editor.duration(), zoom()],
+    () => {
+      const frame = requestAnimationFrame(updateWindow);
+      return () => cancelAnimationFrame(frame);
+    },
+  );
   const handlePointerMove = (event: PointerEvent | MouseEvent) => {
     const target = dragTarget();
     if (target) positionFromPointer(event.clientX, target);
@@ -196,7 +196,6 @@ export function Timeline() {
     globalThis.removeEventListener("keydown", handleKeyDown, true);
   });
 
-  const zoom = () => workspace.editor.present().zoom;
   return (
     <div class="timeline-wrap">
       <div
@@ -324,10 +323,12 @@ export function Timeline() {
                 <span
                   class={`timeline-segment segment-tone-${segmentTone(segment)} ${workspace.editor.activeSegmentIndex() === index() ? "is-active" : ""} ${segmentIncluded(segment) ? "is-included" : "is-excluded"}`}
                   role="button"
-                  aria-pressed={workspace.editor.activeSegmentIndex() === index()}
+                  aria-pressed={
+                    workspace.editor.activeSegmentIndex() === index() ? "true" : "false"
+                  }
                   aria-label={`${segment.label || `Segment ${String(index() + 1).padStart(3, "0")}`} · ${segmentIncluded(segment) ? "included" : "excluded"} · ${workspace.editor.activeSegmentIndex() === index() ? "selected" : "not selected"}`}
                   aria-keyshortcuts="ArrowLeft ArrowRight"
-                  tabIndex={0}
+                  tabindex={0}
                   onClick={(event) => {
                     event.stopPropagation();
                     workspace.editor.setActiveSegmentIndex(index());
@@ -369,7 +370,7 @@ export function Timeline() {
                     <span
                       class="cut-handle cut-handle-start"
                       role="slider"
-                      tabIndex={0}
+                      tabindex={0}
                       aria-label={`Resize cut ${index() + 1} start`}
                       aria-valuemin="0"
                       aria-valuemax={segment.endMs - 1}
@@ -393,7 +394,7 @@ export function Timeline() {
                     <span
                       class="cut-handle cut-handle-end"
                       role="slider"
-                      tabIndex={0}
+                      tabindex={0}
                       aria-label={`Resize cut ${index() + 1} end`}
                       aria-valuemin={segment.startMs + 1}
                       aria-valuemax={workspace.editor.duration()}

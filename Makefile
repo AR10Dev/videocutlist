@@ -51,8 +51,7 @@ lint:
 	$(GOLANGCI_LINT) run ./...
 	status=0; for file in $(SHELL_FILES); do shellcheck "$$file" || status=1; done; test "$$status" -eq 0
 	shfmt -d $(SHELL_FILES)
-	$(PNPM) --dir web run lint
-	$(PNPM) --dir web run format:check
+	$(PNPM) --dir web run check
 
 e2e:
 	$(PNPM) --dir web run test:e2e

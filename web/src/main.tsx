@@ -2,7 +2,7 @@ import { RegistryContext, RegistryProvider } from "@effect/atom-solid";
 import { onCleanup, useContext } from "solid-js";
 import { resolveBrowserConfiguration } from "./api";
 import { createAccessBootstrap } from "./features/access/bootstrap";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { App } from "./App";
 import { AccessGate } from "./features/access/AccessGate";
 import "./style.css";

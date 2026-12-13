@@ -11,7 +11,7 @@ import {
   LoaderCircle,
   Save,
   Settings,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { DetectionView } from "./features/detection/DetectionView";
 import { CutsView } from "./features/editor/CutsView";
 import { EditorView } from "./features/editor/EditorView";
@@ -37,13 +37,12 @@ export function App() {
   const { selected, projectName, revision } = controller;
   const projectSaveState = controller.projects.saveState;
   const { settingsOpen, setSettingsOpen, openSettings, appearance } = controller.settings;
-  createEffect(() => {
-    const preference = appearance();
+  createEffect(appearance, (preference) => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => applyAppearance(preference, media.matches);
     apply();
     if (preference === "system") media.addEventListener("change", apply);
-    onCleanup(() => media.removeEventListener("change", apply));
+    return () => media.removeEventListener("change", apply);
   });
   const panel = createWorkspacePanelController({
     server: controller.server,
@@ -72,7 +71,13 @@ export function App() {
     resizePanelWithKeyboard,
     beginPanelResize,
   } = panel;
+  const drawerId = () => {
+    if (!narrowViewport() || settingsOpen()) return;
+    if (mediaOpen()) return "media-panel";
+    if (tasksOpen()) return "segments-panel";
+  };
   let projectMenuTrigger: HTMLButtonElement | undefined;
+  let settingsTrigger: HTMLButtonElement | undefined;
   let shortcutReturnFocus: HTMLElement | undefined;
   let disposed = false;
   const scheduledFrames = new Set<number>();
@@ -83,6 +88,19 @@ export function App() {
     });
     scheduledFrames.add(frame);
   };
+  createEffect(drawerId, (id) => {
+    if (!id) return;
+    document.body.classList.add("drawer-open");
+    scheduleFrame(() => {
+      if (drawerId() !== id) return;
+      const drawer = document.getElementById(id);
+      if (drawer && !drawer.contains(document.activeElement))
+        drawer
+          .querySelector<HTMLButtonElement>("[data-drawer-close]")
+          ?.focus({ preventScroll: true });
+    });
+    return () => document.body.classList.remove("drawer-open");
+  });
   const openHelp = () => {
     shortcutReturnFocus = projectMenuTrigger;
     controller.editor.setShortcutHelpOpen(true);
@@ -91,18 +109,18 @@ export function App() {
   const newProject = async () => {
     const identity = controller.server.registry.get(controller.workspaceIdentity);
     const accepted = !controller.dirty() || (await confirmation.confirm(discardChanges));
+    projectMenuTrigger?.focus({ preventScroll: true });
     if (identity === controller.server.registry.get(controller.workspaceIdentity))
       controller.projects.newProject(accepted);
   };
-  const toggleSettings = () => {
-    if (settingsOpen()) {
-      setSettingsOpen(false);
-      return;
-    }
-    void openSettings();
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    scheduleFrame(() => {
+      if (!settingsOpen()) settingsTrigger?.focus({ preventScroll: true });
+    });
   };
-  createEffect(() => {
-    if (controller.projects.saveConflict()) openMediaPanel(false);
+  createEffect(controller.projects.saveConflict, (conflict) => {
+    if (conflict) openMediaPanel(false);
   });
   onCleanup(() => {
     disposed = true;
@@ -124,18 +142,19 @@ export function App() {
           }}
           onKeyDown={(event) => {
             if (
-              narrowViewport() &&
+              drawerId() &&
               event.key === "Escape" &&
+              !event.isComposing &&
+              event.keyCode !== 229 &&
               !event.defaultPrevented &&
-              !event.target.closest(".modal, dialog, [role='menu']") &&
-              (mediaOpen() || tasksOpen())
+              !event.target.closest(".modal, dialog, [role='menu']")
             ) {
               event.preventDefault();
               closeOpenDrawer();
             }
           }}
         >
-          <div class="workspace-notices">
+          <div class="workspace-notices" inert={Boolean(drawerId())}>
             <RecoveryNotice />
             <ProjectConflictNotice />
             <Show when={projectSaveState() === "failed" && !controller.projects.saveConflict()}>
@@ -157,7 +176,7 @@ export function App() {
           <Show when={projectToolsOpen()}>
             <ProjectDialog
               onClose={() => setProjectToolsOpen(false)}
-              onCloseAutoFocus={() => projectMenuTrigger?.focus()}
+              restoreFocus={() => projectMenuTrigger?.focus()}
             />
           </Show>
           <Dialog
@@ -237,26 +256,33 @@ export function App() {
               </div>
             </Dialog.Portal>
           </Dialog>
-          <Show when={narrowViewport() && (mediaOpen() || tasksOpen())}>
-            <button
-              class="drawer-backdrop"
-              type="button"
-              aria-label="Close open panel"
-              onClick={closeOpenDrawer}
-            />
+          <Show when={drawerId()}>
+            <div class="drawer-backdrop" aria-hidden="true" onClick={closeOpenDrawer} />
           </Show>
           <aside
             id="media-panel"
-            class="left-sidebar"
-            classList={{
-              "is-collapsed": !mediaOpen(),
-              "drawer-open": narrowViewport() && mediaOpen(),
-            }}
+            class={[
+              "left-sidebar",
+              {
+                "is-collapsed": !mediaOpen() || (narrowViewport() && settingsOpen()),
+                "drawer-open": drawerId() === "media-panel",
+              },
+            ]}
             aria-label="Media workspace"
-            aria-hidden={!mediaOpen() || settingsOpen()}
-            role={narrowViewport() ? "dialog" : undefined}
-            aria-modal={narrowViewport() ? "true" : undefined}
+            role={drawerId() === "media-panel" ? "dialog" : undefined}
+            aria-modal={drawerId() === "media-panel" ? "true" : undefined}
+            inert={!mediaOpen() || settingsOpen() || drawerId() === "segments-panel"}
           >
+            <Show when={drawerId() === "media-panel"}>
+              <button
+                class="btn btn-ghost btn-sm m-2 self-end"
+                type="button"
+                data-drawer-close
+                onClick={() => closeMediaPanel()}
+              >
+                Close media library
+              </button>
+            </Show>
             <header class="project-sidebar-header" aria-label="Project controls">
               <div class="project-identity">
                 <strong title={projectName()}>{projectName()}</strong>
@@ -304,9 +330,10 @@ export function App() {
                 <button
                   class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
                   type="button"
-                  title={settingsOpen() ? "Back to editor" : "Settings"}
-                  aria-label={settingsOpen() ? "Back to editor" : "Settings"}
-                  onClick={toggleSettings}
+                  ref={(element) => (settingsTrigger = element)}
+                  title="Settings"
+                  aria-label="Settings"
+                  onClick={() => void openSettings()}
                 >
                   <Settings size={16} aria-hidden="true" />
                 </button>
@@ -376,20 +403,23 @@ export function App() {
             <LibraryView />
           </aside>
           <div
-            class="panel-resizer media-resizer"
-            classList={{ "is-collapsed": !mediaOpen() || settingsOpen() }}
+            class={[
+              "panel-resizer media-resizer",
+              { "is-collapsed": !mediaOpen() || settingsOpen() },
+            ]}
             role="separator"
             aria-label="Resize media panel"
             aria-orientation="vertical"
             aria-valuemin="200"
             aria-valuemax="360"
             aria-valuenow={mediaWidth()}
-            tabIndex={0}
+            tabindex={0}
             onPointerDown={(event) => beginPanelResize("media", event)}
             onDblClick={() => resetPanelWidth("media")}
             onKeyDown={(event) => resizePanelWithKeyboard("media", event)}
           />
           <EditorView
+            inert={Boolean(drawerId())}
             mediaOpen={mediaOpen()}
             tasksOpen={tasksOpen()}
             openMediaPanel={() => (mediaOpen() ? closeMediaPanel() : openMediaPanel())}
@@ -408,15 +438,14 @@ export function App() {
             }}
           />
           <div
-            class="panel-resizer segments-resizer"
-            classList={{ "is-collapsed": !tasksOpen() }}
+            class={["panel-resizer segments-resizer", { "is-collapsed": !tasksOpen() }]}
             role="separator"
             aria-label="Resize segments panel"
             aria-orientation="vertical"
             aria-valuemin="200"
             aria-valuemax="420"
             aria-valuenow={segmentsWidth()}
-            tabIndex={0}
+            tabindex={0}
             onPointerDown={(event) => beginPanelResize("segments", event)}
             onDblClick={() => resetPanelWidth("segments")}
             onKeyDown={(event) => resizePanelWithKeyboard("segments", event)}
@@ -429,17 +458,32 @@ export function App() {
                 selectTask(value);
             }}
             id="segments-panel"
-            class="task-panel"
-            classList={{
-              "is-collapsed": !tasksOpen(),
-              "drawer-open": narrowViewport() && tasksOpen(),
-            }}
+            class={[
+              "task-panel",
+              {
+                "is-collapsed": !tasksOpen() || (narrowViewport() && settingsOpen()),
+                "drawer-open": drawerId() === "segments-panel",
+              },
+            ]}
             aria-label="Segments and workspace tasks"
-            aria-hidden={!tasksOpen() || settingsOpen()}
-            role={narrowViewport() ? "dialog" : undefined}
-            aria-modal={narrowViewport() ? "true" : undefined}
+            role={drawerId() === "segments-panel" ? "dialog" : undefined}
+            aria-modal={drawerId() === "segments-panel" ? "true" : undefined}
+            inert={!tasksOpen() || settingsOpen() || drawerId() === "media-panel"}
           >
-            <Tabs.List class="tabs mb-4 grid grid-cols-3 gap-0.5" aria-label="Workspace tasks">
+            <Show when={drawerId() === "segments-panel"}>
+              <button
+                class="btn btn-ghost btn-sm mb-2"
+                type="button"
+                data-drawer-close
+                onClick={() => closeTaskPanel()}
+              >
+                Close editing tools
+              </button>
+            </Show>
+            <Tabs.List
+              class="tabs workspace-task-tabs mb-4 grid grid-cols-3 gap-0.5"
+              aria-label="Workspace tasks"
+            >
               <Tabs.Trigger
                 id="cuts-tab"
                 value="cuts"
@@ -495,7 +539,7 @@ export function App() {
             </details>
           </Tabs>
           <Show when={settingsOpen()}>
-            <SettingsView onClose={() => setSettingsOpen(false)} />
+            <SettingsView onClose={closeSettings} />
           </Show>
         </main>
       </WorkspaceProvider>

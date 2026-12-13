@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-solid";
 import type * as EffectApiTypes from "../../generated/effect-api";
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import {
   ChevronDown,
   ChevronRight,
@@ -9,7 +9,7 @@ import {
   FolderOpen,
   LoaderCircle,
   RefreshCw,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { Option } from "effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -24,14 +24,14 @@ type Media = EffectApiTypes.Media;
 function MediaThumbnail(props: { item: Media; api: ApiClient; server: ServerState }) {
   const [visible, setVisible] = createSignal(false);
   let thumbnail!: HTMLSpanElement;
-  onMount(() => {
+  onSettled(() => {
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       setVisible(true);
       observer.disconnect();
     });
     observer.observe(thumbnail);
-    onCleanup(() => observer.disconnect());
+    return () => observer.disconnect();
   });
   const empty = Atom.make(AsyncResult.initial<string, Error>());
   const resource = createMemo(() =>
@@ -63,11 +63,11 @@ function MediaItems(props: {
             <button
               class="btn btn-ghost btn-sm justify-start"
               aria-pressed={workspace.selected()?.id === item.id ? "true" : "false"}
-              aria-label={`Select ${item.name}`}
               onClick={() => props.onChoose(item)}
             >
               <MediaThumbnail item={item} api={props.api} server={workspace.server} />
               <span class="media-file-copy">
+                <span class="sr-only">Select </span>
                 <strong>{item.name}</strong>
                 <span>{formatLibraryDuration(item.durationMs)}</span>
                 <small>{mediaSummary(item)}</small>
@@ -90,7 +90,7 @@ function FolderBranch(props: {
     <li>
       <button
         class="folder btn btn-ghost btn-sm"
-        aria-expanded={open()}
+        aria-expanded={open() ? "true" : "false"}
         onClick={() => setOpen(!open())}
       >
         <Show when={open()} fallback={<ChevronRight size={15} aria-hidden="true" />}>
@@ -193,14 +193,16 @@ export function LibraryView() {
   };
   return (
     <section
-      class="media-panel"
-      classList={{ "has-selection": Boolean(selected()), "explorer-open": explorerOpen() }}
+      class={[
+        "media-panel",
+        { "has-selection": Boolean(selected()), "explorer-open": explorerOpen() },
+      ]}
       aria-label="Media library"
     >
       <div class="panel-heading">
         <button
           class="folder btn btn-ghost btn-sm mr-auto w-auto!"
-          aria-expanded={rootOpen()}
+          aria-expanded={rootOpen() ? "true" : "false"}
           aria-controls="all-media-contents"
           onClick={() => setRootOpen((open) => !open)}
         >
@@ -305,8 +307,7 @@ export function LibraryView() {
       <Show when={rootOpen()}>
         <nav
           id="all-media-contents"
-          class="file-tree"
-          classList={{ "is-open": explorerOpen() }}
+          class={["file-tree", { "is-open": explorerOpen() }]}
           aria-label="Media folders"
         >
           <div class="folder-contents">

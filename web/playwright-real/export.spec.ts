@@ -198,20 +198,24 @@ test("downloads with independent frontend and backend path prefixes", async ({
 for (const target of ["batch", "job"] as const) {
   test(`interrupted ${target} cancellation restores running exports`, async ({ page }) => {
     const now = new Date().toISOString();
+    const job = {
+      id: "j_regression123456",
+      type: "export",
+      state: "running",
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
     const batch = {
       batchId: "b_regression123456",
       state: "running",
       progress: 0.25,
-      jobs: [
-        {
-          id: "j_regression123456",
-          type: "export",
-          state: "running",
-          revision: 1,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ],
+      jobs: [job],
+    };
+    const staleBatch = {
+      ...batch,
+      state: "failed",
+      jobs: batch.jobs.map((job) => ({ ...job, state: "failed" })),
     };
     await page.route("**/api/v2/batches?*", (route) =>
       route.fulfill({ json: { items: [batch], nextCursor: null } }),
@@ -219,7 +223,9 @@ for (const target of ["batch", "job"] as const) {
     await page.route("**/api/v2/batches/*/events", (route) =>
       route.fulfill({
         contentType: "text/event-stream",
-        body: `event: snapshot\ndata: ${JSON.stringify(batch)}\n\n`,
+        body: (job.revision > 2 ? [staleBatch, batch] : [batch])
+          .map((snapshot) => `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
+          .join(""),
       }),
     );
     let releaseCancellation = () => {};
@@ -250,8 +256,13 @@ for (const target of ["batch", "job"] as const) {
       await expect(card.getByText("cancelled", { exact: true })).toHaveCount(0);
       await expect(card.getByText("running", { exact: true })).toHaveCount(2);
       batch.progress = 0.5;
-      batch.jobs[0].revision = 2;
-      await expect(card.getByLabel("Export batch 1 progress")).toContainText("50%");
+      job.revision = 2;
+      const progress = card.getByRole("progressbar", { name: "Export batch 1 progress" });
+      await expect(progress).toHaveAttribute("value", "50");
+      // A terminal snapshot with older job revisions must not stop observation.
+      batch.progress = 0.75;
+      job.revision = 3;
+      await expect(progress).toHaveAttribute("value", "75");
     } finally {
       releaseCancellation();
     }
@@ -377,7 +388,7 @@ test("downloads video-only merged MOV gaps with explicit tracks and precise enco
 
 test("downloads a probed merged MKV using hybrid smart cut", async ({ page }, testInfo) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Select sintel-trailer.mkv", exact: true }).click();
+  await page.getByRole("button", { name: "Select sintel-trailer.mkv" }).click();
 
   await addSegment(page, 1_000, 11_000);
   await addSegment(page, 13_000, 23_000, true);
