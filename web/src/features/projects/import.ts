@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { Project, ProjectImportResult, ProjectInput } from "../../generated/effect-api";
 import type { WorkspaceController } from "../../app/controller";
 import { runServerMutation } from "../../app/server";
-import { validateSegments } from "../preview/model";
+import { validateSegments } from "../segments/model";
 import {
   downloadInterchangeAttachment,
   readInterchangeAttachment,

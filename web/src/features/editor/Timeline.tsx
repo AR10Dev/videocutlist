@@ -1,7 +1,8 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { animate } from "motion";
 import { viewportScale } from "../preview/assets";
-import { formatTime, segmentIncluded } from "../preview/model";
+import { formatTime } from "../preview/model";
+import { segmentIncluded } from "../segments/model";
 import {
   fitSelectionZoom,
   timelineNudgeMs,

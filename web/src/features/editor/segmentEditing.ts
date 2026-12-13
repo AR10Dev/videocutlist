@@ -1,5 +1,4 @@
-import { newSegmentId, type Segment } from "../preview/model";
-import { validateSegments } from "../preview/model";
+import { newSegmentId, validateSegments, type Segment } from "../segments/model";
 
 export const removeSegment = (segments: Segment[], index: number) =>
   segments.filter((_, current) => current !== index);

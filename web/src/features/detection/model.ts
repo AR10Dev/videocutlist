@@ -1,5 +1,5 @@
 import type * as EffectApiTypes from "../../generated/effect-api";
-import type { Segment } from "../preview/model";
+import type { Segment } from "../segments/model";
 
 export type DetectionKind = EffectApiTypes.DetectionInput["kind"];
 export type RangeCandidate = Extract<

@@ -23,7 +23,7 @@ import {
   type DetectionKind,
   skippedCandidateSummary,
 } from "./model";
-import type { Segment } from "../preview/model";
+import type { Segment } from "../segments/model";
 
 type Media = EffectApiTypes.Media;
 type Project = EffectApiTypes.Project;

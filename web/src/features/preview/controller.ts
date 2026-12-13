@@ -7,6 +7,7 @@ import type { ServerState } from "../../app/server";
 import { createPreviewAssets } from "./resources";
 import { type NativeMediaApiClient } from "../../api";
 
+import { segmentIncluded, type Segment } from "../segments/model";
 import type { BrowserPreferences } from "../settings/model";
 import {
   canStreamPreview,
@@ -16,10 +17,9 @@ import {
   previewMediaRequest,
   observePreviewPlayer,
   watchedMediaPosition,
-  segmentIncluded,
   type PreviewDiagnostics,
   type PreviewPlaybackMode,
-  type Segment,
+  type PreviewRange,
 } from "./model";
 
 type Media = EffectApiTypes.Media;

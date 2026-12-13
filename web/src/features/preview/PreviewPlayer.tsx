@@ -12,7 +12,8 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-solid";
-import { canStreamPreview, segmentIncluded } from "./model";
+import { segmentIncluded } from "../segments/model";
+import { canStreamPreview } from "./model";
 import { useWorkspace } from "../../app/WorkspaceContext";
 
 type IconButtonProps = {

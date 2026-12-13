@@ -30,7 +30,7 @@ import {
   validateSegmentLabel,
   validateSegments,
   type Segment,
-} from "../preview/model";
+} from "../segments/model";
 
 type Media = EffectApiTypes.Media;
 type Track = {
