@@ -17,21 +17,44 @@ const preflightFailureMessage = (failure: unknown): string => {
 };
 
 export function createExportPreflight(server: ServerState, preflightKey: Atom.Atom<string>) {
-  const { registry, runtime } = server;
-  const generatedApi = server.generatedApi;
-  const preflightMutation = generatedApi.mutation("default", "preflightExport");
-  const preflightRequest = (request: { projectId: string; input: EffectApiTypes.ExportInput }) =>
-    runServerMutation(registry, preflightMutation, {
+  const preflightMutation = server.generatedApi.mutation("default", "preflightExport");
+  const { resultAtom, ...commands } = createPreflightState(server, preflightKey, (request) =>
+    runServerMutation(server.registry, preflightMutation, {
       params: { projectId: request.projectId },
       payload: request.input,
-    });
-
-  type PreflightContext = {
-    projectId: string;
-    input: EffectApiTypes.ExportInput;
-    dirty: boolean;
-    valid: boolean;
+    }),
+  );
+  const observedPreflight = useAtomValue(() => resultAtom);
+  const preflightResult = () => {
+    observedPreflight();
+    return server.registry.get(resultAtom);
   };
+  return {
+    ...commands,
+    preflightResult,
+    preflight: () => {
+      const result = preflightResult();
+      return AsyncResult.isSuccess(result) ? result.value : undefined;
+    },
+    preflightPending: () => preflightResult().waiting,
+    preflightError: () => {
+      const result = preflightResult();
+      return AsyncResult.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)
+        ? preflightFailureMessage(Cause.squash(result.cause))
+        : "";
+    },
+  };
+}
+
+type PreflightRequest = { projectId: string; input: EffectApiTypes.ExportInput };
+type PreflightContext = PreflightRequest & { dirty: boolean; valid: boolean };
+
+export function createPreflightState<R>(
+  server: Pick<ServerState, "registry"> & { runtime: Atom.AtomRuntime<R> },
+  preflightKey: Atom.Atom<string>,
+  preflightRequest: (request: PreflightRequest) => Effect.Effect<ExportPreflight, unknown>,
+) {
+  const { registry, runtime } = server;
   const preflightIntent = Atom.keepAlive(
     Atom.make<{ mode: "automatic" } | { mode: "submission" | "checked"; key?: string }>({
       mode: "automatic",
@@ -59,10 +82,7 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
   );
   const preflightCommand = Atom.keepAlive(
     runtime.fn(
-      (
-        request: { projectId: string; input: EffectApiTypes.ExportInput; key: string },
-        get,
-      ): ReturnType<typeof preflightRequest> => {
+      (request: PreflightRequest & { key: string }, get): ReturnType<typeof preflightRequest> => {
         if (get(preflightKey) !== request.key) return Effect.interrupt;
 
         get.subscribe(preflightKey, (key) => {
@@ -72,7 +92,7 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
       },
     ),
   );
-  const preflightResultAtom = Atom.make((get) => {
+  const resultAtom = Atom.make((get) => {
     const intent = get(preflightIntent);
     const result =
       intent.mode !== "automatic" && intent.key === get(preflightKey)
@@ -83,29 +103,13 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
       ? AsyncResult.initial<ExportPreflight | undefined, unknown>(true)
       : result;
   });
-  const observedPreflight = useAtomValue(() => preflightResultAtom);
-  const preflightResult = () => {
-    observedPreflight();
-    return registry.get(preflightResultAtom);
-  };
-  const preflight = () => {
-    const result = preflightResult();
-    return AsyncResult.isSuccess(result) ? result.value : undefined;
-  };
-  const preflightPending = () => preflightResult().waiting;
-  const preflightError = () => {
-    const result = preflightResult();
-    return AsyncResult.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)
-      ? preflightFailureMessage(Cause.squash(result.cause))
-      : "";
-  };
   const suspendAutomaticPreflight = () => {
     registry.set(preflightIntent, { mode: "submission" });
 
     registry.get(automaticPreflight);
     registry.set(preflightCommand, Atom.Reset);
   };
-  const freshPreflight = (request: { projectId: string; input: EffectApiTypes.ExportInput }) =>
+  const freshPreflight = (request: PreflightRequest) =>
     Effect.suspend(() => {
       const key = registry.get(preflightKey);
       registry.set(preflightIntent, { mode: "submission", key });
@@ -129,11 +133,8 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
       registry.set(preflightIntent, { mode: "checked", key: intent.key });
   };
   return {
-    preflightResult,
+    resultAtom,
     finishPreflight,
-    preflight,
-    preflightPending,
-    preflightError,
     suspendAutomaticPreflight,
     freshPreflight,
     cancelPreflight,
