@@ -27,6 +27,8 @@ func main() {
 		{`"github.com/oapi-codegen/nullable"`, ""},
 		{`"github.com/oapi-codegen/runtime"`, ""},
 		{"json.RawMessage", "jsontext.Value"},
+		{"runtime.JSONMarshal(", "json.Marshal("},
+		{"runtime.JSONUnmarshal(", "json.Unmarshal("},
 		{"nullable.Nullable", "Nullable"},
 		{"b, err := t.union.MarshalJSON()", "b, err := json.Marshal(t.union)"},
 		{"err := t.union.UnmarshalJSON(b)", "err := json.Unmarshal(b, &t.union)"},
