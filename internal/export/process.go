@@ -1,6 +1,7 @@
 package export
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,10 +28,6 @@ func (s Service) concatToFile(ctx context.Context, workRoot *os.Root, workDirect
 }
 
 func (s Service) runWithOutput(ctx context.Context, source, output, directory *os.File, args []string, policy exportpolicy.Policy) error {
-	path := s.FFmpegPath
-	if path == "" {
-		path = "ffmpeg"
-	}
 	args = slices.Clone(args)
 	extraFiles := make([]*os.File, 0, 3)
 	if source != nil {
@@ -56,17 +53,16 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 	if directory != nil {
 		extraFiles = append(extraFiles, directory)
 	}
-	cmd := exec.Command(path, args...)
+	cmd := s.ffmpegCommand(ctx, args...)
 	if directory != nil {
-
 		cmd.Dir = fdinput.Directory(directory)
 	}
 	cmd.ExtraFiles = extraFiles
 	stderr := processio.NewLimitedBuffer(maxStderrBytes, errors.New("stderr exceeds limit"))
 	cmd.Stderr = stderr
-	if err := runCommand(ctx, cmd); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %w", ErrCancelled, err)
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())
 		}
 		if stderr.Err() != nil {
 			return fmt.Errorf("ffmpeg output exceeded limit: %w", stderr.Err())
@@ -79,27 +75,11 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 	return nil
 }
 
-func runCommand(ctx context.Context, cmd *exec.Cmd) error {
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		_ = terminate(cmd.Process)
-		timer := time.NewTimer(2 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			_ = cmd.Process.Kill()
-			<-done
-		}
-		return ctx.Err()
-	}
+func (s Service) ffmpegCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, cmp.Or(s.FFmpegPath, "ffmpeg"), args...)
+	cmd.Cancel = func() error { return terminate(cmd.Process) }
+	cmd.WaitDelay = 2 * time.Second
+	return cmd
 }
 
 func sourceArgument() string {
