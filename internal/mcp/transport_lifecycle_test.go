@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net"
 	"net/http"
@@ -136,6 +137,39 @@ func waitLifecycle(t *testing.T, signal <-chan struct{}, name string) {
 	case <-signal:
 	case <-time.After(lifecycleWait):
 		t.Fatalf("timed out waiting for %s", name)
+	}
+}
+
+func TestTransportPreservesNumericIDs(t *testing.T) {
+	tool := newLifecycleTool(false)
+	fixture, transport := newLifecycleTransport(t, 1, tool, nil)
+	transport.config.MaxConcurrentRequests = 2
+	sessionID := initializeLifecycleSession(t, transport, fixture.secret)
+	post := func(body string) *httptest.ResponseRecorder {
+		return lifecycleRequest(t.Context(), t, transport, fixture.secret, http.MethodPost, body, sessionID)
+	}
+	check := func(response *httptest.ResponseRecorder, status int, id string) {
+		t.Helper()
+		var reply map[string]jsontext.Value
+		if response.Code != status || response.Header().Get("Content-Type") != "application/json" ||
+			json.Unmarshal(response.Body.Bytes(), &reply) != nil || string(reply["id"]) != id {
+			t.Fatalf("want status %d with ID %s, got %d: %s", status, id, response.Code, response.Body)
+		}
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- post(`{"jsonrpc":"2.0","id":9007199254740993,"method":"tools/call","params":{"name":"hold","arguments":{}}}`)
+	}()
+	waitLifecycle(t, tool.entered, "tool entry")
+	duplicate := post(`{"jsonrpc":"2.0","id":9007199254740993.0e+0,"method":"ping"}`)
+	check(duplicate, http.StatusBadRequest, "9007199254740993.0e+0")
+	tool.unblock()
+	select {
+	case response := <-done:
+		check(response, http.StatusOK, "9007199254740993")
+	case <-time.After(lifecycleWait):
+		t.Fatal("timed out waiting for numeric request")
 	}
 }
 
