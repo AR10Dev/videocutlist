@@ -4,6 +4,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useServerAtom } from "../../app/server";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { useConfirmation, discardChanges } from "../../components/ConfirmDialog";
+import { LoadMoreButton } from "../../components/LoadMoreButton";
 import { createProjectBrowser } from "./browser";
 
 export function ProjectBrowser() {
@@ -24,6 +25,7 @@ export function ProjectBrowser() {
     if (identity === server.registry.get(workspaceIdentity))
       projects.loadProject(id, undefined, accepted);
   };
+  let projectList!: HTMLUListElement;
   onCleanup(browser.close);
   return (
     <details
@@ -43,7 +45,12 @@ export function ProjectBrowser() {
       <Show when={message()}>
         <p role="status">{message()}</p>
       </Show>
-      <ul class="project-items" aria-label="Saved projects">
+      <ul
+        ref={(element) => (projectList = element)}
+        class="project-items"
+        aria-label="Saved projects"
+        tabindex={-1}
+      >
         <For each={page().items}>
           {(project) => (
             <li>
@@ -64,15 +71,13 @@ export function ProjectBrowser() {
           )}
         </For>
       </ul>
-      <Show when={page().nextCursor}>
-        <button
-          class="btn btn-ghost btn-sm"
-          disabled={operation.waiting()}
-          onClick={browser.loadMore}
-        >
-          Load more projects
-        </button>
-      </Show>
+      <LoadMoreButton
+        label="Load more projects"
+        cursor={page().nextCursor}
+        waiting={operation.waiting()}
+        list={() => projectList}
+        onLoad={browser.loadMore}
+      />
     </details>
   );
 }
