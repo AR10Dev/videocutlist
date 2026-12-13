@@ -21,9 +21,9 @@ var (
 )
 
 const (
-	terminalFinalizationTimeout = 5 * time.Second
-	terminalOperationTimeout    = 100 * time.Millisecond
-	terminalTransitionBackoff   = 10 * time.Millisecond
+	terminalShutdownGrace     = 5 * time.Second
+	terminalOperationTimeout  = 100 * time.Millisecond
+	terminalTransitionBackoff = 10 * time.Millisecond
 )
 
 type SchedulerConfig struct {
@@ -298,8 +298,17 @@ func (s *Scheduler) worker() {
 
 func (s *Scheduler) finalize(job model.Job, outcome JobOutcome, cancellation error) {
 	started := time.Now()
-	ctx, cancel := context.WithDeadline(context.Background(), started.Add(terminalFinalizationTimeout))
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Keep the outcome while live; only shutdown puts a deadline on retries.
+	stop := context.AfterFunc(s.ctx, func() {
+		select {
+		case <-time.After(terminalShutdownGrace):
+			cancel()
+		case <-ctx.Done():
+		}
+	})
+	defer stop()
 	failed := false
 	defer func() {
 		if s.config.TerminalFinalization != nil {
