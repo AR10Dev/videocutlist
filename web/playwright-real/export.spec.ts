@@ -415,6 +415,9 @@ test("creates, downloads, and verifies selected real-media export scenarios", as
   await page.getByLabel("Destination", { exact: true }).selectOption("download");
   await page.getByText("Advanced naming", { exact: true }).click();
   await page.getByLabel("Filename template").fill("ui-{source}-{segment}.{ext}");
+  const previews = page.getByRole("list", { name: "Filename previews" }).getByRole("listitem");
+  await expect(previews).toHaveCount(4);
+  await expect(previews.filter({ hasText: "ui-" })).toHaveCount(2);
   await expect(page.locator(".export-track-fieldset > summary")).toHaveText("Tracks (auto)");
   const separateBatch = await createClips(page, 2);
   await expect(separateBatch).toContainText("MP4");
