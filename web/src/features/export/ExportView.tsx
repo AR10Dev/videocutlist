@@ -465,9 +465,9 @@ export function ExportView(props: ExportViewProps = {}) {
                 </div>
                 <Show when={summary().some((item) => item.filenamePreviews.length > 0)}>
                   <ul aria-label="Filename previews">
-                    <For each={summary()}>
+                    <For each={summary()} keyed={(item) => item.id}>
                       {(item) => (
-                        <For each={item.filenamePreviews}>
+                        <For each={item().filenamePreviews}>
                           {(filename) => (
                             <li>
                               <code>{filename}</code>

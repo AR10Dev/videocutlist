@@ -1,3 +1,4 @@
+import { createMemo } from "solid-js";
 import type { WorkspaceController } from "../../app/controller";
 import type { ExportContainer } from "../projects/model";
 import { summarizeExports } from "./summary";
@@ -20,8 +21,9 @@ export function createExportPlan(workspace: WorkspaceController) {
     preflightPending,
   } = exportFeature;
   const tracks = workspace.editor.tracks;
-  const summary = () =>
-    summarizeExports(editableItems().filter((item) => exportItemIDs().includes(item.id)));
+  const summary = createMemo(() =>
+    summarizeExports(editableItems().filter((item) => exportItemIDs().includes(item.id))),
+  );
   const emptyItem = () =>
     exportSelection() === "segments" ? summary().find((item) => item.outputs === 0) : undefined;
   const expectedOutputs = () => summary().reduce((total, item) => total + item.outputs, 0);
