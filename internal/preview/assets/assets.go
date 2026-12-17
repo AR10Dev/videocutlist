@@ -390,6 +390,10 @@ func run(ctx context.Context, path string, file *os.File, args []string, max int
 		_ = stdout.Close()
 	}
 	waitErr := cmd.Wait()
+	// CommandContext can report a killed process instead of the request cancellation.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if readErr != nil {
 		return nil, fmt.Errorf("ffmpeg output: %w", readErr)
 	}
