@@ -28,6 +28,9 @@ test("narrow Settings passes automated accessibility checks", async ({ page }) =
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Back to editor" })).toBeFocused();
   await expectNoAccessibilityViolations(page);
+  await page.getByRole("combobox", { name: "Go to settings section" }).selectOption("mcp");
+  await expect(page.getByRole("textbox", { name: "Credential name" })).toBeVisible();
+  await expectNoAccessibilityViolations(page);
 });
 
 test("loaded editor with active trim handles passes automated accessibility checks", async ({

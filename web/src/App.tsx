@@ -135,7 +135,7 @@ export function App() {
       <WorkspaceProvider value={controller}>
         <confirmation.View />
         <main
-          class="app-shell"
+          class={["app-shell", { "settings-open": settingsOpen() }]}
           aria-label="VideoCutlist segment selection"
           style={{
             "--media-panel-width": `${mediaWidth()}px`,

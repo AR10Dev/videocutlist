@@ -21,11 +21,12 @@ test("browser export defaults never silently change a saved project's options", 
   await setRange(page, 100, 700);
   await saveProject(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Mute previews" }).check();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   await page.getByLabel("Cut strategy").selectOption("precise_reencode");
   await page
     .getByRole("textbox", { name: "Filename template", exact: true })
     .fill("future-{segment}.{ext}");
-  await page.getByRole("checkbox", { name: "Mute previews" }).check();
   await page.getByRole("button", { name: "Back to editor" }).click();
   await expect(page.getByRole("status", { name: "Project status" })).toHaveText("Saved");
   await expect(page.getByRole("button", { name: "Mute preview", exact: true })).toBeVisible();
@@ -71,10 +72,14 @@ test("unavailable browser storage still permits settings reset and new project",
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const defaults = page.getByRole("button", { name: "Export", exact: true });
+  await defaults.click();
   await page.getByLabel("Filename template").fill("clip-{segment}.{ext}");
   await page.getByLabel("Filename template").fill("x".repeat(161));
   await expect(page.getByLabel("Filename template")).toHaveValue("x".repeat(160));
+  await page.getByRole("button", { name: "General" }).click();
   await page.getByRole("button", { name: "Reset browser preferences" }).click();
+  await defaults.click();
   await expect(page.getByLabel("Filename template")).toHaveValue("{source}-{segment}.{ext}");
   await page.getByRole("button", { name: "Back to editor" }).click();
   await newProject(page);
@@ -160,6 +165,47 @@ test("desktop panel resize ignores other pointers and rolls back on cancellation
   await expect(separator).toBeFocused();
 });
 
+test("full-screen settings show one section and keep drafts across navigation and resize", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await expect(settings).toBeVisible();
+  for (const selector of [".settings-heading", ".settings-status"]) {
+    await expect(settings.locator(selector)).toHaveCSS("width", "1920px");
+  }
+  const pane = (await settings.locator(".settings-content").boundingBox())!;
+  expect(pane.x + pane.width).toBe(1920);
+  const nav = settings.getByRole("navigation", { name: "Settings sections" });
+  const active = nav.locator("[aria-current=true]");
+  await expect(active).toHaveText("General");
+  await expect(settings.getByRole("combobox", { name: "Theme" })).toBeVisible();
+  await expect(settings.getByRole("region")).toHaveCount(1);
+  await nav.getByRole("button", { name: "MCP access" }).press("Enter");
+  await expect(active).toHaveText("MCP access");
+  const draft = settings.getByRole("textbox", { name: "Credential name" });
+  await draft.fill("Editing workstation");
+  await nav.getByRole("button", { name: "Server" }).click();
+  await expect(draft).toBeHidden();
+  await expect(settings.getByLabel("Export concurrency", { exact: true })).toBeInViewport();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const select = settings.getByRole("combobox", { name: "Go to settings section" });
+  await expect(select).toHaveValue("processing");
+  await expect(nav).toBeHidden();
+  for (const label of ["Media library", "Destinations", "Diagnostics", "MCP access"]) {
+    await select.selectOption({ label });
+    await expect(settings.getByRole("heading", { name: label, exact: true })).toBeInViewport();
+    await expect(settings.getByRole("region")).toHaveCount(1);
+  }
+  await expect(draft).toHaveValue("Editing workstation");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(active).toHaveText("MCP access");
+  await expect(draft).toHaveValue("Editing workstation");
+});
+
 test("settings fit at 320px and return focus to the opener", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto("/");
@@ -167,12 +213,16 @@ test("settings fit at 320px and return focus to the opener", async ({ page }) =>
   await settings.click();
   const back = page.getByRole("button", { name: "Back to editor" });
   await expect(back).toBeFocused();
+  const jump = page.getByRole("combobox", { name: "Go to settings section" });
+  await jump.selectOption("mcp");
+  await expect(page.getByRole("heading", { name: "MCP access" })).toBeFocused();
   await expect(page.getByText(/Unattended exports still require/)).toBeVisible();
-  const width = await page.locator(".settings-view").evaluate((element) => ({
-    client: element.clientWidth,
-    scroll: element.scrollWidth,
-  }));
-  expect(width.scroll).toBeLessThanOrEqual(width.client + 1);
+  await jump.selectOption("processing");
+  await expect(page.getByLabel("Export concurrency", { exact: true })).toBeVisible();
+  for (const selector of [".settings-view", ".settings-content"]) {
+    const overflow = await page.locator(selector).evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  }
   await back.click();
   await expect(settings).toBeFocused();
 });

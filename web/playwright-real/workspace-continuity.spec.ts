@@ -31,6 +31,8 @@ test("settings preserves playback while hidden and after returning", async ({ pa
     .toBeGreaterThan(0.2);
   const before = await video.evaluate((v: HTMLVideoElement) => v.currentTime);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Diagnostics" }).click();
+  await expect(page.getByText("Offset", { exact: true })).toBeVisible();
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused)).toBe(true);
   await expect
     .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))

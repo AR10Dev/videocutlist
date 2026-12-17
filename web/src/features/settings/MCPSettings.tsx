@@ -93,15 +93,19 @@ export function MCPSettings() {
 
   return (
     <section aria-labelledby="mcp-settings-heading">
-      <h3 id="mcp-settings-heading">MCP access</h3>
-      <button
-        class="btn btn-sm"
-        type="button"
-        disabled={settingsPending() || mcpLoading() || mcpPending()}
-        onClick={() => void loadMCPSettings()}
-      >
-        Refresh MCP settings
-      </button>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="mcp-settings-heading" tabindex={-1}>
+          MCP access
+        </h3>
+        <button
+          class="btn btn-sm"
+          type="button"
+          disabled={settingsPending() || mcpLoading() || mcpPending()}
+          onClick={() => void loadMCPSettings()}
+        >
+          Refresh MCP settings
+        </button>
+      </div>
       <Show when={mcpLoading()}>
         <p role="status">Loading MCP administration settings…</p>
       </Show>
@@ -114,23 +118,26 @@ export function MCPSettings() {
       <Show when={mcpSettings()}>
         {(settings) => (
           <>
-            <label>
-              <input
-                class="toggle toggle-sm"
-                type="checkbox"
-                checked={settings().enabled}
-                disabled={settingsPending() || mcpLoading() || mcpPending()}
-                onChange={(event) => void setMCPEnabled(event.currentTarget.checked)}
-              />
-              Enable MCP
-            </label>
-            <p>
-              Disabled by default. Enabling MCP does not change the server listener, firewall, or
-              remote access.
-            </p>
-            <div class="card card-border card-sm my-3">
-              <div class="card-body">
-                <h4 class="card-title">Connection</h4>
+            <div class="settings-pair mt-3 grid lg:grid-cols-2">
+              <div>
+                <label class="mb-2 font-semibold">
+                  <input
+                    class="toggle toggle-sm"
+                    type="checkbox"
+                    checked={settings().enabled}
+                    disabled={settingsPending() || mcpLoading() || mcpPending()}
+                    onChange={(event) => void setMCPEnabled(event.currentTarget.checked)}
+                  />
+                  Enable MCP
+                </label>
+                <p>
+                  Disabled by default. Enabling MCP does not change the server listener, firewall,
+                  or remote access.
+                </p>
+                <p>{settings().remoteAccessGuidance}</p>
+              </div>
+              <div>
+                <h4 class="mb-2 text-sm font-semibold">Connection</h4>
                 <p>
                   Endpoint: <code>{settings().endpoint}</code>
                 </p>
@@ -138,7 +145,6 @@ export function MCPSettings() {
                   Send <code>Authorization: Bearer &lt;one-time-secret&gt;</code> with every MCP
                   request.
                 </p>
-                <p>{settings().remoteAccessGuidance}</p>
                 <p>{settings().clientCompatibility}</p>
               </div>
             </div>
@@ -163,153 +169,169 @@ export function MCPSettings() {
             <form class="card card-border card-sm my-3" onSubmit={submit}>
               <div class="card-body">
                 <h4 class="card-title">Create credential</h4>
-                <label>
-                  Credential name
-                  <input
-                    class="input input-sm w-full min-w-0"
-                    required
-                    maxlength="120"
-                    value={name()}
-                    onInput={(event) => updateMCPDraft("name", event.currentTarget.value)}
-                  />
-                </label>
-                <fieldset class="fieldset">
-                  <legend class="fieldset-legend">Permissions</legend>
-                  <p class="label whitespace-normal">No permissions are selected by default.</p>
-                  <For each={settings().permissions}>
-                    {(permission) => (
+                <div class="settings-pair grid gap-y-4 lg:grid-cols-2">
+                  <div class="flex min-w-0 flex-col gap-3">
+                    <label>
+                      Credential name
+                      <input
+                        class="input input-sm w-full min-w-0"
+                        required
+                        maxlength="120"
+                        value={name()}
+                        onInput={(event) => updateMCPDraft("name", event.currentTarget.value)}
+                      />
+                    </label>
+                    <fieldset class="fieldset">
+                      <legend class="fieldset-legend">Permissions</legend>
+                      <p class="label whitespace-normal">No permissions are selected by default.</p>
+                      <For each={settings().permissions}>
+                        {(permission) => (
+                          <label>
+                            <input
+                              class="checkbox checkbox-sm"
+                              type="checkbox"
+                              checked={permissions().includes(permission)}
+                              onChange={(event) =>
+                                updatePermission(permission, event.currentTarget.checked)
+                              }
+                            />
+                            {permissionLabels[permission] ?? permission} <code>{permission}</code>
+                          </label>
+                        )}
+                      </For>
+                    </fieldset>
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-3">
+                    <label>
+                      Expiration
+                      <select
+                        class="select select-sm w-full min-w-0"
+                        value={expiry()}
+                        onChange={(event) => updateMCPDraft("expiry", event.currentTarget.value)}
+                      >
+                        <option value="1d">1 day</option>
+                        <option value="7d">7 days</option>
+                        <option value="30d">30 days</option>
+                        <option value="never">Never expires</option>
+                      </select>
+                    </label>
+                    <Show when={expiry() === "never"}>
                       <label>
                         <input
-                          class="checkbox checkbox-sm"
+                          class="checkbox checkbox-warning checkbox-sm"
                           type="checkbox"
-                          checked={permissions().includes(permission)}
+                          required
+                          checked={nonExpiringAcknowledged()}
                           onChange={(event) =>
-                            updatePermission(permission, event.currentTarget.checked)
+                            updateMCPDraft("nonExpiringAcknowledged", event.currentTarget.checked)
                           }
                         />
-                        {permissionLabels[permission] ?? permission} <code>{permission}</code>
+                        I understand that this credential remains valid until revoked.
                       </label>
-                    )}
-                  </For>
-                </fieldset>
-                <label>
-                  Expiration
-                  <select
-                    class="select select-sm w-full min-w-0"
-                    value={expiry()}
-                    onChange={(event) => updateMCPDraft("expiry", event.currentTarget.value)}
-                  >
-                    <option value="1d">1 day</option>
-                    <option value="7d">7 days</option>
-                    <option value="30d">30 days</option>
-                    <option value="never">Never expires</option>
-                  </select>
-                </label>
-                <Show when={expiry() === "never"}>
-                  <label>
-                    <input
-                      class="checkbox checkbox-warning checkbox-sm"
-                      type="checkbox"
-                      required
-                      checked={nonExpiringAcknowledged()}
-                      onChange={(event) =>
-                        updateMCPDraft("nonExpiringAcknowledged", event.currentTarget.checked)
-                      }
-                    />
-                    I understand that this credential remains valid until revoked.
-                  </label>
-                </Show>
-                <label>
-                  Media scope
-                  <select
-                    class="select select-sm w-full min-w-0"
-                    value={mediaScope()}
-                    onChange={(event) => updateMCPDraft("mediaScope", event.currentTarget.value)}
-                  >
-                    <option value="all">All media</option>
-                    <option value="roots">Selected configured roots</option>
-                    <option value="media">Selected media IDs</option>
-                  </select>
-                </label>
-                <Show when={mediaScope() === "roots"}>
-                  <fieldset class="fieldset">
-                    <legend class="fieldset-legend">Configured roots</legend>
-                    <For
-                      each={settings().roots}
-                      fallback={<p class="label">No configured roots.</p>}
-                    >
-                      {(root) => (
-                        <label>
-                          <input
-                            class="checkbox checkbox-sm"
-                            type="checkbox"
-                            checked={rootIDs().includes(root.id)}
-                            onChange={(event) =>
-                              updateMCPDraft("rootIDs", (current) =>
-                                event.currentTarget.checked
-                                  ? [...current, root.id]
-                                  : current.filter((id) => id !== root.id),
-                              )
-                            }
-                          />
-                          {root.label}
-                        </label>
-                      )}
-                    </For>
-                  </fieldset>
-                </Show>
-                <Show when={mediaScope() === "media"}>
-                  <label>
-                    Media IDs (comma or space separated)
-                    <input
-                      class="input input-sm w-full min-w-0"
-                      required
-                      value={mediaIDs()}
-                      onInput={(event) => updateMCPDraft("mediaIDs", event.currentTarget.value)}
-                    />
-                  </label>
-                </Show>
-                <label>
-                  Project scope
-                  <select
-                    class="select select-sm w-full min-w-0"
-                    value={projectScope()}
-                    onChange={(event) => updateMCPDraft("projectScope", event.currentTarget.value)}
-                  >
-                    <option value="all">All projects</option>
-                    <option value="projects">Selected project IDs</option>
-                  </select>
-                </label>
-                <Show when={projectScope() === "projects"}>
-                  <label>
-                    Project IDs (comma or space separated)
-                    <input
-                      class="input input-sm w-full min-w-0"
-                      required
-                      value={projectIDs()}
-                      onInput={(event) => updateMCPDraft("projectIDs", event.currentTarget.value)}
-                    />
-                  </label>
-                </Show>
-                <label>
-                  <input
-                    class="checkbox checkbox-warning checkbox-sm"
-                    type="checkbox"
-                    checked={unattendedExports()}
-                    onChange={(event) =>
-                      updateMCPDraft("unattendedExports", event.currentTarget.checked)
-                    }
-                  />
-                  Allow exports without in-app approval
-                </label>
-                <p class="control-help">
-                  Unattended exports still require export permissions, validation, and processing
-                  limits.
-                </p>
-                <div class="card-actions">
-                  <button class="btn btn-sm" type="submit" disabled={mcpPending() || mcpLoading()}>
-                    {mcpPending() ? "Creating…" : "Create credential"}
-                  </button>
+                    </Show>
+                    <label>
+                      Media scope
+                      <select
+                        class="select select-sm w-full min-w-0"
+                        value={mediaScope()}
+                        onChange={(event) =>
+                          updateMCPDraft("mediaScope", event.currentTarget.value)
+                        }
+                      >
+                        <option value="all">All media</option>
+                        <option value="roots">Selected configured roots</option>
+                        <option value="media">Selected media IDs</option>
+                      </select>
+                    </label>
+                    <Show when={mediaScope() === "roots"}>
+                      <fieldset class="fieldset">
+                        <legend class="fieldset-legend">Configured roots</legend>
+                        <For
+                          each={settings().roots}
+                          fallback={<p class="label">No configured roots.</p>}
+                        >
+                          {(root) => (
+                            <label>
+                              <input
+                                class="checkbox checkbox-sm"
+                                type="checkbox"
+                                checked={rootIDs().includes(root.id)}
+                                onChange={(event) =>
+                                  updateMCPDraft("rootIDs", (current) =>
+                                    event.currentTarget.checked
+                                      ? [...current, root.id]
+                                      : current.filter((id) => id !== root.id),
+                                  )
+                                }
+                              />
+                              {root.label}
+                            </label>
+                          )}
+                        </For>
+                      </fieldset>
+                    </Show>
+                    <Show when={mediaScope() === "media"}>
+                      <label>
+                        Media IDs (comma or space separated)
+                        <input
+                          class="input input-sm w-full min-w-0"
+                          required
+                          value={mediaIDs()}
+                          onInput={(event) => updateMCPDraft("mediaIDs", event.currentTarget.value)}
+                        />
+                      </label>
+                    </Show>
+                    <label>
+                      Project scope
+                      <select
+                        class="select select-sm w-full min-w-0"
+                        value={projectScope()}
+                        onChange={(event) =>
+                          updateMCPDraft("projectScope", event.currentTarget.value)
+                        }
+                      >
+                        <option value="all">All projects</option>
+                        <option value="projects">Selected project IDs</option>
+                      </select>
+                    </label>
+                    <Show when={projectScope() === "projects"}>
+                      <label>
+                        Project IDs (comma or space separated)
+                        <input
+                          class="input input-sm w-full min-w-0"
+                          required
+                          value={projectIDs()}
+                          onInput={(event) =>
+                            updateMCPDraft("projectIDs", event.currentTarget.value)
+                          }
+                        />
+                      </label>
+                    </Show>
+                    <label>
+                      <input
+                        class="checkbox checkbox-warning checkbox-sm"
+                        type="checkbox"
+                        checked={unattendedExports()}
+                        onChange={(event) =>
+                          updateMCPDraft("unattendedExports", event.currentTarget.checked)
+                        }
+                      />
+                      Allow exports without in-app approval
+                    </label>
+                    <p class="control-help">
+                      Unattended exports still require export permissions, validation, and
+                      processing limits.
+                    </p>
+                    <div class="card-actions">
+                      <button
+                        class="btn btn-sm"
+                        type="submit"
+                        disabled={mcpPending() || mcpLoading()}
+                      >
+                        {mcpPending() ? "Creating…" : "Create credential"}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </form>
