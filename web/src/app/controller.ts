@@ -382,7 +382,7 @@ export function createWorkspaceController() {
       selected: get(previewSelectedAtom),
       revision: context.revision,
       editorVersion: context.editVersion,
-      saveConflict: get(projectsFeature.conflictAtom),
+      saveConflict: Boolean(get(projectsFeature.conflictAtom)),
     };
   });
   const detectionFeature = createDetectionController(server, {
@@ -393,7 +393,7 @@ export function createWorkspaceController() {
     revision,
     dirty,
     editorVersion,
-    saveConflict: () => projectsFeature.saveConflict(),
+    saveConflict: () => Boolean(projectsFeature.saveConflict()),
     segments: () => present().segments,
     saveProject: () => projectsFeature.saveProjectEffect(),
     updateSegments: (segments) => updateTimeline({ segments }),
