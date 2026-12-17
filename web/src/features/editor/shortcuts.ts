@@ -1,6 +1,9 @@
 import { onCleanup } from "solid-js";
 import type { createEditorController } from "./controller";
 
+// Safari can report isComposing=false on the key that confirms composition.
+export const isComposing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
+
 export function installEditorShortcuts(
   editor: Pick<ReturnType<typeof createEditorController>, "dispatchShortcut">,
 ) {
@@ -10,6 +13,7 @@ export function installEditorShortcuts(
     if (
       !(target instanceof Element) ||
       event.defaultPrevented ||
+      isComposing(event) ||
       document.querySelector(".settings-view")
     )
       return;

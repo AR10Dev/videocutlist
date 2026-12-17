@@ -188,8 +188,6 @@ test("keeps motion reduced and overflow local at a narrow viewport", async ({ pa
   );
   await setRange(page, 100, 700);
   await expect(page.locator(".cut-row[data-segment-id]")).toHaveCount(1);
-  await expect(page.locator(".cut-menu")).not.toHaveAttribute("open");
-  await page.locator(".cut-menu summary").click();
   await expect(page.getByRole("button", { name: "Remove cut 1" })).toBeVisible();
   await expect(page.getByLabel("Label cut 1")).toBeVisible();
   await page.getByRole("button", { name: "Close editing tools" }).click();

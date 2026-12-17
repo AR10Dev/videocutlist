@@ -1,7 +1,9 @@
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
 import {
+  addSegment,
   openRealMedia as openMedia,
+  saveProject,
   openTask,
   startNewSegment,
   setRange,
@@ -46,10 +48,11 @@ test("typing a cut label keeps its input mounted across edits, selection, and re
   const rows = page.getByRole("list", { name: "Selected cuts" }).getByRole("listitem");
   await expect(rows.nth(0)).toContainText("00:00.100");
   await expect(rows.nth(0)).toContainText("00:00.700");
-  await expect(page.getByText("Segment 001", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("Segment 002", { exact: true }).first()).toBeVisible();
+  await expect(rows.nth(0).getByText("Segment 001", { exact: true })).toBeVisible();
+  await expect(rows.nth(1).getByText("Segment 002", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Set in", exact: true })).toBeEnabled();
   const first = rows.nth(0);
+  await first.getByRole("button", { name: "Select cut 1" }).click();
   const label = first.getByRole("textbox", { name: "Label cut 1" });
   const originalId = await first.getAttribute("data-segment-id");
   await label.fill("");
@@ -60,10 +63,12 @@ test("typing a cut label keeps its input mounted across edits, selection, and re
   }
   await expect(label).toHaveValue("Opening");
   await rows.nth(1).getByRole("button", { name: "Select cut 2" }).click();
-  await expect(first.getByRole("textbox", { name: "Label cut 1" })).toHaveValue("Opening");
-  await first.locator(".cut-menu summary").click();
-  await first.getByRole("button", { name: "Move cut 1 down" }).click();
+  await expect(first.getByRole("textbox", { name: "Label cut 1" })).toBeHidden();
+  await first.getByRole("button", { name: "Select cut 1" }).click();
+  await expect(label).toHaveValue("Opening");
+  await first.getByRole("button", { name: "Move cut 1 down" }).press("Enter");
   const moved = rows.nth(1);
+  await expect(moved.getByRole("button", { name: "Select cut 2" })).toBeFocused();
   await expect(moved).toHaveAttribute("data-segment-id", originalId!);
   await expect(moved.getByRole("textbox", { name: "Label cut 2" })).toHaveValue("Opening");
   await moved.getByRole("textbox", { name: "Label cut 2" }).focus();
@@ -73,6 +78,53 @@ test("typing a cut label keeps its input mounted across edits, selection, and re
   await moved.getByRole("button", { name: "Remove cut 2" }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toContainText("00:00.800");
+  await expect(rows.nth(0).getByRole("button", { name: "Select cut 1" })).toBeFocused();
+});
+
+test("dragging a cut grip changes only export order, once, on release", async ({ page }) => {
+  await openMedia(page);
+  await addSegment(page, 1000, 2000);
+  await addSegment(page, 3000, 4000, true);
+  await addSegment(page, 5000, 6000, true);
+  const rows = page.getByRole("list", { name: "Selected cuts" }).getByRole("listitem");
+  const names = rows.locator("strong");
+  const original = ["Segment 001", "Segment 002", "Segment 003"];
+  const moved = ["Segment 003", "Segment 001", "Segment 002"];
+  const drag = async () => {
+    const handle = rows.last().getByTitle("Drag to change export order");
+    await expect(handle).toBeInViewport();
+    const source = (await handle.boundingBox())!;
+    const target = (await rows.first().boundingBox())!;
+    const x = source.x + source.width / 2;
+    await page.mouse.move(x, source.y + source.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, target.y + 4, { steps: 4 });
+    await expect(rows.first()).toHaveAttribute("data-drop", "before");
+    await expect(names).toHaveText(original);
+  };
+  await drag();
+  await page.locator("body").dispatchEvent("keydown", { key: "Escape", keyCode: 229 });
+  await expect(rows.first()).toHaveAttribute("data-drop", "before");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(page.locator("[data-drop]")).toHaveCount(0);
+  await expect(names).toHaveText(original);
+  await drag();
+  await page.mouse.up();
+  await expect(names).toHaveText(moved);
+  await expect(page.getByLabel("Label cut 1")).toHaveValue("Segment 003");
+  await page.getByRole("heading", { name: "Timeline" }).focus();
+  await page.keyboard.press("Control+z");
+  await expect(names).toHaveText(original);
+  await expect(page.getByLabel("Label cut 3")).toHaveValue("Segment 003");
+  await page.keyboard.press("Control+y");
+  await expect(names).toHaveText(moved);
+  const saved = await saveProject(page);
+  expect(saved.items[0]?.segments.map(({ startMs, endMs }) => [startMs, endMs])).toEqual([
+    [5000, 6000],
+    [1000, 2000],
+    [3000, 4000],
+  ]);
 });
 
 test("timecode fields wait for IME composition before committing or cancelling", async ({
@@ -231,13 +283,12 @@ test("adds, selects, splits, and safely removes cuts with the redesigned control
   await page.getByRole("heading", { name: "Timeline" }).focus();
   await page.keyboard.press("b");
   await expect(cuts).toHaveCount(2);
-  await cuts.first().locator(".cut-menu summary").click();
-  await page.getByRole("button", { name: /Move cut 1 down/ }).click();
+  await page.getByRole("button", { name: "Move cut 2 up" }).click();
   await expect(cuts.first().getByRole("button", { name: "Select cut 1" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await page.getByLabel("Label cut 2").focus();
+  await page.getByLabel("Label cut 1").focus();
   await page.keyboard.press("Backspace");
   await expect(cuts).toHaveCount(2);
   await page.getByRole("heading", { name: "Timeline" }).focus();

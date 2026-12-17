@@ -43,7 +43,6 @@ export async function setRange(page: Page, start: number, end: number) {
 export async function addSelectedMediaToProject(page: Page) {
   await setRange(page, 100, 700);
   await openTask(page, "Cuts");
-  await page.locator(".cut-menu summary").click();
   await page.getByRole("button", { name: "Remove cut 1", exact: true }).click();
   await page.getByLabel("Timeline playhead").fill("0");
 }
