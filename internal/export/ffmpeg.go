@@ -28,11 +28,15 @@ func (s Service) copySegment(ctx context.Context, source *os.File, segment model
 			args = append(args, "-map", fmt.Sprintf("0:%d", index))
 		}
 	}
-	args = append(args, "-avoid_negative_ts", "make_zero")
 	if request.CutStrategy == "precise_reencode" {
-		args = append(args, "-c:v", "libx264", "-c:a", "aac")
+		audio := "aac"
+		if request.preciseMerge() {
+			// Encode AAC only once at the end so priming samples don't accumulate at each join.
+			audio = "alac"
+		}
+		args = append(args, "-c:v", "libx264", "-c:a", audio)
 	} else {
-		args = append(args, "-c", "copy")
+		args = append(args, "-avoid_negative_ts", "make_zero", "-c", "copy")
 	}
 	args = append(args, output.Name())
 	return s.runWithOutput(ctx, source, output, workDirectory, args, policy)

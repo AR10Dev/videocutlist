@@ -9,21 +9,33 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"videocutlist/internal/exportpolicy"
 	"videocutlist/internal/fdinput"
 	"videocutlist/internal/processio"
+	"videocutlist/internal/projects/model"
 )
 
-func (s Service) concatToFile(ctx context.Context, workRoot *os.Root, workDirectory *os.File, segments []string, output *os.File, policy exportpolicy.Policy) error {
-	manifest := "ffconcat version 1.0\n"
-	for _, segment := range segments {
-		manifest += "file '" + filepath.Base(segment) + "'\n"
+func (s Service) concatToFile(ctx context.Context, workRoot *os.Root, workDirectory *os.File, segments []string, output *os.File, policy exportpolicy.Policy, preciseCuts []model.Segment) error {
+	var manifest strings.Builder
+	manifest.WriteString("ffconcat version 1.0\n")
+	for i, segment := range segments {
+		manifest.WriteString("file '" + filepath.Base(segment) + "'\n")
+		if preciseCuts != nil {
+			manifest.WriteString("duration " + seconds(preciseCuts[i].EndMS-preciseCuts[i].StartMS) + "\n")
+		}
 	}
-	if err := workRoot.WriteFile("segments.ffconcat", []byte(manifest), 0o600); err != nil {
+	if err := workRoot.WriteFile("segments.ffconcat", []byte(manifest.String()), 0o600); err != nil {
 		return err
 	}
-	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", "segments.ffconcat", "-c", "copy", "output." + policy.Extension}
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", "segments.ffconcat", "-map", "0"}
+	if preciseCuts != nil {
+		args = append(args, "-xerror", "-c", "copy", "-c:a", "aac")
+	} else {
+		args = append(args, "-c", "copy")
+	}
+	args = append(args, "output."+policy.Extension)
 	return s.runWithOutput(ctx, nil, output, workDirectory, args, policy)
 }
 

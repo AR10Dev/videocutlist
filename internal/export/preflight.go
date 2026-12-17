@@ -174,7 +174,7 @@ func (s Service) Preflight(ctx context.Context, source *os.File, request Request
 		if !ok {
 			result.Allowed = false
 			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "unsupported_container", Message: "container must be MKV, MP4, or MOV"})
-		} else if err := s.checkCapabilities(ctx, policy, request.CutStrategy); err != nil {
+		} else if err := s.checkCapabilities(ctx, policy, request); err != nil {
 			if ctx.Err() != nil {
 				return result, err
 			}

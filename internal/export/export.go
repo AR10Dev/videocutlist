@@ -39,11 +39,17 @@ type Request struct {
 	FilenameTemplate string `json:"filenameTemplate,omitempty"`
 	JobID            string `json:"-"`
 
+	segmentCount int
+
 	SourceRoot      string `json:"-"`
 	SourceRelative  string `json:"-"`
 	SourceName      string `json:"-"`
 	SourceSizeBytes int64  `json:"-"`
 	SourceMtimeNS   int64  `json:"-"`
+}
+
+func (request Request) preciseMerge() bool {
+	return request.Mode == "merge" && request.CutStrategy == "precise_reencode" && request.segmentCount > 1
 }
 
 func (request Request) withDefaults() Request {
@@ -155,12 +161,6 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	if !preflight.Allowed {
 		return Result{}, fmt.Errorf("%w: export preflight blocked", ErrInvalidRequest)
 	}
-	if err := s.checkCapabilities(ctx, policy, request.CutStrategy); err != nil {
-		if ctx.Err() != nil {
-			return Result{}, fmt.Errorf("%w: %w", ErrCancelled, err)
-		}
-		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
-	}
 	request.StreamIndexes = preflight.Selection
 	if len(document.Items) != 1 {
 		return Result{}, fmt.Errorf("%w: export requires one project item", ErrInvalidRequest)
@@ -176,6 +176,13 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		if segment.StartMS < 0 || segment.EndMS <= segment.StartMS {
 			return Result{}, fmt.Errorf("%w: invalid segment bounds", ErrInvalidRequest)
 		}
+	}
+	request.segmentCount = len(segments)
+	if err := s.checkCapabilities(ctx, policy, request); err != nil {
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())
+		}
+		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	if request.CutStrategy == "hybrid_smart_cut" {
 		if reasons := hybridMetadataCapabilityReasons(metadata, sourceName); len(reasons) > 0 {
@@ -450,8 +457,14 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		if copyErr != nil {
 			return Result{}, copyErr
 		}
-	} else if err := s.concatToFile(ctx, workRoot, workDirectory, segmentFiles, temporaryOutput, policy); err != nil {
-		return Result{}, err
+	} else {
+		var preciseCuts []model.Segment
+		if request.preciseMerge() {
+			preciseCuts = segments
+		}
+		if err := s.concatToFile(ctx, workRoot, workDirectory, segmentFiles, temporaryOutput, policy, preciseCuts); err != nil {
+			return Result{}, err
+		}
 	}
 	if err := temporaryOutput.Sync(); err != nil {
 		return Result{}, err

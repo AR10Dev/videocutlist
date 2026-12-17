@@ -178,5 +178,5 @@ func (s Service) hybridSegment(ctx context.Context, source *os.File, segment mod
 	if err := s.runWithOutput(ctx, source, suffix, workDirectory, suffixArgs, policy); err != nil {
 		return err
 	}
-	return s.concatToFile(ctx, workRoot, workDirectory, []string{prefixName, suffixName}, output, policy)
+	return s.concatToFile(ctx, workRoot, workDirectory, []string{prefixName, suffixName}, output, policy, nil)
 }
