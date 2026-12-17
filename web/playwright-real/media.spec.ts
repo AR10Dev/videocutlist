@@ -150,6 +150,7 @@ test("real silence detection streams candidates, supports review, bulk undo, and
   await expect(
     candidates.first().getByRole("button", { name: "Add segment", exact: true }),
   ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Accept all valid" })).toHaveCount(0);
   await candidates.first().getByRole("button", { name: "Seek to point", exact: true }).click();
   expect(Number(await page.getByLabel("Timeline playhead").inputValue())).toBeGreaterThan(0);
   await candidates

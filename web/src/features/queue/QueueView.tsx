@@ -52,9 +52,7 @@ function BatchCard(props: {
       aria-label={`Export batch ${props.ordinal}`}
     >
       <header class="queue-batch-heading">
-        <div>
-          <strong>{props.batch.jobs[0]?.mediaLabel ?? `Export ${props.ordinal}`}</strong>
-        </div>
+        <h3>{props.batch.jobs[0]?.mediaLabel ?? `Export ${props.ordinal}`}</h3>
         <span
           class={`badge badge-sm ${
             props.batch.state === "succeeded"
@@ -187,22 +185,21 @@ export function QueueView(props: { target?: { batchId: string } }) {
   return (
     <section class="queue-panel" aria-label="Export queue">
       <header class="queue-heading-row">
-        <div class="queue-heading-actions">
-          <button
-            class="btn btn-ghost btn-sm btn-square"
-            type="button"
-            title="Refresh export queue"
-            aria-label="Refresh export queue"
-            disabled={workspace.export.batchesRefreshing()}
-            onClick={workspace.export.refreshBatches}
-          >
-            <RefreshCw
-              class={workspace.export.batchesRefreshing() ? "spin" : undefined}
-              size={15}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
+        <h2>{batches().filter(isBatchActive).length} active</h2>
+        <button
+          class="btn btn-ghost btn-sm btn-square"
+          type="button"
+          title="Refresh export queue"
+          aria-label="Refresh export queue"
+          disabled={workspace.export.batchesRefreshing()}
+          onClick={workspace.export.refreshBatches}
+        >
+          <RefreshCw
+            class={workspace.export.batchesRefreshing() ? "spin" : undefined}
+            size={15}
+            aria-hidden="true"
+          />
+        </button>
       </header>
       <Show when={workspace.export.batchesError()}>
         {(message) => (

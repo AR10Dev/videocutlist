@@ -479,10 +479,6 @@
     align-items: center;
     min-width: 36px;
   }
-  .export-summary code {
-    font-family: ui-monospace, monospace;
-    font-variant-numeric: tabular-nums;
-  }
   .control-help,
   #timeline-description,
   .shortcut-help,
@@ -709,7 +705,6 @@
   .workspace-task-tabs .tab[aria-selected="false"]:not(:disabled) {
     color: var(--color-base-content);
   }
-  .project-panel,
   .export-panel,
   .detection-panel,
   .queue-panel {
@@ -717,43 +712,15 @@
     flex-direction: column;
     gap: 12px;
   }
-  .project-panel > h2,
-  .export-panel > h2,
-  .detection-panel > h2 {
-    margin: 0;
-  }
-  .export-heading-row,
   .queue-heading-row {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 8px;
-  }
-  .export-heading-row h2,
-  .queue-heading-row h2 {
-    margin: 0;
-  }
-  .export-dialog-content {
-    gap: 14px;
-  }
-  .export-dialog-content .export-actions {
-    position: sticky;
-    bottom: -1rem;
-    z-index: 1;
-    margin-inline: -0.5rem;
-    padding: 10px 8px;
-    background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
-    border-top: 1px solid var(--panel-border);
   }
   .export-muted-note {
     color: var(--text-muted);
     font-size: 0.75rem;
-  }
-  .export-summary dl {
-    margin: 0;
-  }
-  .export-summary .export-muted-note {
-    margin: 10px 0 0;
   }
   .export-filename-preview {
     margin-top: 10px;
@@ -763,7 +730,7 @@
   .export-filename-preview ul {
     display: grid;
     gap: 3px;
-    max-height: 8rem;
+    max-height: 7rem;
     margin: 4px 0;
     padding-left: 1.2rem;
     overflow-y: auto;
@@ -771,14 +738,6 @@
   .export-filename-preview code {
     font-size: 0.75rem;
   }
-  .export-findings {
-    display: grid;
-    gap: 6px;
-  }
-  .queue-heading-row {
-    align-items: center;
-  }
-  .project-panel p,
   .export-panel p,
   .detection-panel p,
   .queue-panel p {
@@ -786,7 +745,6 @@
     font-size: 0.825rem;
     overflow-wrap: anywhere;
   }
-  .project-panel > label,
   .option-fields > label,
   .settings-view label {
     display: grid;
@@ -865,47 +823,44 @@
   }
   .detection-methods {
     display: grid;
-    gap: 8px;
+    gap: 4px;
   }
-  .detection-review {
-    display: grid;
-    gap: 8px;
+  .detection-methods .btn {
+    height: auto;
+    min-height: 36px;
+    padding: 6px;
+    white-space: normal;
+    text-align: left;
+    background: var(--surface);
+    border: 1px solid var(--panel-border);
   }
-  .detection-review h3 {
-    margin: 0;
+  .detection-methods .btn:hover {
+    background: var(--selection);
+    border-color: var(--color-primary);
   }
+  .detection-methods svg {
+    color: var(--color-primary);
+  }
+  .detection-review,
   .detection-review ol {
     display: grid;
-    gap: 8px;
+    gap: 6px;
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .detection-review li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 8px;
-    border: 1px solid var(--panel-border);
-    border-radius: 6px;
+    display: grid;
+    gap: 4px;
+    padding: 6px;
+    border-bottom: 1px solid var(--panel-border);
   }
-  .detection-review li > span {
-    flex: 1 1 100%;
-    font-size: 0.8rem;
-    font-variant-numeric: tabular-nums;
+  .detection-review li[aria-current] {
+    background: var(--selection);
   }
   .detection-review li:focus-visible {
-    outline: 2px solid var(--color-warning);
+    outline: 2px solid var(--color-primary);
     outline-offset: 2px;
-  }
-  .detection-panel > p:empty {
-    display: none;
-  }
-  .queue-panel {
-    margin-top: 20px;
-    padding-top: 16px;
-    border-top: 1px solid var(--panel-border);
   }
   .queue-panel ul {
     list-style: none;
@@ -920,9 +875,13 @@
     border-bottom: 1px solid var(--panel-border);
   }
   .task-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    overflow-wrap: anywhere;
     padding-bottom: 10px;
     border-bottom: 1px solid var(--panel-border);
-    margin-bottom: 10px;
   }
   .task-heading h2 {
     margin: 0;
@@ -930,9 +889,11 @@
   .cut-summary {
     text-align: right;
   }
-  .task-heading p {
-    margin: 4px 0 0;
-    color: var(--text-muted);
+  .task-panel p {
+    margin: 0;
+  }
+  .task-panel summary {
+    font-size: 0.85rem;
   }
   .cuts-list {
     display: grid;
@@ -1230,131 +1191,6 @@
 }
 
 @layer workbench {
-  .section-kicker {
-    display: block;
-    margin-bottom: 3px;
-    color: var(--color-primary);
-    font-size: 0.65rem;
-    font-weight: 750;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .task-heading.detection-heading,
-  .export-page-heading {
-    align-items: flex-start;
-    margin-bottom: 0;
-    padding-bottom: 2px;
-  }
-  .detection-heading h2,
-  .export-page-heading h2 {
-    margin: 0;
-    font-size: 1.05rem;
-    letter-spacing: -0.01em;
-  }
-  .detection-heading p,
-  .export-page-heading p {
-    max-width: 38ch;
-    margin: 5px 0 0;
-    color: var(--text-muted);
-    font-size: 0.78rem;
-    line-height: 1.45;
-  }
-  .detection-source-strip {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px;
-    border: 1px solid var(--panel-border);
-    border-left: 3px solid var(--color-primary);
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--surface) 74%, var(--color-primary));
-  }
-  .detection-source-icon {
-    display: grid;
-    flex: none;
-    width: 30px;
-    height: 30px;
-    place-items: center;
-    color: var(--color-primary-content);
-    background: var(--color-primary);
-    border-radius: 5px;
-  }
-  .detection-source-copy {
-    display: grid;
-    min-width: 0;
-    gap: 2px;
-  }
-  .detection-source-copy strong,
-  .detection-source-copy span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .detection-source-copy strong {
-    font-size: 0.82rem;
-  }
-  .detection-source-copy span {
-    color: var(--text-muted);
-    font-size: 0.7rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .detection-workflow-group {
-    display: grid;
-    gap: 8px;
-  }
-  .detection-section-label,
-  .export-section-heading,
-  .detection-review-heading {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .detection-section-label > svg {
-    flex: none;
-    color: var(--color-primary);
-  }
-  .detection-section-label h3,
-  .export-section-heading h3,
-  .detection-review-heading h3 {
-    margin: 0;
-    font-size: 0.88rem;
-  }
-  .detection-section-label p,
-  .export-section-heading p,
-  .detection-review-heading p {
-    margin: 3px 0 0;
-    color: var(--text-muted);
-    font-size: 0.73rem;
-    line-height: 1.4;
-  }
-  .detection-methods {
-    gap: 0;
-    overflow: hidden;
-    border: 1px solid var(--panel-border);
-    border-radius: 6px;
-    background: var(--surface);
-  }
-  .detection-method-row {
-    display: grid;
-    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-    align-items: center;
-    gap: 8px;
-    padding: 7px;
-    border-bottom: 1px solid var(--panel-border);
-  }
-  .detection-method-row:last-child {
-    border-bottom: 0;
-  }
-  .detection-method-row .btn {
-    justify-self: start;
-  }
-  .detection-method-row span {
-    min-width: 0;
-    color: var(--text-muted);
-    font-size: 0.7rem;
-    line-height: 1.3;
-  }
   .detection-job-state-main {
     display: flex;
     align-items: flex-start;
@@ -1391,8 +1227,19 @@
     align-items: center;
     gap: 6px;
     min-height: 36px;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--panel-border);
+    padding: 6px 0;
+  }
+  .task-panel summary:has(svg)::after {
+    content: "";
+    margin-inline: auto 6px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid;
+    border-bottom: 2px solid;
+    rotate: -45deg;
+  }
+  .task-panel details[open] > summary:has(svg)::after {
+    rotate: 45deg;
   }
   .detection-options[open] > summary,
   .export-options[open] > summary {
@@ -1452,29 +1299,6 @@
   .detection-empty-state-result > svg {
     color: var(--color-success);
   }
-  .detection-review {
-    gap: 9px;
-    padding-top: 2px;
-  }
-  .detection-review-heading {
-    align-items: center;
-  }
-  .detection-review ol {
-    gap: 7px;
-  }
-  .detection-review li {
-    align-items: stretch;
-    gap: 9px;
-    padding: 9px;
-    border-radius: 6px;
-    background: var(--surface);
-  }
-  .detection-candidate-copy {
-    display: grid;
-    flex: 1 1 100%;
-    min-width: 0;
-    gap: 8px;
-  }
   .detection-candidate-title {
     display: flex;
     align-items: center;
@@ -1485,22 +1309,6 @@
     font-size: 0.78rem;
     font-variant-numeric: tabular-nums;
   }
-  .detection-candidate-copy dl {
-    grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
-    gap: 3px 7px;
-    margin: 0;
-    font-size: 0.68rem;
-  }
-  .detection-candidate-copy dd {
-    font-variant-numeric: tabular-nums;
-  }
-  .detection-candidate-copy dd:last-child {
-    grid-column: 2 / -1;
-    min-width: 0;
-  }
-  .detection-candidate-copy code {
-    overflow-wrap: anywhere;
-  }
   .detection-candidate-actions {
     display: flex;
     flex-wrap: wrap;
@@ -1509,24 +1317,15 @@
   .detection-candidate-actions .btn {
     flex: 1 1 auto;
   }
-  .export-plan,
-  .export-preflight,
-  .export-activity,
   .export-items {
     display: grid;
-    gap: 9px;
-    padding-block: 8px;
-    border: 0;
-    border-bottom: 1px solid var(--panel-border);
-    background: transparent;
+    gap: 8px;
+    padding: 0;
+    min-width: 0;
+    border: none;
   }
-  .export-plan dl {
-    margin: 0;
-    font-size: 0.76rem;
-  }
-  .export-plan .export-filename-preview {
-    margin-top: 0;
-    padding-top: 10px;
+  .export-panel > .option-fields {
+    padding: 0;
   }
   .export-subheading {
     display: flex;
@@ -1541,51 +1340,11 @@
     overflow-wrap: anywhere;
     text-align: right;
   }
-  .export-filename-preview ul {
-    max-height: 7rem;
-    margin-bottom: 4px;
-  }
-  .export-preflight {
-    background: color-mix(in srgb, var(--surface) 78%, var(--color-info));
-  }
-  .export-findings {
-    gap: 6px;
-  }
-  .export-finding {
-    align-items: flex-start;
-    justify-content: flex-start;
-    min-height: 0;
-    padding: 8px;
-    gap: 8px;
-    font-size: 0.72rem;
-  }
-  .export-finding > svg {
-    flex: none;
-    margin-top: 1px;
-  }
-  .export-finding > div {
-    display: grid;
-    min-width: 0;
-    gap: 2px;
-  }
-  .export-finding span,
-  .export-finding small {
-    overflow-wrap: anywhere;
-  }
-  .export-finding span {
-    line-height: 1.35;
-  }
-  .export-finding small {
-    color: var(--text-muted);
-    font-size: 0.65rem;
-  }
-  .export-items {
-    display: grid;
-  }
   .export-items > legend {
     display: none;
   }
   .export-scope-modes {
+    display: grid;
     gap: 6px;
   }
   .export-scope-modes label {
@@ -1682,24 +1441,11 @@
     gap: 8px;
   }
   .export-submit-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding-block: 12px;
-    border-block: 1px solid var(--panel-border);
-  }
-  .export-submit-row > div:first-child {
     display: grid;
-    min-width: 0;
-    gap: 2px;
+    gap: 8px;
   }
-  .export-submit-row > div:first-child span {
-    color: var(--text-muted);
-    font-size: 0.7rem;
-  }
-  .export-submit-row .controls {
-    flex: none;
+  .export-submit-row .btn {
+    flex: 1 auto;
   }
   .export-job-card {
     display: grid;
@@ -1710,12 +1456,14 @@
   .export-job-card-heading,
   .queue-batch-heading {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
   }
   .export-job-card-heading h4,
   .queue-batch-heading h3 {
+    flex: 1 1 80px;
     margin: 0;
     font-size: 0.8rem;
   }
@@ -1782,6 +1530,7 @@
   }
   .export-output-list li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -1809,26 +1558,13 @@
     font-size: 0.72rem;
   }
   .export-job-actions,
-  .queue-batch-actions,
-  .queue-heading-actions {
+  .queue-batch-actions {
     display: flex;
     align-items: center;
     gap: 6px;
   }
-  .export-activity {
-    gap: 8px;
-  }
-  .export-activity > .export-section-heading p {
-    overflow-wrap: anywhere;
-  }
   .queue-panel {
-    gap: 8px;
-    margin-top: 4px;
-    padding-top: 12px;
-    border-top: 1px solid var(--panel-border);
-  }
-  .queue-heading-row {
-    align-items: center;
+    gap: 6px;
   }
   .queue-heading-row h2 {
     margin: 0;
@@ -1862,25 +1598,5 @@
   .queue-destination-notes p {
     margin: 0;
     font-size: 0.72rem;
-  }
-  @media (max-width: 380px) {
-    .detection-method-row {
-      grid-template-columns: 1fr;
-    }
-    .detection-method-row .btn {
-      width: 100%;
-    }
-    .export-submit-row {
-      align-items: stretch;
-      flex-direction: column;
-    }
-    .export-submit-row .controls .btn {
-      flex: 1 1 auto;
-    }
-  }
-  @media (min-width: 1050px) {
-    .task-panel {
-      padding: 14px;
-    }
   }
 }
