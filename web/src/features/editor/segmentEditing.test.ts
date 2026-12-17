@@ -36,8 +36,12 @@ it("keeps each trim non-empty and inside the media", () => {
   ]);
 });
 
-it("ignores requests to reorder a nonexistent cut", () => {
+it("moves a cut to its new export index without swapping or retiming other cuts", () => {
   expect(moveSegment(segments, -1, 1)).toBe(segments);
   expect(moveSegment(segments, segments.length, -1)).toBe(segments);
+  expect(moveSegment(segments, 0, -1)).toBe(segments);
+  expect(moveSegment(segments, 0, 0)).toBe(segments);
   expect(moveSegment(segments, 0, 1)).toEqual([earlier, later, middle]);
+  expect(moveSegment(segments, 0, 2)).toEqual([earlier, middle, later]);
+  expect(moveSegment(segments, 2, 0)).toEqual([middle, later, earlier]);
 });

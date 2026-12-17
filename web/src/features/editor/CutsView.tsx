@@ -1,5 +1,14 @@
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import { ArrowDown, ArrowUp, Play, Repeat2, Scissors, Trash2 } from "@lucide/solid";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+} from "solid-js";
+import { ArrowDown, ArrowUp, GripVertical, Play, Repeat2, Scissors, Trash2 } from "@lucide/solid";
+import { isComposing } from "./shortcuts";
 import { formatTime } from "../preview/model";
 import { segmentIncluded, type Segment } from "../segments/model";
 import { useWorkspace } from "../../app/WorkspaceContext";
@@ -8,15 +17,125 @@ export function CutsView() {
   const workspace = useWorkspace();
   const { boundaryDrafts, boundaryErrors, labelDrafts, labelErrors } = workspace.editor;
   const [boundaryAnnouncement, setBoundaryAnnouncement] = createSignal("");
+  let list: HTMLOListElement | undefined;
+  createEffect(
+    () => workspace.editor.activeSegment()?.id,
+    (id, previous) => {
+      if (!id || id === previous) return;
+      const index = workspace.editor.activeSegmentIndex();
+      if (index !== undefined) list?.children[index]?.scrollIntoView({ block: "nearest" });
+    },
+  );
+  const moveCut = (from: number, target: number, button?: HTMLButtonElement) => {
+    workspace.editor.moveSegment(from, target);
+    requestAnimationFrame(() => {
+      const row = list?.children[target];
+      if (button?.disabled) row?.querySelector<HTMLButtonElement>(".cut-select")?.focus();
+      row?.scrollIntoView({ block: "nearest" });
+    });
+  };
+  const [moving, setMoving] = createSignal<number>();
+  const [destination, setDestination] = createSignal<number>();
+  const dropSide = (index: number) => {
+    const from = moving();
+    if (from === undefined || index !== destination()) return;
+    return index < from ? "before" : "after";
+  };
+  let cancelReorder: (() => void) | undefined;
+  onCleanup(() => cancelReorder?.());
+
+  const beginReorder = (event: PointerEvent & { currentTarget: HTMLElement }, from: number) => {
+    if (cancelReorder || !event.isPrimary || event.button !== 0 || !list) return;
+    const rows = list;
+    const panel = rows.closest<HTMLElement>(".task-panel");
+    if (!panel) return;
+    const grips = rows.querySelectorAll(".cut-grip");
+    const navigation = panel.querySelector(".task-navigation");
+    const segments = workspace.editor.present().segments;
+    const { currentTarget: grip, pointerId } = event;
+    event.preventDefault();
+    grip.setPointerCapture(pointerId);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    let frame = 0;
+    const cancel = () => {
+      listeners.abort();
+      cancelAnimationFrame(frame);
+      if (grip.hasPointerCapture(pointerId)) grip.releasePointerCapture(pointerId);
+      setMoving();
+      setDestination();
+      cancelReorder = undefined;
+    };
+    cancelReorder = cancel;
+    const update = (pointer: PointerEvent) => {
+      if (pointer.pointerId !== pointerId) return;
+      cancelAnimationFrame(frame);
+      if (!grip.isConnected || segments !== workspace.editor.present().segments) return cancel();
+      if (moving() === undefined && Math.abs(pointer.clientY - event.clientY) < 3) return;
+      setMoving(from);
+      const { clientX: x, clientY: y } = pointer;
+      const bounds = panel.getBoundingClientRect();
+      if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) {
+        setDestination();
+        return;
+      }
+      const top = navigation?.getBoundingClientRect().bottom ?? bounds.top;
+      const atBottom =
+        y > bounds.bottom - 32 && rows.getBoundingClientRect().bottom > bounds.bottom;
+      const scroll = y < top + 32 ? -8 : atBottom ? 8 : 0;
+      if (scroll && pointer.type === "pointermove") {
+        const before = panel.scrollTop;
+        panel.scrollTop += scroll;
+        if (before !== panel.scrollTop) frame = requestAnimationFrame(() => update(pointer));
+      }
+      // Compare row headers, not the expanded inspector, to find the insertion slot.
+      let slot = 0;
+      for (const handle of grips) {
+        const rect = handle.getBoundingClientRect();
+        if (Math.max(y, top) < rect.top + rect.height / 2) break;
+        slot++;
+      }
+      const target = slot > from ? slot - 1 : slot;
+      setDestination(target === from ? undefined : target);
+    };
+    grip.addEventListener("pointermove", update, { signal });
+    globalThis.addEventListener(
+      "pointerup",
+      (pointer: PointerEvent) => {
+        if (pointer.pointerId !== pointerId) return;
+        update(pointer);
+        const target = destination();
+        cancel();
+        if (target !== undefined) moveCut(from, target);
+      },
+      { signal },
+    );
+    const abortPointer = (pointer: PointerEvent) => {
+      if (pointer.pointerId === pointerId) cancel();
+    };
+    globalThis.addEventListener("pointercancel", abortPointer, { signal });
+    globalThis.addEventListener("lostpointercapture", abortPointer, { signal });
+    globalThis.addEventListener("blur", cancel, { signal });
+    globalThis.addEventListener(
+      "keydown",
+      (key) => {
+        if (key.key !== "Escape" || isComposing(key)) return;
+        key.preventDefault();
+        key.stopPropagation();
+        cancel();
+      },
+      { signal, capture: true },
+    );
+  };
   const segmentKey = (id: string | undefined, index: number) => id ?? `index-${index}`;
+  const segments = createMemo(() => workspace.editor.present().segments);
+  const activeIndex = createMemo(workspace.editor.activeSegmentIndex);
   const segmentById = createMemo(
     () =>
       new Map(
-        workspace.editor
-          .present()
-          .segments.map(
-            (segment, index) => [segmentKey(segment.id, index), { segment, index }] as const,
-          ),
+        segments().map(
+          (segment, index) => [segmentKey(segment.id, index), { segment, index }] as const,
+        ),
       ),
   );
   const boundaryValue = (segment: Segment, index: number, boundary: "start" | "end") => {
@@ -36,8 +155,7 @@ export function CutsView() {
     commit: () => void,
     cancel: () => void,
   ) => {
-    // Safari can report isComposing=false on the key that confirms composition.
-    if (event.isComposing || event.keyCode === 229) return;
+    if (isComposing(event)) return;
     if (event.key === "Enter") {
       event.preventDefault();
       commit();
@@ -49,20 +167,16 @@ export function CutsView() {
   };
   return (
     <section class="cuts-panel" aria-labelledby="cuts-tab">
-      <header class="task-heading flex items-baseline justify-between gap-2">
+      <header class="task-heading">
         <h2>Cuts</h2>
         <div class="cut-summary text-sm" role="status">
-          {workspace.editor.present().segments.length}{" "}
-          {workspace.editor.present().segments.length === 1 ? "cut" : "cuts"} ·{" "}
-          <Show
-            when={workspace.editor.present().segments.some((segment) => !segmentIncluded(segment))}
-          >
-            {workspace.editor.present().segments.filter(segmentIncluded).length} included ·{" "}
+          {segments().length} {segments().length === 1 ? "cut" : "cuts"} ·{" "}
+          <Show when={segments().some((segment) => !segmentIncluded(segment))}>
+            {segments().filter(segmentIncluded).length} included ·{" "}
           </Show>
           {formatTime(
-            workspace.editor
-              .present()
-              .segments.filter(segmentIncluded)
+            segments()
+              .filter(segmentIncluded)
               .reduce((total, segment) => total + segment.endMs - segment.startMs, 0),
             workspace.editor.duration(),
           )}
@@ -72,19 +186,15 @@ export function CutsView() {
         {boundaryAnnouncement()}
       </p>
       <Show
-        when={workspace.editor.present().segments.length}
+        when={segments().length}
         fallback={
           <div class="text-sm text-base-content/70">
             <p>Press I and O to mark a cut.</p>
           </div>
         }
       >
-        <ol class="cuts-list" aria-label="Selected cuts">
-          <For
-            each={workspace.editor
-              .present()
-              .segments.map((segment, index) => segmentKey(segment.id, index))}
-          >
+        <ol ref={(el) => (list = el)} class="cuts-list" aria-label="Selected cuts">
+          <For each={segments().map((segment, index) => segmentKey(segment.id, index))}>
             {(id) => {
               const current = () => segmentById().get(id);
               return (
@@ -92,31 +202,44 @@ export function CutsView() {
                   {(entry) => {
                     const segment = () => entry().segment;
                     const index = () => entry().index;
+                    const active = () => activeIndex() === index();
+                    const name = () =>
+                      segment().label || `Segment ${String(index() + 1).padStart(3, "0")}`;
                     return (
                       <li
                         class={[
                           "cut-row",
                           {
-                            "is-active": workspace.editor.activeSegmentIndex() === index(),
+                            "is-active": active(),
+                            "is-moving": moving() === index(),
                             "is-excluded": !segmentIncluded(segment()),
                           },
                         ]}
-                        aria-label={`${segment().label || `Segment ${String(index() + 1).padStart(3, "0")}`}${segmentIncluded(segment()) ? " included" : " excluded"}`}
+                        aria-label={`${name()}${segmentIncluded(segment()) ? " included" : " excluded"}`}
                         data-segment-id={id}
+                        data-drop={dropSide(index())}
                       >
+                        <Show when={segments().length > 1}>
+                          <span
+                            class="cut-grip"
+                            aria-hidden="true"
+                            title="Drag to change export order"
+                            onPointerDown={(event) => beginReorder(event, index())}
+                          >
+                            <GripVertical size={16} />
+                            {index() + 1}
+                          </span>
+                        </Show>
                         <button
                           class="cut-select"
                           type="button"
-                          aria-pressed={
-                            workspace.editor.activeSegmentIndex() === index() ? "true" : "false"
-                          }
+                          aria-pressed={active() ? "true" : "false"}
+                          title={name()}
                           onClick={() => workspace.editor.setActiveSegmentIndex(index())}
                         >
-                          <strong>
-                            <span class="sr-only">Select cut {index() + 1}: </span>
-                            {segment().label || `Segment ${String(index() + 1).padStart(3, "0")}`}
-                          </strong>
-                          <span class="text-xs">
+                          <span class="sr-only">Select cut {index() + 1}: </span>
+                          <strong class="truncate">{name()}</strong>
+                          <span class="sr-only">
                             {formatTime(segment().startMs, workspace.editor.duration())} –{" "}
                             {formatTime(segment().endMs, workspace.editor.duration())}
                           </span>
@@ -141,102 +264,107 @@ export function CutsView() {
                             }
                           />
                         </label>
-                        <label class="cut-label">
-                          <input
-                            class={[
-                              "input input-sm validator",
-                              {
-                                "input-error": Boolean(labelErrors()[id]),
-                              },
-                            ]}
-                            aria-label={`Label cut ${index() + 1}`}
-                            aria-invalid={labelErrors()[id] ? "true" : "false"}
-                            aria-describedby={labelErrors()[id] ? `label-error-${id}` : undefined}
-                            value={labelValue(segment(), index())}
-                            placeholder="Custom name"
-                            onInput={(event) =>
-                              workspace.editor.editLabelDraft(id, event.currentTarget.value)
-                            }
-                            onBlur={() => workspace.editor.commitLabelDraft(id)}
-                          />
-                          <Show when={labelErrors()[id]}>
-                            {(message) => (
-                              <small
-                                id={`label-error-${id}`}
-                                class="validator-hint control-help"
-                                role="alert"
-                              >
-                                {message()}
-                              </small>
-                            )}
-                          </Show>
-                        </label>
-                        <div
-                          class="grid grid-cols-2 gap-2"
-                          role="group"
-                          aria-label={`Bounds for cut ${index() + 1}`}
-                        >
-                          <For each={["start", "end"] as const}>
-                            {(boundary) => {
-                              const label = boundary === "start" ? "In" : "Out";
-                              const name = () => `Cut ${index() + 1} ${label}`;
-                              const fieldId = createUniqueId();
-                              const errorId = `${fieldId}-error`;
-                              const error = () => boundaryErrors()[id]?.[boundary];
-                              const commit = () => {
-                                const message = workspace.editor.confirmBoundary(id, boundary);
-                                if (message) setBoundaryAnnouncement(`${name()}: ${message}`);
-                              };
-                              const cancel = () => {
-                                workspace.editor.cancelBoundary(id, boundary);
-                                setBoundaryAnnouncement("");
-                              };
-                              return (
-                                <div class="min-w-0">
-                                  <label for={fieldId}>{label}</label>
-                                  <input
-                                    id={fieldId}
-                                    class={[
-                                      "input input-sm w-full",
-                                      { "input-error": Boolean(error()) },
-                                    ]}
-                                    aria-label={name()}
-                                    aria-invalid={error() ? "true" : "false"}
-                                    aria-describedby={error() ? errorId : undefined}
-                                    value={boundaryValue(segment(), index(), boundary)}
-                                    onInput={(event) => {
-                                      workspace.editor.setBoundaryDraft(
-                                        id,
-                                        boundary,
-                                        event.currentTarget.value,
-                                      );
-                                      setBoundaryAnnouncement("");
-                                    }}
-                                    onBlur={commit}
-                                    onKeyDown={(event) => handleBoundaryKey(event, commit, cancel)}
-                                  />
-                                  <Show when={error()}>
-                                    {(message) => (
-                                      <small id={errorId} class="mt-1 block text-error">
-                                        {message()}
-                                      </small>
-                                    )}
-                                  </Show>
-                                </div>
-                              );
-                            }}
-                          </For>
-                        </div>
-                        <details class="cut-menu">
-                          <summary class="btn btn-ghost btn-sm">Actions</summary>
-                          <div class="cut-menu-panel">
+                        <Show when={active()}>
+                          <div class="cut-inspector">
+                            <label class="cut-label">
+                              <input
+                                class={[
+                                  "input input-sm validator",
+                                  {
+                                    "input-error": Boolean(labelErrors()[id]),
+                                  },
+                                ]}
+                                aria-label={`Label cut ${index() + 1}`}
+                                aria-invalid={labelErrors()[id] ? "true" : "false"}
+                                aria-describedby={
+                                  labelErrors()[id] ? `label-error-${id}` : undefined
+                                }
+                                value={labelValue(segment(), index())}
+                                placeholder="Custom name"
+                                onInput={(event) =>
+                                  workspace.editor.editLabelDraft(id, event.currentTarget.value)
+                                }
+                                onBlur={() => workspace.editor.commitLabelDraft(id)}
+                              />
+                              <Show when={labelErrors()[id]}>
+                                {(message) => (
+                                  <small
+                                    id={`label-error-${id}`}
+                                    class="validator-hint control-help"
+                                    role="alert"
+                                  >
+                                    {message()}
+                                  </small>
+                                )}
+                              </Show>
+                            </label>
+                            <div
+                              class="grid grid-cols-2 gap-2"
+                              role="group"
+                              aria-label={`Bounds for cut ${index() + 1}`}
+                            >
+                              <For each={["start", "end"] as const}>
+                                {(boundary) => {
+                                  const label = boundary === "start" ? "In" : "Out";
+                                  const name = () => `Cut ${index() + 1} ${label}`;
+                                  const fieldId = createUniqueId();
+                                  const errorId = `${fieldId}-error`;
+                                  const error = () => boundaryErrors()[id]?.[boundary];
+                                  const commit = () => {
+                                    const message = workspace.editor.confirmBoundary(id, boundary);
+                                    if (message) setBoundaryAnnouncement(`${name()}: ${message}`);
+                                  };
+                                  const cancel = () => {
+                                    workspace.editor.cancelBoundary(id, boundary);
+                                    setBoundaryAnnouncement("");
+                                  };
+                                  return (
+                                    <div class="min-w-0">
+                                      <label for={fieldId}>{label}</label>
+                                      <input
+                                        id={fieldId}
+                                        class={[
+                                          "input input-sm w-full",
+                                          { "input-error": Boolean(error()) },
+                                        ]}
+                                        aria-label={name()}
+                                        aria-invalid={error() ? "true" : "false"}
+                                        aria-describedby={error() ? errorId : undefined}
+                                        value={boundaryValue(segment(), index(), boundary)}
+                                        onInput={(event) => {
+                                          workspace.editor.setBoundaryDraft(
+                                            id,
+                                            boundary,
+                                            event.currentTarget.value,
+                                          );
+                                          setBoundaryAnnouncement("");
+                                        }}
+                                        onBlur={commit}
+                                        onKeyDown={(event) =>
+                                          handleBoundaryKey(event, commit, cancel)
+                                        }
+                                      />
+                                      <Show when={error()}>
+                                        {(message) => (
+                                          <small id={errorId} class="mt-1 block text-error">
+                                            {message()}
+                                          </small>
+                                        )}
+                                      </Show>
+                                    </div>
+                                  );
+                                }}
+                              </For>
+                            </div>
                             <div class="cut-actions">
                               <button
                                 class="btn btn-ghost btn-sm btn-square"
                                 title="Move up"
                                 aria-label={`Move cut ${index() + 1} up`}
                                 disabled={index() === 0}
-                                onClick={() => workspace.editor.moveSegment(index(), -1)}
+                                onClick={(event) =>
+                                  moveCut(index(), index() - 1, event.currentTarget)
+                                }
                               >
                                 <ArrowUp size={16} />
                               </button>
@@ -244,10 +372,10 @@ export function CutsView() {
                                 class="btn btn-ghost btn-sm btn-square"
                                 title="Move down"
                                 aria-label={`Move cut ${index() + 1} down`}
-                                disabled={
-                                  index() === workspace.editor.present().segments.length - 1
+                                disabled={index() === segments().length - 1}
+                                onClick={(event) =>
+                                  moveCut(index(), index() + 1, event.currentTarget)
                                 }
-                                onClick={() => workspace.editor.moveSegment(index(), 1)}
                               >
                                 <ArrowDown size={16} />
                               </button>
@@ -259,14 +387,7 @@ export function CutsView() {
                                   workspace.editor.playheadMs() <= segment().startMs ||
                                   workspace.editor.playheadMs() >= segment().endMs
                                 }
-                                onClick={() => {
-                                  const playheadMs = workspace.editor.playheadMs();
-                                  if (workspace.editor.activeSegmentIndex() !== index()) {
-                                    workspace.editor.setActiveSegmentIndex(index());
-                                    workspace.editor.updateTimeline({ playheadMs });
-                                  }
-                                  workspace.editor.splitActiveSegment();
-                                }}
+                                onClick={workspace.editor.splitActiveSegment}
                               >
                                 <Scissors size={16} />
                               </button>
@@ -274,37 +395,41 @@ export function CutsView() {
                                 class="btn btn-ghost btn-sm btn-square text-error"
                                 title="Remove cut"
                                 aria-label={`Remove cut ${index() + 1}`}
-                                onClick={() => workspace.editor.removeSegment(index())}
+                                onClick={() => {
+                                  const removed = index();
+                                  workspace.editor.removeSegment(removed);
+                                  requestAnimationFrame(() => {
+                                    const row = list?.children[removed] ?? list?.lastElementChild;
+                                    (
+                                      row?.querySelector<HTMLButtonElement>(".cut-select") ??
+                                      document.getElementById("cuts-tab")
+                                    )?.focus();
+                                  });
+                                }}
                               >
                                 <Trash2 size={16} />
                               </button>
-                            </div>
-                            <div class="cut-actions">
                               <button
-                                class="btn btn-ghost btn-xs"
+                                class="btn btn-ghost btn-sm btn-square"
+                                title="Play cut"
                                 aria-label={`Play cut ${index() + 1}`}
                                 aria-keyshortcuts="P"
-                                onClick={() => {
-                                  workspace.editor.setActiveSegmentIndex(index());
-                                  workspace.preview.playActiveSegment(false);
-                                }}
+                                onClick={() => workspace.preview.playActiveSegment(false)}
                               >
-                                <Play size={14} aria-hidden="true" /> Play
+                                <Play size={16} aria-hidden="true" />
                               </button>
                               <button
-                                class="btn btn-ghost btn-xs"
+                                class="btn btn-ghost btn-sm btn-square"
+                                title="Loop cut"
                                 aria-label={`Loop cut ${index() + 1}`}
                                 aria-keyshortcuts="L"
-                                onClick={() => {
-                                  workspace.editor.setActiveSegmentIndex(index());
-                                  workspace.preview.toggleLoopSelectedSegment();
-                                }}
+                                onClick={workspace.preview.toggleLoopSelectedSegment}
                               >
-                                <Repeat2 size={14} aria-hidden="true" /> Loop
+                                <Repeat2 size={16} aria-hidden="true" />
                               </button>
                             </div>
                           </div>
-                        </details>
+                        </Show>
                       </li>
                     );
                   }}

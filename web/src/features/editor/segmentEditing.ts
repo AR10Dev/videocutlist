@@ -3,13 +3,11 @@ import { newSegmentId, validateSegments, type Segment } from "../segments/model"
 export const removeSegment = (segments: Segment[], index: number) =>
   segments.filter((_, current) => current !== index);
 
-export const moveSegment = (segments: Segment[], index: number, direction: -1 | 1) => {
-  const target = index + direction;
-  const current = segments[index];
-  const other = segments[target];
-  if (!current || !other) return segments;
+export const moveSegment = (segments: Segment[], index: number, target: number) => {
+  if (index === target || !segments[index] || !segments[target]) return segments;
   const next = [...segments];
-  [next[index], next[target]] = [other, current];
+  next.splice(index, 1);
+  next.splice(target, 0, segments[index]);
   return next;
 };
 

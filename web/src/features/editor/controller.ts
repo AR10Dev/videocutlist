@@ -364,10 +364,10 @@ export function createEditorController(deps: {
     updateTimeline({ segments: next });
     if (active === index) selectActiveSegment();
   };
-  const moveSegment = (index: number, direction: -1 | 1) => {
+  const moveSegment = (index: number, target: number) => {
     const current = present().segments;
-    const next = moveSegments(current, index, direction);
-    updateTimeline({ segments: next });
+    const next = moveSegments(current, index, target);
+    if (next !== current) updateTimeline({ segments: next });
   };
   type SegmentChange = { boundary: "start" | "end"; valueMs: number } | { startMs: number };
   const calculateSegmentUpdate = (index: number, change: SegmentChange) => {
