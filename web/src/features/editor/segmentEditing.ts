@@ -27,6 +27,64 @@ export const segmentBoundaryLimits = (
   return [segment.startMs + 1, max] as const;
 };
 
+export type CutPart = "body" | "start" | "end";
+
+export function previewCutDrag(
+  segments: Segment[],
+  segment: Segment,
+  part: CutPart,
+  {
+    positionMs,
+    durationMs,
+    playheadMs,
+    snapDistanceMs,
+  }: {
+    positionMs: number;
+    durationMs: number;
+    playheadMs: number;
+    snapDistanceMs: number;
+  },
+) {
+  const length = segment.endMs - segment.startMs;
+  const [min, max] =
+    part === "body"
+      ? [0, durationMs - length]
+      : segmentBoundaryLimits(segments, segment, part, durationMs);
+  const position = Math.max(min, Math.min(max, Math.round(positionMs)));
+  const overlaps = (start: number) =>
+    part === "body" &&
+    segments.some(
+      (other) => other !== segment && start < other.endMs && start + length > other.startMs,
+    );
+  let value = position;
+  let snapMs: number | undefined;
+  const consider = (edge: number, offset = 0) => {
+    const candidate = edge - offset;
+    const distance = Math.abs(candidate - position);
+    if (candidate < min || candidate > max || distance > snapDistanceMs) return;
+    if (snapMs !== undefined && distance >= Math.abs(value - position)) return;
+    if (overlaps(candidate)) return;
+    value = candidate;
+    snapMs = edge;
+  };
+  if (snapDistanceMs > 0) {
+    if (part === "body") {
+      for (const other of segments) {
+        if (other === segment) continue;
+        consider(other.endMs);
+        consider(other.startMs, length);
+      }
+      consider(playheadMs, length);
+    } else {
+      consider(part === "start" ? min : max);
+    }
+    consider(playheadMs);
+  }
+  const startMs = part === "end" ? segment.startMs : value;
+  const endMs = part === "body" ? startMs + length : part === "end" ? value : segment.endMs;
+  return { segment, startMs, endMs, snapMs, blocked: overlaps(value) };
+}
+
 export const resizeSegmentInteractive = (
   segments: Segment[],
   index: number,
