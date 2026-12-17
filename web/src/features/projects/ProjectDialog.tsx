@@ -35,14 +35,11 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
         props.restoreFocus();
       }}
     >
-      <div class="modal-box max-h-[min(90dvh,760px)] max-w-2xl">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <span class="section-kicker">Workspace</span>
-            <h2 id="project-tools-heading" class="text-lg font-bold">
-              Project tools
-            </h2>
-          </div>
+      <div class="modal-box project-tools max-h-[min(90dvh,760px)] max-w-2xl">
+        <div class="project-tools-header">
+          <h2 id="project-tools-heading" class="m-0 text-lg font-bold">
+            Project tools
+          </h2>
           <form method="dialog">
             <button
               class="btn btn-ghost btn-sm"
@@ -55,7 +52,9 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
           </form>
         </div>
         <section aria-labelledby="current-project-heading" class="mt-4 grid gap-2">
-          <h3 id="current-project-heading">Current project</h3>
+          <h3 id="current-project-heading" class="sr-only">
+            Current project
+          </h3>
           <label for="project-name">Project name</label>
           <input
             id="project-name"
@@ -65,10 +64,8 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
               workspace.editProjectName(event.currentTarget.value);
             }}
           />
-          <p class="text-sm text-base-content/70">
-            Project ID: {workspace.projectId()} · Revision {workspace.revision()}
-          </p>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs text-base-content/80">Revision {workspace.revision()}</span>
             <button
               class="btn btn-primary btn-sm"
               type="button"
@@ -81,6 +78,7 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
         </section>
         <details class="mt-4">
           <summary>Interchange</summary>
+          <p class="text-xs text-base-content/80">Project ID: {workspace.projectId()}</p>
           <p class="text-sm text-base-content/70">
             Import a project JSON, CSV cut list, or chapters text. Legacy project JSON requires its
             media to be selected.
@@ -114,7 +112,7 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
           </div>
         </details>
         <ProjectBrowser />
-        <p role="status" aria-live="polite">
+        <p class="project-message" role="status" aria-live="polite">
           {workspace.status()}
         </p>
       </div>

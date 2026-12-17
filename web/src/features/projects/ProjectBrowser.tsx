@@ -56,13 +56,14 @@ export function ProjectBrowser() {
             <li>
               <button
                 class="btn btn-ghost btn-sm"
+                title={project.name}
                 onClick={() => {
                   loadProject(project.id).catch((error: unknown) =>
                     setStatus(`Could not load project: ${String(error)}`),
                   );
                 }}
               >
-                {project.name}
+                <span class="truncate">{project.name}</span>
               </button>
               <small>
                 Revision {project.revision} · {new Date(project.updatedAt).toLocaleDateString()}

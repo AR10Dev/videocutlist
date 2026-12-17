@@ -765,50 +765,49 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .project-items {
-    list-style: none;
+  .project-tools {
+    overflow-wrap: anywhere;
+    padding: 0 18px 18px;
+    scroll-padding-block: 60px;
+  }
+  .project-tools-header,
+  .project-message:not(:empty) {
+    position: sticky;
+    z-index: 2;
+    background: var(--surface);
+    padding-block: 12px;
+  }
+  .project-tools-header {
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--panel-border);
+  }
+  .project-message:not(:empty) {
+    bottom: -18px;
+    font-size: 0.85rem;
+    border-top: 1px solid var(--panel-border);
     margin: 0;
-    padding: 0;
+  }
+  .project-tools summary {
+    font-size: 0.9rem;
   }
   .project-items > li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-    padding-block: 8px;
+    padding-block: 4px;
     border-bottom: 1px solid var(--panel-border);
   }
-  .project-items > li > button:first-child {
-    flex-basis: 100%;
+  .project-items button {
+    flex: 1 1 160px;
+    min-width: 0;
     justify-content: flex-start;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
-  .project-items button[aria-pressed="true"] {
-    color: var(--color-primary);
-    background: color-mix(in srgb, var(--color-primary) 12%, var(--surface));
-  }
-  .export-summary {
-    padding: 12px;
-    background: var(--surface);
-    border-radius: 6px;
-  }
-  .export-summary p {
-    margin: 4px 0;
-  }
-  .export-summary code {
-    overflow-wrap: anywhere;
-  }
-  .export-items {
-    display: grid;
-    gap: 8px;
-  }
-  .export-scope-modes {
-    display: grid;
-    gap: 8px;
-  }
-  .export-actions {
-    padding-block: 8px;
+  .project-items small {
+    color: var(--text-muted);
   }
   .option-fields {
     display: grid;
