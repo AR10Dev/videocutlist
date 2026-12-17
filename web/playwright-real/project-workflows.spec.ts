@@ -1,5 +1,5 @@
 import { expect, test, connectContext } from "./fixtures";
-import { openRealMedia, loadProject, saveProject, setRange } from "./actions";
+import { openRealMedia, loadProject, openTask, saveProject, setRange } from "./actions";
 
 test("two real clients recover from revision conflicts through unobstructed Settings navigation", async ({
   page,
@@ -20,6 +20,8 @@ test("two real clients recover from revision conflicts through unobstructed Sett
     await page.getByLabel("Label cut 1").fill("First client's cut");
     await page.getByLabel("Label cut 1").press("Tab");
     await expect(page.getByRole("status", { name: "Project status" })).toHaveText("Saved");
+    await other.setViewportSize({ width: 390, height: 844 });
+    await openTask(other, "Cuts");
     await cut.click();
     await other.getByLabel("Label cut 1").fill("Second client's cut");
     const conflict = other.waitForResponse(
@@ -27,6 +29,11 @@ test("two real clients recover from revision conflicts through unobstructed Sett
     );
     await other.getByLabel("Label cut 1").press("Tab");
     await conflict;
+    const tools = other.getByRole("dialog", { name: "Segments and workspace tasks" });
+    await expect(tools.getByRole("button", { name: "Reload remote project" })).toBeInViewport();
+    await tools.getByRole("button", { name: "Close editing tools" }).click();
+    await expect(other.getByRole("button", { name: "Reload remote project" })).toBeInViewport();
+    await other.setViewportSize({ width: 1280, height: 800 });
     await other.getByRole("button", { name: "Settings", exact: true }).click();
     const notice = other
       .getByRole("alert")

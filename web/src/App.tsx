@@ -5,12 +5,15 @@ import { Tabs } from "@kobalte/core/tabs";
 import {
   AlertCircle,
   CheckCircle2,
+  Clapperboard,
+  Download,
   CircleHelp,
   Ellipsis,
   FolderOpen,
   LoaderCircle,
   Save,
   Settings,
+  X,
 } from "@lucide/solid";
 import { DetectionView } from "./features/detection/DetectionView";
 import { CutsView } from "./features/editor/CutsView";
@@ -49,7 +52,6 @@ export function App() {
     selected,
     activeItem: controller.activeItemId,
     dirty: controller.dirty,
-    segmentCount: () => controller.editor.present().segments.length,
     closeSettings: setSettingsOpen,
   });
   const {
@@ -64,6 +66,8 @@ export function App() {
     setProjectToolsOpen,
     openMediaPanel,
     closeMediaPanel,
+    toggleMediaPanel,
+    toggleTaskPanel,
     openTaskPanel,
     closeTaskPanel,
     closeOpenDrawer,
@@ -94,6 +98,9 @@ export function App() {
     });
     scheduledFrames.add(frame);
   };
+  createEffect(activeTask, () => {
+    document.getElementById("segments-panel")?.scrollTo(0, 0);
+  });
   createEffect(drawerId, (id) => {
     if (!id) return;
     document.body.classList.add("drawer-open");
@@ -107,6 +114,20 @@ export function App() {
     });
     return () => document.body.classList.remove("drawer-open");
   });
+  const dismissDrawer = (event: KeyboardEvent) => {
+    if (
+      drawerId() &&
+      event.key === "Escape" &&
+      !event.isComposing &&
+      event.keyCode !== 229 &&
+      !event.defaultPrevented &&
+      event.target instanceof Element &&
+      !event.target.closest(".modal, dialog, [role='menu']")
+    ) {
+      event.preventDefault();
+      closeOpenDrawer();
+    }
+  };
   const openHelp = () => {
     shortcutReturnFocus = projectMenuTrigger;
     controller.editor.setShortcutHelpOpen(true);
@@ -122,7 +143,9 @@ export function App() {
   const closeSettings = () => {
     setSettingsOpen(false);
     scheduleFrame(() => {
-      if (!settingsOpen()) settingsTrigger?.focus({ preventScroll: true });
+      if (settingsOpen()) return;
+      if (narrowViewport() && !mediaOpen()) panel.restoreTriggerFocus("media");
+      else settingsTrigger?.focus({ preventScroll: true });
     });
   };
   onCleanup(() => {
@@ -130,6 +153,150 @@ export function App() {
     for (const frame of scheduledFrames) cancelAnimationFrame(frame);
     scheduledFrames.clear();
   });
+  const ProjectHeader = () => (
+    <header class="project-sidebar-header" aria-label="Project controls">
+      <h1 class="brand">
+        <Clapperboard size={20} aria-hidden="true" />
+        VideoCutlist
+      </h1>
+      <div class="project-identity">
+        <strong title={projectName()}>{projectName()}</strong>
+        <span
+          class="project-save-state"
+          aria-label="Project status"
+          role="status"
+          title={
+            projectSaveState() === "failed"
+              ? controller.projects.saveError() || "Save failed. Try again."
+              : undefined
+          }
+        >
+          {projectSaveState() === "saving" ? (
+            <>
+              <LoaderCircle class="spin" size={13} aria-hidden="true" /> Saving…
+            </>
+          ) : projectSaveState() === "failed" ? (
+            <>
+              <AlertCircle size={13} aria-hidden="true" /> Save failed
+            </>
+          ) : projectSaveState() === "unsaved" ? (
+            <>
+              <span class="status-dot" aria-hidden="true" />
+              {revision() === 0 ? "Not saved yet" : "Unsaved changes"}
+            </>
+          ) : (
+            <>
+              <CheckCircle2 size={13} aria-hidden="true" /> Saved
+            </>
+          )}
+        </span>
+      </div>
+      <div class="project-header-actions">
+        <button
+          class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
+          type="button"
+          title={projectSaveState() === "failed" ? "Retry save" : "Save project"}
+          aria-label="Save project from project header"
+          disabled={projectSaveState() === "saving"}
+          onClick={() => void controller.projects.saveProject()}
+        >
+          <Save size={16} aria-hidden="true" />
+        </button>
+        <button
+          class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
+          type="button"
+          ref={(element) => (settingsTrigger = element)}
+          title="Settings"
+          aria-label="Settings"
+          onClick={() => void openSettings()}
+        >
+          <Settings size={16} aria-hidden="true" />
+        </button>
+        <DropdownMenu modal={false} placement="bottom-end">
+          <DropdownMenu.Trigger
+            ref={(element) => (projectMenuTrigger = element)}
+            class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
+            title="Project menu"
+            aria-label="Project menu"
+          >
+            <Ellipsis size={17} aria-hidden="true" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              as="ul"
+              class="menu menu-sm z-70 max-h-[min(70dvh,540px)] w-60 overflow-y-auto rounded-box bg-base-200 p-2 shadow-lg"
+              onCloseAutoFocus={(event) => {
+                if (projectToolsOpen() || controller.editor.shortcutHelpOpen())
+                  event.preventDefault();
+              }}
+            >
+              <li>
+                <DropdownMenu.Item
+                  as="button"
+                  class="data-highlighted:bg-base-300"
+                  onSelect={() => {
+                    newProject().catch((error: unknown) =>
+                      controller.setStatus(`Could not create project: ${String(error)}`),
+                    );
+                  }}
+                >
+                  New project
+                </DropdownMenu.Item>
+              </li>
+              <li>
+                <DropdownMenu.Item
+                  as="button"
+                  class="data-highlighted:bg-base-300"
+                  onSelect={loadProjectFromMenu}
+                >
+                  <FolderOpen size={15} aria-hidden="true" /> Load project
+                </DropdownMenu.Item>
+              </li>
+              <li>
+                <DropdownMenu.Item
+                  as="button"
+                  class="data-highlighted:bg-base-300"
+                  onSelect={() => setProjectToolsOpen(true)}
+                >
+                  <FolderOpen size={15} aria-hidden="true" /> Project tools
+                </DropdownMenu.Item>
+              </li>
+              <li>
+                <DropdownMenu.Item
+                  as="button"
+                  class="data-highlighted:bg-base-300"
+                  onSelect={openHelp}
+                >
+                  <CircleHelp size={15} aria-hidden="true" /> Keyboard help
+                </DropdownMenu.Item>
+              </li>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu>
+        <Show when={narrowViewport()}>
+          <button
+            class="btn btn-ghost btn-sm btn-square ml-1"
+            type="button"
+            data-drawer-close
+            aria-label="Close media library"
+            onClick={() => closeMediaPanel()}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </Show>
+        <Show when={!narrowViewport()}>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary ml-3"
+            onClick={() => openTaskPanel("export")}
+          >
+            <Download size={16} aria-hidden="true" />
+            Export
+          </button>
+        </Show>
+      </div>
+    </header>
+  );
   return (
     <ConfirmationProvider value={confirmation.confirm}>
       <WorkspaceProvider value={controller}>
@@ -138,25 +305,16 @@ export function App() {
           class={["app-shell", { "settings-open": settingsOpen() }]}
           aria-label="VideoCutlist segment selection"
           style={{
-            "--media-panel-width": `${mediaWidth()}px`,
-            "--segments-panel-width": `${segmentsWidth()}px`,
+            "--media-panel-width": `${mediaOpen() ? mediaWidth() : 0}px`,
+            "--segments-panel-width": `${tasksOpen() ? segmentsWidth() : 0}px`,
             "--media-handle-width": `${mediaOpen() ? 12 : 0}px`,
             "--segments-handle-width": `${tasksOpen() ? 12 : 0}px`,
           }}
-          onKeyDown={(event) => {
-            if (
-              drawerId() &&
-              event.key === "Escape" &&
-              !event.isComposing &&
-              event.keyCode !== 229 &&
-              !event.defaultPrevented &&
-              !event.target.closest(".modal, dialog, [role='menu']")
-            ) {
-              event.preventDefault();
-              closeOpenDrawer();
-            }
-          }}
+          onKeyDown={dismissDrawer}
         >
+          <Show when={!narrowViewport()}>
+            <ProjectHeader />
+          </Show>
           <Show when={!drawerId()}>
             <ProjectNotices />
           </Show>
@@ -265,133 +423,9 @@ export function App() {
             aria-modal={drawerId() === "media-panel" ? "true" : undefined}
             inert={!mediaOpen() || settingsOpen() || drawerId() === "segments-panel"}
           >
-            <Show when={drawerId() === "media-panel"}>
-              <button
-                class="btn btn-ghost btn-sm m-2 self-end"
-                type="button"
-                data-drawer-close
-                onClick={() => closeMediaPanel()}
-              >
-                Close media library
-              </button>
+            <Show when={narrowViewport()}>
+              <ProjectHeader />
             </Show>
-            <header class="project-sidebar-header" aria-label="Project controls">
-              <div class="project-identity">
-                <strong title={projectName()}>{projectName()}</strong>
-                <span
-                  class="project-save-state"
-                  aria-label="Project status"
-                  role="status"
-                  title={
-                    projectSaveState() === "failed"
-                      ? controller.projects.saveError() || "Save failed. Try again."
-                      : undefined
-                  }
-                >
-                  {projectSaveState() === "saving" ? (
-                    <>
-                      <LoaderCircle class="spin" size={13} aria-hidden="true" /> Saving…
-                    </>
-                  ) : projectSaveState() === "failed" ? (
-                    <>
-                      <AlertCircle size={13} aria-hidden="true" /> Save failed
-                    </>
-                  ) : projectSaveState() === "unsaved" ? (
-                    <>
-                      <span class="status-dot" aria-hidden="true" />
-                      {revision() === 0 ? "Not saved yet" : "Unsaved changes"}
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 size={13} aria-hidden="true" /> Saved
-                    </>
-                  )}
-                </span>
-              </div>
-              <div class="project-header-actions">
-                <button
-                  class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
-                  type="button"
-                  title={projectSaveState() === "failed" ? "Retry save" : "Save project"}
-                  aria-label="Save project from project header"
-                  disabled={projectSaveState() === "saving"}
-                  onClick={() => void controller.projects.saveProject()}
-                >
-                  <Save size={16} aria-hidden="true" />
-                </button>
-                <button
-                  class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
-                  type="button"
-                  ref={(element) => (settingsTrigger = element)}
-                  title="Settings"
-                  aria-label="Settings"
-                  onClick={() => void openSettings()}
-                >
-                  <Settings size={16} aria-hidden="true" />
-                </button>
-                <DropdownMenu modal={false} placement="bottom-end">
-                  <DropdownMenu.Trigger
-                    ref={(element) => (projectMenuTrigger = element)}
-                    class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
-                    title="Project menu"
-                    aria-label="Project menu"
-                  >
-                    <Ellipsis size={17} aria-hidden="true" />
-                  </DropdownMenu.Trigger>
-                  <DropdownMenu.Portal>
-                    <DropdownMenu.Content
-                      as="ul"
-                      class="menu menu-sm z-70 max-h-[min(70dvh,540px)] w-60 overflow-y-auto rounded-box bg-base-200 p-2 shadow-lg"
-                      onCloseAutoFocus={(event) => {
-                        if (projectToolsOpen() || controller.editor.shortcutHelpOpen())
-                          event.preventDefault();
-                      }}
-                    >
-                      <li>
-                        <DropdownMenu.Item
-                          as="button"
-                          class="data-highlighted:bg-base-300"
-                          onSelect={() => {
-                            newProject().catch((error: unknown) =>
-                              controller.setStatus(`Could not create project: ${String(error)}`),
-                            );
-                          }}
-                        >
-                          New project
-                        </DropdownMenu.Item>
-                      </li>
-                      <li>
-                        <DropdownMenu.Item
-                          as="button"
-                          class="data-highlighted:bg-base-300"
-                          onSelect={loadProjectFromMenu}
-                        >
-                          <FolderOpen size={15} aria-hidden="true" /> Load project
-                        </DropdownMenu.Item>
-                      </li>
-                      <li>
-                        <DropdownMenu.Item
-                          as="button"
-                          class="data-highlighted:bg-base-300"
-                          onSelect={() => setProjectToolsOpen(true)}
-                        >
-                          <FolderOpen size={15} aria-hidden="true" /> Project tools
-                        </DropdownMenu.Item>
-                      </li>
-                      <li>
-                        <DropdownMenu.Item
-                          as="button"
-                          class="data-highlighted:bg-base-300"
-                          onSelect={openHelp}
-                        >
-                          <CircleHelp size={15} aria-hidden="true" /> Keyboard help
-                        </DropdownMenu.Item>
-                      </li>
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Portal>
-                </DropdownMenu>
-              </div>
-            </header>
             <Show when={drawerId() === "media-panel"}>
               <ProjectNotices />
             </Show>
@@ -422,20 +456,11 @@ export function App() {
             inert={Boolean(drawerId())}
             mediaOpen={mediaOpen()}
             tasksOpen={tasksOpen()}
-            openMediaPanel={() => (mediaOpen() ? closeMediaPanel() : openMediaPanel())}
-            openTaskPanel={() => (tasksOpen() ? closeTaskPanel() : openTaskPanel(activeTask()))}
-            onChooseMedia={() => {
-              openMediaPanel(false);
-              scheduleFrame(() => {
-                const target =
-                  document.querySelector<HTMLElement>(".media-list button") ??
-                  document.querySelector<HTMLElement>(
-                    "#media-panel .media-panel .panel-heading button",
-                  );
-                target?.focus();
-                target?.scrollIntoView({ block: "nearest" });
-              });
-            }}
+            openMediaPanel={toggleMediaPanel}
+            narrow={narrowViewport()}
+            openTaskPanel={toggleTaskPanel}
+            openExport={(trigger) => openTaskPanel("export", trigger)}
+            onChooseMedia={openMediaPanel}
           />
           <div
             class={["panel-resizer segments-resizer", { "is-collapsed": !tasksOpen() }]}
@@ -470,43 +495,39 @@ export function App() {
             aria-modal={drawerId() === "segments-panel" ? "true" : undefined}
             inert={!tasksOpen() || settingsOpen() || drawerId() === "media-panel"}
           >
-            <Show when={drawerId() === "segments-panel"}>
-              <button
-                class="btn btn-ghost btn-sm mb-2"
-                type="button"
-                data-drawer-close
-                onClick={() => closeTaskPanel()}
+            <div class="task-navigation">
+              <Tabs.List
+                onKeyDown={dismissDrawer}
+                class="tabs workspace-task-tabs"
+                aria-label="Workspace tasks"
               >
-                Close editing tools
-              </button>
-            </Show>
-            <Tabs.List
-              class="tabs workspace-task-tabs mb-4 grid grid-cols-3 gap-0.5"
-              aria-label="Workspace tasks"
-            >
-              <Tabs.Trigger
-                id="cuts-tab"
-                value="cuts"
-                class="tab min-h-10 min-w-0 px-2 text-sm aria-selected:rounded-md aria-selected:bg-primary aria-selected:font-bold aria-selected:text-primary-content"
-              >
-                Cuts
-              </Tabs.Trigger>
-              <Tabs.Trigger
-                id="detection-tab"
-                value="detection"
-                class="tab min-h-10 min-w-0 px-2 text-sm aria-selected:rounded-md aria-selected:bg-primary aria-selected:font-bold aria-selected:text-primary-content"
-                disabled={!selected() || !controller.activeItemId()}
-              >
-                Auto-detect
-              </Tabs.Trigger>
-              <Tabs.Trigger
-                id="export-tab"
-                value="export"
-                class="tab min-h-10 min-w-0 px-2 text-sm aria-selected:rounded-md aria-selected:bg-primary aria-selected:font-bold aria-selected:text-primary-content"
-              >
-                Export
-              </Tabs.Trigger>
-            </Tabs.List>
+                <Tabs.Trigger id="cuts-tab" value="cuts" class="tab">
+                  Cuts
+                </Tabs.Trigger>
+                <Tabs.Trigger
+                  id="detection-tab"
+                  value="detection"
+                  class="tab"
+                  disabled={!selected() || !controller.activeItemId()}
+                >
+                  Auto-detect
+                </Tabs.Trigger>
+                <Tabs.Trigger id="export-tab" value="export" class="tab">
+                  Export
+                </Tabs.Trigger>
+              </Tabs.List>
+              <Show when={drawerId() === "segments-panel"}>
+                <button
+                  class="btn btn-ghost btn-square btn-sm"
+                  type="button"
+                  data-drawer-close
+                  aria-label="Close editing tools"
+                  onClick={() => closeTaskPanel()}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </Show>
+            </div>
             <Show when={drawerId() === "segments-panel"}>
               <ProjectNotices />
             </Show>

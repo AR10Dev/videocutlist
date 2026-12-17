@@ -206,6 +206,15 @@ test("full-screen settings show one section and keep drafts across navigation an
   await expect(draft).toHaveValue("Editing workstation");
 });
 
+test("leaving settings after narrowing the editor focuses the media toggle", async ({ page }) => {
+  await openMedia(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("combobox", { name: "Go to settings section" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to editor" }).click();
+  await expect(page.getByRole("button", { name: "Show media library" })).toBeFocused();
+});
+
 test("settings fit at 320px and return focus to the opener", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto("/");
@@ -227,6 +236,44 @@ test("settings fit at 320px and return focus to the opener", async ({ page }) =>
   await expect(settings).toBeFocused();
 });
 
+test("keeps the editor in view across phone, landscape and tablet sizes", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openMedia(page);
+  await setRange(page, 32000, 37000);
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [480, 320],
+    [568, 320],
+    [844, 390],
+    [1024, 768],
+    [1366, 768],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Set out" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("img", { name: "Waveform lane" })).toBeInViewport({ ratio: 1 });
+    const size = await page.evaluate(() => [
+      document.documentElement.scrollWidth,
+      document.documentElement.scrollHeight,
+    ]);
+    expect(size).toEqual([width, height]);
+  }
+  await page.getByRole("button", { name: "Fit selected cut" }).click();
+  for (const width of [390, 1366, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const edge of ["start", "end"]) {
+      await expect(page.getByRole("slider", { name: `Resize cut 1 ${edge}` })).toBeInViewport();
+    }
+  }
+  const exportButton = page.getByRole("button", { name: "Export", exact: true });
+  await exportButton.click();
+  await expect(page.getByRole("tab", { name: "Export" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(exportButton).toBeFocused();
+});
+
 test("keeps motion reduced and overflow local at a narrow viewport", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -237,9 +284,15 @@ test("keeps motion reduced and overflow local at a narrow viewport", async ({ pa
     "0s",
   );
   await setRange(page, 100, 700);
-  await expect(page.locator(".cut-row[data-segment-id]")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Remove cut 1" })).toBeVisible();
-  await expect(page.getByLabel("Label cut 1")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("1 cut", { exact: true })).toBeVisible();
+  await setRange(page, 1200, 2300);
+  await expect(page.getByText("2 cuts", { exact: true })).toBeVisible();
+  await openTask(page, "Cuts");
+  await expect(page.locator(".cut-row[data-segment-id]")).toHaveCount(2);
+  await expect(page.locator(".cut-inspector")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Remove cut 2" })).toBeVisible();
+  await expect(page.getByLabel("Label cut 2")).toBeVisible();
   await page.getByRole("button", { name: "Close editing tools" }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const timelineOverflow = await page.locator(".timeline-scroll").evaluate((element) => ({
