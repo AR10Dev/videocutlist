@@ -171,7 +171,7 @@ export function DetectionView() {
 
   return (
     <section class="detection-panel" aria-labelledby="detection-heading">
-      <header class="task-heading detection-heading">
+      <header class="task-heading">
         <div>
           <h2 id="detection-heading">Auto-detect</h2>
         </div>
@@ -203,41 +203,23 @@ export function DetectionView() {
           )}
         </Show>
 
-        <div class="detection-workflow-group">
-          <div class="detection-methods" aria-label="Detection methods">
-            <div class="detection-method-row">
-              <button
-                class="btn btn-primary btn-sm"
-                disabled={!canStart()}
-                title={kindDescription.silence}
-                onClick={() => void start("silence")}
-              >
-                <Sparkles size={15} aria-hidden="true" /> Find pauses
-              </button>
-            </div>
-            <div class="detection-method-row">
-              <button
-                class="btn btn-ghost btn-sm"
-                disabled={!canStart()}
-                title={kindDescription.black}
-                onClick={() => void start("black")}
-              >
-                <ScanLine size={15} aria-hidden="true" /> Find black sections
-              </button>
-            </div>
-            <div class="detection-method-row">
-              <button
-                class="btn btn-ghost btn-sm"
-                disabled={!canStart()}
-                title={kindDescription.scene}
-                onClick={() => void start("scene")}
-              >
-                <Crosshair size={15} aria-hidden="true" /> Find scene changes
-              </button>
-            </div>
-          </div>
+        <div class="detection-methods" aria-label="Detection methods">
+          <For each={["silence", "black", "scene"] as const}>
+            {(kind) => {
+              const Icon = { silence: Sparkles, black: ScanLine, scene: Crosshair }[kind];
+              return (
+                <button
+                  class="btn btn-ghost btn-sm justify-start"
+                  disabled={!canStart()}
+                  title={kindDescription[kind]}
+                  onClick={() => start(kind)}
+                >
+                  <Icon size={15} aria-hidden="true" /> Find {kindLabel[kind].toLowerCase()}
+                </button>
+              );
+            }}
+          </For>
         </div>
-
         <Show
           when={
             workspace.detection.detectionLoading() ||
@@ -405,7 +387,11 @@ export function DetectionView() {
 
         <Show when={workspace.detection.detectionCandidates().length > 0}>
           <div class="detection-review" aria-label="Detection review">
-            <div class="detection-review-heading">
+            <Show
+              when={workspace.detection
+                .detectionCandidates()
+                .some((candidate) => candidate.source !== "scene")}
+            >
               <button
                 class="btn btn-sm"
                 type="button"
@@ -419,7 +405,7 @@ export function DetectionView() {
               >
                 <CheckCircle2 size={15} aria-hidden="true" /> Accept all valid
               </button>
-            </div>
+            </Show>
             <ol ref={(element) => (reviewList = element)} aria-label="Detection candidates">
               <For each={workspace.detection.detectionCandidates()}>
                 {(candidate, index) => (
@@ -438,7 +424,9 @@ export function DetectionView() {
                   >
                     <div class="detection-candidate-copy">
                       <div class="detection-candidate-title">
-                        <span class="badge badge-sm">{kindLabel[candidate.source]}</span>
+                        <Show when={candidate.source !== "scene"}>
+                          <span class="badge badge-sm">{kindLabel[candidate.source]}</span>
+                        </Show>
                         <strong>{candidateLabel(candidate, workspace.editor.duration())}</strong>
                       </div>
                     </div>
@@ -465,7 +453,7 @@ export function DetectionView() {
                           aria-label="Seek to point"
                           onClick={() => seek(candidate)}
                         >
-                          <Crosshair size={15} aria-hidden="true" /> Seek to point
+                          <Crosshair size={15} aria-hidden="true" /> Seek
                         </button>
                       </Show>
                       <Show when={candidate.source !== "scene"}>
@@ -477,7 +465,7 @@ export function DetectionView() {
                           data-action="accept-candidate"
                           onClick={() => accept(candidate)}
                         >
-                          <CheckCircle2 size={15} aria-hidden="true" />
+                          <CheckCircle2 size={15} aria-hidden="true" /> Add
                         </button>
                       </Show>
                       <button

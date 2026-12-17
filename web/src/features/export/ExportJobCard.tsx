@@ -142,14 +142,15 @@ export function ExportJobCard(props: {
               <h5>
                 <Download size={15} aria-hidden="true" /> Output
               </h5>
-              <span class={props.job.verified ? "text-success" : "text-warning"}>
+              <span class="font-medium">
                 {props.job.verified ? (
                   <>
-                    <CheckCircle2 size={14} aria-hidden="true" /> Verified
+                    <CheckCircle2 size={14} class="text-success" aria-hidden="true" /> Verified
                   </>
                 ) : (
                   <>
-                    <AlertTriangle size={14} aria-hidden="true" /> Review required
+                    <AlertTriangle size={14} class="text-warning" aria-hidden="true" /> Review
+                    required
                   </>
                 )}
               </span>

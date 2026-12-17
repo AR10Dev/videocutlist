@@ -248,7 +248,14 @@ test("adds, selects, splits, and safely removes cuts with the redesigned control
   await openTask(page, "Export");
   await expect(page.getByLabel(/Output arrangement/)).toBeHidden();
   await page.locator(".export-options > summary").click();
-  await expect(page.getByLabel(/Output arrangement/)).toContainText("Combine selected cuts");
+  await expect(page.getByRole("option", { name: "One file per video" })).toHaveAttribute(
+    "value",
+    "merge",
+  );
+  await expect(page.getByRole("option", { name: "One file per cut" })).toHaveAttribute(
+    "value",
+    "separate",
+  );
   await expect(page.getByLabel("Processing")).toContainText("Fast copy");
   await expect(page.getByRole("option", { name: "Fast copy" })).toHaveAttribute(
     "title",

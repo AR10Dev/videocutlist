@@ -32,12 +32,10 @@ const trackDetails = (track: Track) => {
 };
 
 type ExportViewProps = {
-  dialog?: boolean;
-  onClose?: () => void;
-  onViewJob?: (batchId: string) => void;
+  onViewJob: (batchId: string) => void;
 };
 
-export function ExportView(props: ExportViewProps = {}) {
+export function ExportView(props: ExportViewProps) {
   const workspace = useWorkspace();
   const { projectItems } = workspace;
   const { tracks } = workspace.editor;
@@ -56,10 +54,8 @@ export function ExportView(props: ExportViewProps = {}) {
     hybridSmartCutSupported,
     exportContainer,
     streamIndexes,
-    destinations,
     destinationId,
     filenameTemplate,
-    preflightPending,
     preflightError,
     retryPreflight,
     destinationsLoading,
@@ -85,7 +81,6 @@ export function ExportView(props: ExportViewProps = {}) {
     planBlocker,
     planReady,
   } = createExportPlan(workspace);
-  const headingId = props.dialog ? "export-dialog-heading" : "export-heading";
   const submissionUnavailable = () => !planReady() || exportPending() || exportActive();
   const viewableBatch = () => {
     const id = exportFeature.batchId();
@@ -99,61 +94,18 @@ export function ExportView(props: ExportViewProps = {}) {
   };
 
   return (
-    <section
-      class={["export-panel", { "export-dialog-content": Boolean(props.dialog) }]}
-      aria-labelledby={headingId}
-    >
-      <header class="export-heading-row export-page-heading">
-        <h2 id={headingId}>{props.dialog ? "Export clips" : "Export"}</h2>
-        <Show when={props.onClose}>
-          <button class="btn btn-ghost btn-sm" type="button" onClick={props.onClose}>
-            Close
-          </button>
+    <section class="export-panel" aria-labelledby="export-heading">
+      <header class="task-heading">
+        <h2 id="export-heading">Export</h2>
+        <Show when={workspace.selected() && exportItemIDs().length}>
+          <span class="text-right text-sm">
+            {expectedOutputs()} {expectedOutputs() === 1 ? "clip" : "clips"} ·{" "}
+            {plannedContainerLabel()} · {exportDestinationLabel()}
+          </span>
         </Show>
       </header>
 
-      <div
-        class={
-          exportStatus()
-            ? "alert alert-info alert-soft flex flex-wrap items-center gap-2"
-            : "contents"
-        }
-      >
-        <Show when={exportStatus() && (exportPending() || exportActive() || exportJobLoading())}>
-          <LoaderCircle class="spin shrink-0" size={17} aria-hidden="true" />
-        </Show>
-        <p
-          class={exportStatus() ? "min-w-0 wrap-anywhere" : "sr-only"}
-          role="status"
-          aria-label="Export status"
-        >
-          {exportStatus()}
-        </p>
-        <Show when={props.onViewJob && viewableBatch() && exportStatus() && !exportPending()}>
-          <button
-            class="btn btn-ghost btn-sm"
-            type="button"
-            onClick={() => {
-              const id = viewableBatch();
-              if (id) props.onViewJob?.(id);
-            }}
-          >
-            View job
-          </button>
-        </Show>
-      </div>
-
       <Show when={workspace.selected()} fallback={<EmptyExportState />}>
-        <div
-          class={["export-plan", { hidden: projectItems().length === 0 }]}
-          aria-label="Export plan"
-        >
-          <p>
-            {expectedOutputs()} {expectedOutputs() === 1 ? "clip" : "clips"} ·{" "}
-            {plannedContainerLabel()} · {exportDestinationLabel()}
-          </p>
-        </div>
-
         <Show when={destinationsError()}>
           {(message) => (
             <Notice variant="error">
@@ -165,11 +117,6 @@ export function ExportView(props: ExportViewProps = {}) {
             </Notice>
           )}
         </Show>
-        <Show when={destinationsLoading() && !destinations().length}>
-          <Notice variant="info" busy>
-            <LoaderCircle class="spin" size={16} aria-hidden="true" /> Loading destinations…
-          </Notice>
-        </Show>
         <Show when={preflightError()}>
           {(message) => (
             <Notice variant="error">
@@ -180,19 +127,6 @@ export function ExportView(props: ExportViewProps = {}) {
             </Notice>
           )}
         </Show>
-        <Show when={preflightPending()}>
-          <Notice variant="info" busy>
-            <LoaderCircle class="spin" size={16} aria-hidden="true" /> Checking export requirements…
-          </Notice>
-        </Show>
-
-        <For each={preflightFindings()}>
-          {(finding) => (
-            <Notice variant={finding.severity === "blocked" ? "error" : "warning"}>
-              {finding.message}
-            </Notice>
-          )}
-        </For>
 
         <Show when={projectItems().length > 1}>
           <fieldset class="export-items" aria-label="Export scope">
@@ -351,8 +285,8 @@ export function ExportView(props: ExportViewProps = {}) {
                   exportFeature.setMode(event.currentTarget.value as "merge" | "separate")
                 }
               >
-                <option value="merge">Combine selected cuts per media item</option>
-                <option value="separate">Export each selected cut separately</option>
+                <option value="merge">One file per video</option>
+                <option value="separate">One file per cut</option>
               </select>
             </label>
 
@@ -367,14 +301,11 @@ export function ExportView(props: ExportViewProps = {}) {
                 }
               >
                 <option value="segments">Included cuts</option>
-                <option value="gaps">Gaps between cuts (whole-file workflow)</option>
+                <option value="gaps">Gaps between cuts</option>
               </select>
             </label>
             <Show when={exportSelection() === "gaps"}>
-              <p class="control-help">
-                Gap exports are an explicit alternate workflow; with no cuts, the whole source is
-                requested.
-              </p>
+              <p class="control-help">Without cuts, this exports the entire video.</p>
             </Show>
 
             <details class="export-track-fieldset">
@@ -501,12 +432,24 @@ export function ExportView(props: ExportViewProps = {}) {
           </div>
         </details>
 
+        <For each={preflightFindings()}>
+          {(finding) => (
+            <Notice variant={finding.severity === "blocked" ? "error" : "warning"}>
+              {finding.message}
+            </Notice>
+          )}
+        </For>
         <div class="export-submit-row">
-          <div>
-            <Show when={planBlocker()}>
-              <p role="status">{planBlocker()}</p>
-            </Show>
-          </div>
+          <Show
+            when={
+              !destinationsError() &&
+              !exportPending() &&
+              planBlocker() &&
+              !preflightFindings().some((finding) => finding.message === planBlocker())
+            }
+          >
+            <p role="status">{planBlocker()}</p>
+          </Show>
           <div class="controls">
             <button
               class="btn btn-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
@@ -526,6 +469,36 @@ export function ExportView(props: ExportViewProps = {}) {
           </div>
         </div>
 
+        <div
+          class={
+            exportStatus()
+              ? "alert alert-info alert-soft flex flex-wrap items-center gap-2 p-2 text-sm"
+              : "contents"
+          }
+        >
+          <Show when={exportStatus() && (exportPending() || exportActive() || exportJobLoading())}>
+            <LoaderCircle class="spin shrink-0" size={17} aria-hidden="true" />
+          </Show>
+          <p
+            class={exportStatus() ? "min-w-0 wrap-anywhere" : "sr-only"}
+            role="status"
+            aria-label="Export status"
+          >
+            {exportStatus()}
+          </p>
+          <Show when={viewableBatch() && exportStatus() && !exportPending()}>
+            <button
+              class="btn btn-ghost btn-sm"
+              type="button"
+              onClick={() => {
+                const id = viewableBatch();
+                if (id) props.onViewJob(id);
+              }}
+            >
+              View job
+            </button>
+          </Show>
+        </div>
         <Show when={destinationStatus()}>
           {(message) => (
             <p class="export-muted-note" role="status">
