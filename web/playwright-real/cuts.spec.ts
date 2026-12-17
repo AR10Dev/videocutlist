@@ -10,6 +10,31 @@ import {
   addSelectedMediaToProject,
 } from "./actions";
 
+test("marker shortcuts appear above the buttons on hover and focus", async ({ page }) => {
+  await openMedia(page);
+  const hint = page.getByRole("tooltip");
+  for (const [name, key] of [
+    ["Set in", "I"],
+    ["Set out", "O"],
+  ] as const) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toHaveText(name);
+    await expect(button).toHaveAttribute("aria-keyshortcuts", key);
+    await button.hover();
+    await expect(hint).toHaveText(`Shortcut: ${key}`);
+    const bounds = await button.boundingBox();
+    await expect
+      .poll(() => hint.evaluate((el) => el.getBoundingClientRect().bottom))
+      .toBeLessThanOrEqual(bounds!.y + 1);
+    await page.mouse.move(1, 1);
+    await expect(hint).toBeHidden();
+  }
+  await page.getByRole("button", { name: "Set in", exact: true }).focus();
+  await expect(hint).toHaveText("Shortcut: I");
+  await page.keyboard.press("Escape");
+  await expect(hint).toBeHidden();
+});
+
 test("task tabs expose selection, association, and keyboard navigation", async ({ page }) => {
   await page.goto("/");
   const detection = page.getByRole("tab", { name: "Auto-detect", exact: true });
@@ -125,6 +150,29 @@ test("dragging a cut grip changes only export order, once, on release", async ({
     [1000, 2000],
     [3000, 4000],
   ]);
+});
+
+test("dragging at the drawer edge scrolls down and keeps the dropped cut in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await openMedia(page);
+  for (let i = 0; i < 8; i++) await addSegment(page, i * 3000, i * 3000 + 2000, i > 0);
+  await openTask(page, "Cuts");
+  const drawer = page.getByRole("dialog", { name: "Segments and workspace tasks" });
+  const grips = drawer.getByTitle("Drag to change export order");
+  await drawer.evaluate((panel) => panel.scrollTo(0, 0));
+  await expect(grips.last()).not.toBeInViewport();
+  const first = (await grips.first().boundingBox())!;
+  const bounds = (await drawer.boundingBox())!;
+  const x = first.x + first.width / 2;
+  await page.mouse.move(x, first.y + first.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, bounds.y + bounds.height - 8);
+  await expect(drawer.locator('[data-drop="after"]')).toContainText("Segment 008");
+  await page.mouse.up();
+  await expect(drawer.getByRole("button", { name: "Select cut 8: Segment 001" })).toBeInViewport();
+  await expect(drawer.getByLabel("Label cut 7")).toHaveValue("Segment 008");
 });
 
 test("timecode fields wait for IME composition before committing or cancelling", async ({

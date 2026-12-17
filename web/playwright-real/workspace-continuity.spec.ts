@@ -17,6 +17,12 @@ test("settings restores the open task and preserves intentionally closed tasks",
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Back to editor", exact: true }).click();
   await expect(page.locator("#segments-panel")).not.toBeVisible();
+  await page.getByRole("button", { name: "Hide media library" }).click();
+  const preview = page.getByLabel("Preview player");
+  await expect(preview).toBeVisible();
+  expect((await preview.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width - 48);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Export" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("settings preserves playback while hidden and after returning", async ({ page }) => {

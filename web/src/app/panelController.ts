@@ -18,7 +18,7 @@ type PanelAction =
   | { type: "initialize"; narrow: boolean; viewportWidth: number }
   | { type: "viewport"; narrow: boolean; viewportWidth: number }
   | { type: "viewport-width"; viewportWidth: number }
-  | { type: "media"; open: boolean; persist: boolean; narrow: boolean }
+  | { type: "media"; open: boolean; narrow: boolean }
   | { type: "tasks"; open: boolean; narrow: boolean; task?: WorkspaceTask }
   | { type: "task"; task: WorkspaceTask }
   | { type: "project-tools"; open: boolean }
@@ -46,7 +46,6 @@ export function createWorkspacePanelController(deps: {
   selected: Accessor<unknown>;
   activeItem: Accessor<unknown>;
   dirty: Accessor<boolean>;
-  segmentCount: Accessor<number>;
   closeSettings: (open: boolean) => unknown;
 }) {
   const { registry, runtime, panelPreferences, workspacePanelState } = deps.server;
@@ -124,7 +123,18 @@ export function createWorkspacePanelController(deps: {
               );
               break;
             }
+            case "viewport":
             case "viewport-width": {
+              if (action.type === "viewport") {
+                registry.set(workspacePanelState, {
+                  ...current,
+                  mediaOpen: action.narrow
+                    ? current.mediaOpen && !deps.selected()
+                    : !currentPreferences.mediaCollapsed,
+                  tasksOpen: !action.narrow && !currentPreferences.segmentsCollapsed,
+                });
+                if (action.narrow) break;
+              }
               const clamped = clampPanelPreferences(currentPreferences, action.viewportWidth);
               if (
                 clamped.mediaWidth !== currentPreferences.mediaWidth ||
@@ -133,53 +143,29 @@ export function createWorkspacePanelController(deps: {
                 registry.set(panelPreferences.value, clamped);
               break;
             }
-            case "viewport":
-              if (action.narrow && current.mediaOpen && current.tasksOpen)
-                registry.set(workspacePanelState, { ...current, tasksOpen: false });
-              if (!action.narrow) {
-                registry.set(workspacePanelState, {
-                  ...current,
-                  mediaOpen: !currentPreferences.mediaCollapsed,
-                  tasksOpen: !currentPreferences.segmentsCollapsed,
-                });
+            case "media":
+            case "tasks": {
+              const next = { ...current };
+              if (action.type === "media") {
+                next.mediaOpen = action.open;
+                if (action.open && action.narrow) next.tasksOpen = false;
+              } else {
+                next.tasksOpen = action.open;
+                if (action.task) next.activeTask = action.task;
+                if (action.open && action.narrow) next.mediaOpen = false;
+                if (action.open) next.settingsOpen = false;
               }
+              registry.set(workspacePanelState, next);
               if (!action.narrow) {
-                const clamped = clampPanelPreferences(currentPreferences, action.viewportWidth);
-                if (
-                  clamped.mediaWidth !== currentPreferences.mediaWidth ||
-                  clamped.segmentsWidth !== currentPreferences.segmentsWidth
-                )
-                  registry.set(panelPreferences.value, clamped);
-              }
-              break;
-            case "media": {
-              registry.set(workspacePanelState, {
-                ...current,
-                mediaOpen: action.open,
-                ...(action.open && action.narrow ? { tasksOpen: false } : {}),
-              });
-              if (action.persist) {
-                const next = { ...currentPreferences, mediaCollapsed: !action.open };
+                const key = action.type === "media" ? "mediaCollapsed" : "segmentsCollapsed";
                 registry.set(
                   panelPreferences.value,
-                  action.narrow ? next : clampPanelPreferences(next, window.innerWidth),
+                  clampPanelPreferences(
+                    { ...currentPreferences, [key]: !action.open },
+                    window.innerWidth,
+                  ),
                 );
               }
-              break;
-            }
-            case "tasks": {
-              registry.set(workspacePanelState, {
-                ...current,
-                ...(action.task ? { activeTask: action.task } : {}),
-                tasksOpen: action.open,
-                ...(action.open && action.narrow ? { mediaOpen: false } : {}),
-                ...(action.open ? { settingsOpen: false } : {}),
-              });
-              const next = { ...currentPreferences, segmentsCollapsed: !action.open };
-              registry.set(
-                panelPreferences.value,
-                action.narrow ? next : clampPanelPreferences(next, window.innerWidth),
-              );
               break;
             }
             case "task":
@@ -249,20 +235,23 @@ export function createWorkspacePanelController(deps: {
     registry.set(panelCommand, { action, after });
   };
 
-  const focusPanel = (panel: ResizablePanel) => {
+  const focusMedia = () => {
     scheduleFrame(() => {
-      if (panel === "media") {
-        const target =
-          document.querySelector<HTMLElement>("#media-panel .media-list button") ??
-          document.querySelector<HTMLElement>("#media-panel .media-panel .panel-heading button");
-        target?.focus();
-        return;
-      }
-      document.getElementById(`${activeTask()}-tab`)?.focus();
+      const target =
+        document.querySelector<HTMLElement>("#media-panel .media-list button") ??
+        document.querySelector<HTMLElement>("#media-panel .panel-heading button");
+      target?.focus();
+      target?.scrollIntoView({ block: "nearest" });
     });
   };
+  let taskTrigger: HTMLElement | undefined;
   const restoreTriggerFocus = (panel: ResizablePanel) => {
+    const trigger = panel === "segments" ? taskTrigger : undefined;
     scheduleFrame(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+        return;
+      }
       document
         .querySelector<HTMLButtonElement>(
           `[aria-controls="${panel === "media" ? "media-panel" : "segments-panel"}"]`,
@@ -270,27 +259,21 @@ export function createWorkspacePanelController(deps: {
         ?.focus();
     });
   };
-  const openMediaPanel = (focus = true) => {
-    void dispatch(
-      { type: "media", open: true, persist: true, narrow: narrowViewport() },
-      () => focus && focusPanel("media"),
-    );
+  const openMediaPanel = () => {
+    void dispatch({ type: "media", open: true, narrow: narrowViewport() }, focusMedia);
   };
   const closeMediaPanel = (restoreFocus = true) => {
     void dispatch(
-      { type: "media", open: false, persist: true, narrow: narrowViewport() },
+      { type: "media", open: false, narrow: narrowViewport() },
       () => restoreFocus && untrack(narrowViewport) && restoreTriggerFocus("media"),
     );
   };
-  const hideMediaPanel = () => {
-    void dispatch({ type: "media", open: false, persist: false, narrow: narrowViewport() });
-  };
   const toggleMediaPanel = () => (mediaOpen() ? closeMediaPanel() : openMediaPanel());
-  const openTaskPanel = (task: WorkspaceTask, focus = true) => {
+  const openTaskPanel = (task: WorkspaceTask, trigger?: HTMLElement) => {
+    taskTrigger = trigger;
     deps.closeSettings(false);
-    void dispatch(
-      { type: "tasks", open: true, task, narrow: narrowViewport() },
-      () => focus && scheduleFrame(() => document.getElementById(`${task}-tab`)?.focus()),
+    void dispatch({ type: "tasks", open: true, task, narrow: narrowViewport() }, () =>
+      scheduleFrame(() => document.getElementById(`${task}-tab`)?.focus()),
     );
   };
   const closeTaskPanel = (restoreFocus = true) => {
@@ -403,21 +386,6 @@ export function createWorkspacePanelController(deps: {
         });
     },
   );
-  createEffect(
-    () => Boolean(deps.activeItem()),
-    (hasActiveItem, hadActiveItem) => {
-      if (hasActiveItem && !hadActiveItem)
-        scheduleMicrotask(() => {
-          if (narrowViewport()) openTaskPanel("cuts", false);
-        });
-    },
-  );
-  createEffect(deps.segmentCount, (segmentCount, previousSegmentCount = 0) => {
-    if (segmentCount > previousSegmentCount)
-      scheduleMicrotask(() => {
-        if (narrowViewport() && !tasksOpen()) openTaskPanel("cuts", false);
-      });
-  });
   onSettled(() => {
     const handleResize = () => {
       const nextNarrow = narrowLayout.matches;
@@ -466,12 +434,12 @@ export function createWorkspacePanelController(deps: {
     setProjectToolsOpen: (open: boolean) => dispatch({ type: "project-tools", open }),
     openMediaPanel,
     closeMediaPanel,
-    hideMediaPanel,
     toggleMediaPanel,
     openTaskPanel,
     closeTaskPanel,
     toggleTaskPanel,
     closeOpenDrawer,
+    restoreTriggerFocus,
     resetPanelWidth,
     resizePanelWithKeyboard,
     beginPanelResize,

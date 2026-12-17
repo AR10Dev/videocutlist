@@ -5,7 +5,8 @@ import { frameDuration } from "../editor/frame";
 import {
   ChevronsLeft,
   ChevronsRight,
-  List,
+  ListVideo,
+  ListStart,
   Pause,
   Play,
   SkipBack,
@@ -17,20 +18,27 @@ import { segmentIncluded } from "../segments/model";
 import { canStreamPreview } from "./model";
 import { useWorkspace } from "../../app/WorkspaceContext";
 
-type IconButtonProps = {
+type PlaybackButtonProps = {
   label: string;
-  children: JSX.Element;
+  children?: JSX.Element;
+  variant?: "icon" | "play" | "marker";
   pressed?: boolean;
   disabled?: boolean;
   keyshortcuts?: string;
   onClick: () => void;
 };
 
-function IconButton(props: IconButtonProps) {
+const playbackStyles = {
+  icon: "btn btn-sm btn-square btn-ghost",
+  play: "btn btn-sm btn-square btn-primary btn-circle",
+  marker: "btn btn-sm",
+};
+
+function PlaybackButton(props: PlaybackButtonProps) {
   return (
-    <Tooltip openDelay={120} closeDelay={0}>
+    <Tooltip placement="top" openDelay={120} closeDelay={0}>
       <Tooltip.Trigger
-        class="btn btn-ghost btn-sm btn-square"
+        class={playbackStyles[props.variant ?? "icon"]}
         type="button"
         aria-label={props.label}
         aria-pressed={props.pressed === undefined ? undefined : props.pressed ? "true" : "false"}
@@ -38,20 +46,19 @@ function IconButton(props: IconButtonProps) {
         onClick={props.onClick}
         disabled={props.disabled}
       >
-        {props.children}
+        {props.children ?? props.label}
       </Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content class="z-50 rounded border border-base-content/18 bg-neutral px-2 py-[5px] text-xs text-neutral-content">
-          {props.label}
+          {props.variant === "marker" ? `Shortcut: ${props.keyshortcuts}` : props.label}
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip>
   );
 }
 
-export function PreviewPlayer(props: { timeline: JSX.Element }) {
+export function PreviewPlayer() {
   const workspace = useWorkspace();
-  const [aspectRatio, setAspectRatio] = createSignal("16 / 9");
   const [volume, setVolume] = createSignal(1);
   let videoElement: HTMLVideoElement | undefined;
   onCleanup(() => {
@@ -100,7 +107,7 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
 
   return (
     <div class="preview-player">
-      <div class="preview-surface" style={{ "aspect-ratio": aspectRatio() }}>
+      <div class="preview-surface">
         {canStreamPreview() ? (
           <video
             ref={(element) => {
@@ -108,6 +115,7 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
               workspace.preview.setPreviewCenterMs(workspace.editor.playheadMs());
               workspace.preview.setVideo(element);
             }}
+            playsinline
             muted={workspace.muted()}
             aria-label="Preview player"
             data-preview-offset={workspace.preview.diagnostics()?.offsetMs ?? 0}
@@ -115,10 +123,6 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
             data-playback-ready={workspace.preview.ready()}
             data-playback-mode={workspace.preview.playbackMode()}
             data-playback-intent={workspace.preview.playbackIntent() ? "playing" : "paused"}
-            onLoadedMetadata={(event) => {
-              const { videoWidth, videoHeight } = event.currentTarget;
-              if (videoWidth && videoHeight) setAspectRatio(`${videoWidth} / ${videoHeight}`);
-            }}
             onClick={workspace.preview.togglePlayback}
             onDblClick={fullscreen}
           />
@@ -151,14 +155,15 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
                   ? "Preparing preview playback"
                   : "Preview paused"}
             </span>
-            <IconButton label="Previous cut" onClick={() => jumpToCut(-1)}>
+            <PlaybackButton label="Previous cut" onClick={() => jumpToCut(-1)}>
               <ChevronsLeft size={18} aria-hidden="true" />
-            </IconButton>
-            <IconButton label="Previous preview step" keyshortcuts="," onClick={() => step(-1)}>
+            </PlaybackButton>
+            <PlaybackButton label="Previous preview step" keyshortcuts="," onClick={() => step(-1)}>
               <SkipBack size={18} aria-hidden="true" />
-            </IconButton>
-            <IconButton
+            </PlaybackButton>
+            <PlaybackButton
               label={workspace.preview.playbackIntent() ? "Pause preview" : "Play preview"}
+              variant="play"
               keyshortcuts="Space"
               disabled={!canStreamPreview()}
               onClick={togglePlayback}
@@ -168,49 +173,45 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
               ) : (
                 <Play size={22} aria-hidden="true" />
               )}
-            </IconButton>
-            <IconButton label="Next preview step" keyshortcuts="." onClick={() => step(1)}>
+            </PlaybackButton>
+            <PlaybackButton label="Next preview step" keyshortcuts="." onClick={() => step(1)}>
               <SkipForward size={18} aria-hidden="true" />
-            </IconButton>
-            <IconButton label="Next cut" onClick={() => jumpToCut(1)}>
+            </PlaybackButton>
+            <PlaybackButton label="Next cut" onClick={() => jumpToCut(1)}>
               <ChevronsRight size={18} aria-hidden="true" />
-            </IconButton>
-            <IconButton
+            </PlaybackButton>
+            <PlaybackButton
               label="Play selected segment"
               keyshortcuts="P"
               disabled={!workspace.editor.activeSegment() || !canStreamPreview()}
               onClick={() => workspace.preview.playActiveSegment(false)}
             >
-              <Play size={18} aria-hidden="true" />
-            </IconButton>
-            <IconButton
+              <ListStart size={18} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton
               label="Preview selected segments"
               keyshortcuts="R"
               disabled={!workspace.editor.present().segments.length || !canStreamPreview()}
               onClick={workspace.preview.playOrderedSegments}
             >
-              <List size={18} aria-hidden="true" />
-            </IconButton>
-            <button
-              class="btn btn-sm"
-              type="button"
-              aria-keyshortcuts="I"
+              <ListVideo size={18} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton
+              label="Set in"
+              variant="marker"
+              keyshortcuts="I"
               onClick={() => workspace.editor.startSegmentAt(workspace.preview.watchedPosition())}
-            >
-              Set in
-            </button>
-            <button
-              class="btn btn-sm"
-              type="button"
-              aria-keyshortcuts="O"
+            />
+            <PlaybackButton
+              label="Set out"
+              variant="marker"
+              keyshortcuts="O"
               onClick={() =>
                 workspace.editor.setMarker("outMs", workspace.preview.watchedPosition())
               }
-            >
-              Set out
-            </button>
+            />
             <div class="volume-control gap-1" role="group" aria-label="Preview audio">
-              <IconButton
+              <PlaybackButton
                 label={workspace.muted() ? "Unmute preview" : "Mute preview"}
                 pressed={workspace.muted()}
                 disabled={!canStreamPreview()}
@@ -225,7 +226,7 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
                 ) : (
                   <Volume2 size={18} aria-hidden="true" />
                 )}
-              </IconButton>
+              </PlaybackButton>
               <input
                 class="range range-xs w-18"
                 type="range"
@@ -248,7 +249,6 @@ export function PreviewPlayer(props: { timeline: JSX.Element }) {
           </div>
         </div>
       </div>
-      {props.timeline}
     </div>
   );
 }
