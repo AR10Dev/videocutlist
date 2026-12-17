@@ -20,6 +20,7 @@ import type { TimelineHistory } from "../editor/timeline";
 import type { AppSettings } from "../settings/model";
 
 export type ProjectsControllerDeps = ProjectSaveDeps & {
+  contextKey: Accessor<string>;
   selected: Accessor<Media | undefined>;
   activeItemId: Accessor<string | undefined>;
   projectItems: Accessor<EditableProjectItem[]>;
@@ -308,7 +309,6 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     saveProject: saves.saveProject,
     saveProjectEffect: saves.saveProjectEffect,
     saveResult: saves.saveResult,
-    retrySave: saves.retrySave,
     scheduleAutosave: saves.scheduleAutosave,
     captureRecovery: local.captureRecovery,
     saveAsNewProject,

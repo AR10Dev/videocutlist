@@ -20,7 +20,7 @@ import { ExportView } from "./features/export/ExportView";
 import { LibraryView } from "./features/media/LibraryView";
 import { SettingsView } from "./features/settings/SettingsView";
 import { ProjectDialog } from "./features/projects/ProjectDialog";
-import { ProjectConflictNotice, RecoveryNotice } from "./features/projects/ProjectNotices";
+import { ProjectNotices } from "./features/projects/ProjectNotices";
 import { createWorkspaceController } from "./app/controller";
 import { createWorkspacePanelController } from "./app/panelController";
 import { WorkspaceProvider } from "./app/WorkspaceContext";
@@ -125,9 +125,6 @@ export function App() {
       if (!settingsOpen()) settingsTrigger?.focus({ preventScroll: true });
     });
   };
-  createEffect(controller.projects.saveConflict, (conflict) => {
-    if (conflict) openMediaPanel(false);
-  });
   onCleanup(() => {
     disposed = true;
     for (const frame of scheduledFrames) cancelAnimationFrame(frame);
@@ -160,25 +157,9 @@ export function App() {
             }
           }}
         >
-          <div class="workspace-notices" inert={Boolean(drawerId())}>
-            <RecoveryNotice />
-            <ProjectConflictNotice />
-            <Show when={projectSaveState() === "failed" && !controller.projects.saveConflict()}>
-              <div
-                class="alert alert-error flex flex-wrap items-center justify-between gap-2 [&>span]:min-w-0 [&>span]:wrap-anywhere"
-                role="alert"
-              >
-                <span>{controller.projects.saveError()}</span>
-                <button
-                  class="btn btn-ghost btn-xs"
-                  type="button"
-                  onClick={() => void controller.projects.retrySave()}
-                >
-                  Retry save
-                </button>
-              </div>
-            </Show>
-          </div>
+          <Show when={!drawerId()}>
+            <ProjectNotices />
+          </Show>
           <Show when={projectToolsOpen()}>
             <ProjectDialog
               onClose={() => setProjectToolsOpen(false)}
@@ -406,6 +387,9 @@ export function App() {
                 </DropdownMenu>
               </div>
             </header>
+            <Show when={drawerId() === "media-panel"}>
+              <ProjectNotices />
+            </Show>
             <LibraryView />
           </aside>
           <div
@@ -513,6 +497,9 @@ export function App() {
                 Export
               </Tabs.Trigger>
             </Tabs.List>
+            <Show when={drawerId() === "segments-panel"}>
+              <ProjectNotices />
+            </Show>
             <Tabs.Content
               id="cuts-tabpanel"
               value="cuts"

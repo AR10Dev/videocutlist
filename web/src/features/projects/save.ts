@@ -3,7 +3,7 @@ import { Cause, Effect, Exit } from "effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type { Accessor, Setter } from "solid-js";
+import type { Setter } from "solid-js";
 import { ApiFailure, apiErrorCode } from "../../api";
 import { runServerMutation, useServerAtom } from "../../app/server";
 import { validateSegments } from "../segments/model";
@@ -14,7 +14,6 @@ import type { createProjectRecovery, ProjectRecoveryDeps } from "./recovery";
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
 export type ProjectSaveDeps = ProjectRecoveryDeps & {
-  contextKey: Accessor<string>;
   setRevision: Setter<number>;
   setDirty: Setter<boolean>;
   setStatus: Setter<string>;
@@ -29,19 +28,20 @@ export function createProjectSave(
   isDisposed: () => boolean,
 ) {
   const { registry, runtime } = deps.server;
-  const conflict = Atom.keepAlive(Atom.make(false));
+  const conflict = Atom.keepAlive(
+    Atom.make<"revision_conflict" | "not_found" | undefined>(undefined),
+  );
   const observedConflict = useAtomValue(() => conflict);
   const saveConflict = () => {
     observedConflict();
     return registry.get(conflict);
   };
-  const setSaveConflict = (value: boolean) => registry.set(conflict, value);
+  const resetConflict = () => registry.set(conflict, undefined);
   const pendingSave = Atom.keepAlive(Atom.make<"auto" | "explicit" | undefined>(undefined));
   const performSave = Effect.gen(function* () {
     const snapshot = {
       project: deps.projectId(),
       editorVersion: deps.editorVersion(),
-      context: deps.contextKey(),
       revision: deps.revision(),
       name: deps.projectName(),
       items: deps.editableItems(),
@@ -63,10 +63,6 @@ export function createProjectSave(
       name: snapshot.name,
       items: snapshot.items.map(serializeProjectItem),
     };
-    const sameContext = () =>
-      !isDisposed() &&
-      snapshot.context === deps.contextKey() &&
-      snapshot.project === deps.projectId();
     const mutation = deps.server.generatedApi.mutation("default", "putProject");
     const result = yield* Effect.exit(
       runServerMutation(registry, mutation, {
@@ -74,16 +70,25 @@ export function createProjectSave(
         payload,
       }),
     );
-    if (!sameContext()) return;
+    // Switching the preview does not invalidate a save of the whole project.
+    if (
+      isDisposed() ||
+      snapshot.project !== deps.projectId() ||
+      snapshot.revision !== deps.revision()
+    )
+      return;
     if (Exit.isFailure(result)) {
       if (Cause.hasInterrupts(result.cause)) return yield* Effect.interrupt;
       const failure = Cause.squash(result.cause);
-      if (apiErrorCode(failure) === "revision_conflict") {
+      const code = apiErrorCode(failure);
+      if (code === "revision_conflict" || (code === "not_found" && snapshot.revision > 0)) {
         registry.set(pendingSave, undefined);
-        setSaveConflict(true);
+        registry.set(conflict, code);
         return yield* Effect.fail(
           new Error(
-            "Project changed on another client. Reload it or save local work as a new project.",
+            code === "not_found"
+              ? "Project not found. Autosave paused. Retry with the original database or save a new copy."
+              : "Project changed on another client. Reload it or save local work as a new project.",
           ),
         );
       }
@@ -100,7 +105,7 @@ export function createProjectSave(
     const project = copyProjectDocument(result.value);
     Atom.batch(() => {
       deps.setRevision(project.revision);
-      setSaveConflict(false);
+      resetConflict();
       if (snapshot.editorVersion === deps.editorVersion()) {
         deps.setDirty(false);
         local.clearRecovery(snapshot.project);
@@ -188,23 +193,19 @@ export function createProjectSave(
   const explicitSaveCommand = runtime.fn(() => saveProjectEffect());
   const releaseExplicitSave = registry.mount(explicitSaveCommand);
   const saveProject = () => registry.set(explicitSaveCommand, undefined);
-  const retrySave = () => {
-    if (!saveConflict()) saveProject();
-  };
 
   return {
     explicitSaveCommand,
     saveProject,
     saveProjectEffect,
     saveResult,
-    retrySave,
     scheduleAutosave,
     saveConflict,
     conflictAtom: conflict,
     saveState,
     saveError,
     cancelAutosave,
-    resetConflict: () => setSaveConflict(false),
+    resetConflict,
     dispose: () => {
       registry.set(explicitSaveCommand, Atom.Interrupt);
       cancelAutosave();

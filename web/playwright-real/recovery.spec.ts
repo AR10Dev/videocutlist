@@ -1,21 +1,27 @@
 import type { Page } from "@playwright/test";
 import { Schema } from "effect";
-import { Media } from "../src/generated/effect-api";
+import { Media, Project } from "../src/generated/effect-api";
 import { authenticationRequiredEvent } from "../src/api";
 import { recoverySchema } from "../src/features/projects/lifecycle";
-import { addMediaWithSegments, newProject, openProjectControls, saveProject } from "./actions";
+import {
+  addMediaWithSegments,
+  newProject,
+  openProjectControls,
+  saveProject,
+  waitForProjectSave,
+} from "./actions";
 import { expect, test } from "./fixtures";
 
 const recoveryKey = "videocutlist.project-recovery.v1";
 const draftPrefix = `${recoveryKey}.draft.`;
 
-async function seedRecovery(page: Page) {
+async function seedRecovery(page: Page, projectId?: string) {
   await page.goto("/");
   await addMediaWithSegments(page, "sintel-trailer.mp4");
   const project = await saveProject(page);
   const recovery = {
     version: 1,
-    projectId: project.id,
+    projectId: projectId ?? project.id,
     revision: project.revision,
     schemaVersion: 2,
     name: project.name,
@@ -63,6 +69,93 @@ async function storedDrafts(page: Page) {
     .map((value) => Schema.decodeUnknownSync(Schema.fromJsonString(recoverySchema))(value))
     .filter((value) => value !== null);
 }
+
+test("a missing project pauses autosave but keeps later edits for a new project", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const missing = await seedRecovery(page, "p_missing_project");
+  await page.getByRole("button", { name: "Recover local edits" }).click();
+  await expect(page.locator(".cut-row[data-segment-id]")).toHaveCount(2);
+  let updates = 0;
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith("/projects/" + missing.projectId))
+      updates++;
+  });
+  await page.route(
+    `**/api/v2/projects/${missing.projectId}`,
+    async (route) => {
+      const response = await route.fetch();
+      await page.getByRole("button", { name: /^Select sintel-trailer\.mkv/ }).click();
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const failed = waitForProjectSave(page);
+  await renameProject(page, "Recovered project");
+  expect((await failed).status()).toBe(404);
+  await expect(page.getByRole("alert")).toContainText("Project not found");
+  await expect(page.getByRole("button", { name: "Retry save" })).toBeVisible();
+  await renameProject(page, "Latest local edit");
+  await page.clock.fastForward(1500);
+  await expect.poll(() => storedDrafts(page)).toMatchObject([{ name: "Latest local edit" }]);
+  const saving = waitForProjectSave(page);
+  await page.getByRole("button", { name: "Save as new project" }).click();
+  const copy = Schema.decodeUnknownSync(Project)(await (await saving).json());
+  expect(updates).toBe(1);
+  expect(copy.id).not.toBe(missing.projectId);
+  expect(copy.name).toBe("Latest local edit");
+  expect(copy.items[0]?.segments).toEqual(missing.items[0]?.segments);
+  await expect(page.getByRole("status", { name: "Project status" })).toHaveText("Saved");
+  await expect.poll(() => storedDrafts(page)).toEqual([]);
+});
+
+test("losing a committed save response preserves newer edits and the original revision", async ({
+  page,
+  app,
+}) => {
+  await page.goto("/");
+  await addMediaWithSegments(page, "sintel-trailer.mp4");
+  const saved = await saveProject(page);
+  const path = "/api/v2/projects/" + saved.id;
+  await page.route(
+    path,
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      await route.abort("connectionreset");
+    },
+    { times: 1 },
+  );
+  await renameProject(page, "Committed without response");
+  await expect(page.getByRole("button", { name: "Retry save" })).toBeVisible();
+  const conflict = waitForProjectSave(page);
+  await renameProject(page, "Later edits");
+  expect((await conflict).status()).toBe(409);
+  await expect
+    .poll(() => storedDrafts(page))
+    .toMatchObject([{ projectId: saved.id, revision: saved.revision, name: "Later edits" }]);
+  await page.reload();
+  await page.getByRole("button", { name: "Recover local edits" }).click();
+  await expect(page.locator(".project-sidebar-header strong")).toHaveText("Later edits");
+  const retry = waitForProjectSave(page);
+  await page.getByRole("button", { name: "Save project from project header" }).click();
+  expect((await retry).status()).toBe(409);
+  const saving = waitForProjectSave(page);
+  await page.getByRole("button", { name: "Save local work as new project" }).click();
+  const copy = Schema.decodeUnknownSync(Project)(await (await saving).json());
+  expect(copy.id).not.toBe(saved.id);
+  expect(copy.name).toBe("Later edits");
+  expect(copy.items).toEqual(saved.items);
+  const original = await page.request.get(path, {
+    headers: { Authorization: "Bearer " + app.token },
+  });
+  expect(await original.json()).toMatchObject({
+    name: "Committed without response",
+    revision: saved.revision + 1,
+  });
+  await expect.poll(() => storedDrafts(page)).toEqual([]);
+});
 
 test("new project preserves an unrelated draft until explicitly discarded", async ({ page }) => {
   await seedRecovery(page);

@@ -246,8 +246,19 @@
   .workspace-notices:empty {
     display: none;
   }
-  .workspace-notices > * {
-    box-shadow: 0 8px 24px color-mix(in srgb, #000 20%, transparent);
+  .workspace-notices > .alert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    color: var(--text);
+    font-size: 0.875rem;
+  }
+  .workspace-notices > .alert > span {
+    flex: 1 1 13rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .spin {
     animation: spin 900ms linear infinite;
