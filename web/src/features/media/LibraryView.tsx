@@ -9,6 +9,7 @@ import {
   FolderOpen,
   LoaderCircle,
   RefreshCw,
+  Search,
 } from "@lucide/solid";
 import { Option } from "effect";
 import * as Atom from "effect/reactivity/Atom";
@@ -50,13 +51,25 @@ function MediaThumbnail(props: { item: Media; api: ApiClient; server: ServerStat
   );
 }
 
+type Browser = {
+  api: ApiClient;
+  onChoose: (item: Media) => void;
+  query: () => string;
+  projectIds: () => ReadonlySet<string>;
+};
+
 function MediaItems(props: {
   items: readonly Media[];
   listRef: (element: HTMLUListElement) => void;
-  api: ApiClient;
-  onChoose: (item: Media) => void;
+  browser: Browser;
 }) {
   const workspace = useWorkspace();
+  const matches = createMemo(() => {
+    const query = props.browser.query();
+    return query
+      ? props.items.filter((item) => item.name.toLowerCase().includes(query))
+      : props.items;
+  });
   return (
     <ul
       ref={(element) => props.listRef(element)}
@@ -64,19 +77,25 @@ function MediaItems(props: {
       aria-label="Media list"
       tabindex={-1}
     >
-      <For each={props.items}>
+      <For each={matches()}>
         {(item) => (
           <li>
             <button
               class="btn btn-ghost btn-sm justify-start"
               aria-pressed={workspace.selected()?.id === item.id ? "true" : "false"}
-              onClick={() => props.onChoose(item)}
+              title={`${item.name} · ${mediaSummary(item)}`}
+              onClick={() => props.browser.onChoose(item)}
             >
-              <MediaThumbnail item={item} api={props.api} server={workspace.server} />
+              <MediaThumbnail item={item} api={props.browser.api} server={workspace.server} />
               <span class="media-file-copy">
                 <span class="sr-only">Select </span>
                 <strong>{item.name}</strong>
-                <span>{formatLibraryDuration(item.durationMs)}</span>
+                <span>
+                  {formatLibraryDuration(item.durationMs)}
+                  <Show when={props.browser.projectIds().has(item.id)}>
+                    <span class="ml-1 font-semibold text-primary">In project</span>
+                  </Show>
+                </span>
                 <small>{mediaSummary(item)}</small>
               </span>
             </button>
@@ -89,8 +108,7 @@ function MediaItems(props: {
 
 function FolderBranch(props: {
   folder: EffectApiTypes.FolderPage["folders"][number];
-  api: ApiClient;
-  onChoose: (item: Media) => void;
+  browser: Browser;
 }) {
   const [open, setOpen] = createSignal(false);
   return (
@@ -107,17 +125,13 @@ function FolderBranch(props: {
         <span>{props.folder.label}</span>
       </button>
       <Show when={open()}>
-        <FolderContents folderId={props.folder.id} api={props.api} onChoose={props.onChoose} />
+        <FolderContents folderId={props.folder.id} browser={props.browser} />
       </Show>
     </li>
   );
 }
 
-function FolderContents(props: {
-  folderId: string;
-  api: ApiClient;
-  onChoose: (item: Media) => void;
-}) {
+function FolderContents(props: { folderId: string; browser: Browser }) {
   const { server } = useWorkspace();
   const revision = useAtomValue(() => server.mediaRevision);
   const [pagination, setPagination] = createSignal({
@@ -141,17 +155,16 @@ function FolderContents(props: {
   const nextCursor = () => values().at(-1)?.nextCursor;
   let mediaList!: HTMLUListElement;
   return (
-    <div class="folder-contents pl-3">
+    <div class="folder-contents">
       <ul class="folder-list" aria-label="Subfolders">
         <For each={values()[0]?.folders ?? []}>
-          {(folder) => <FolderBranch folder={folder} api={props.api} onChoose={props.onChoose} />}
+          {(folder) => <FolderBranch folder={folder} browser={props.browser} />}
         </For>
       </ul>
       <MediaItems
         listRef={(element) => (mediaList = element)}
         items={values().flatMap((page) => page.items)}
-        api={props.api}
-        onChoose={props.onChoose}
+        browser={props.browser}
       />
       <Show when={waiting()}>
         <p role="status">Loading media…</p>
@@ -185,27 +198,26 @@ function FolderContents(props: {
   );
 }
 
-export function LibraryView() {
-  const api = createApiClient(resolveBrowserConfiguration());
-  const [explorerOpen, setExplorerOpen] = createSignal(false);
+export function LibraryView(props: { onChoose: (item: Media) => void }) {
+  const [filter, setFilter] = createSignal("");
   const [rootOpen, setRootOpen] = createSignal(true);
   const workspace = useWorkspace();
-  const { library, visibleMedia, selected, status, chooseMedia, refreshMedia } = workspace;
+  const { library, visibleMedia, selected, status, refreshMedia } = workspace;
   const state = useAtomValue(() => library.view);
   const { loadMore } = library;
   let rootMediaList!: HTMLUListElement;
-  const choose = (item: Media) => {
-    chooseMedia(item);
-    setExplorerOpen(false);
+  const query = createMemo(() => filter().trim().toLowerCase());
+  const projectIds = createMemo(
+    () => new Set(workspace.projectItems().map((item) => item.media.id)),
+  );
+  const browser: Browser = {
+    api: createApiClient(resolveBrowserConfiguration()),
+    onChoose: (item) => props.onChoose(item),
+    query,
+    projectIds,
   };
   return (
-    <section
-      class={[
-        "media-panel",
-        { "has-selection": Boolean(selected()), "explorer-open": explorerOpen() },
-      ]}
-      aria-label="Media library"
-    >
+    <section class="media-panel" aria-label="Media library">
       <div class="panel-heading">
         <button
           class="folder btn btn-ghost btn-sm mr-auto w-auto!"
@@ -219,14 +231,6 @@ export function LibraryView() {
           <FolderOpen size={16} aria-hidden="true" />
           <span>All media</span>
         </button>
-        <Show when={selected()}>
-          <button
-            class="change-video btn btn-ghost btn-sm"
-            onClick={() => setExplorerOpen((open) => !open)}
-          >
-            {explorerOpen() ? "Close" : "Change video"}
-          </button>
-        </Show>
         <button
           class="icon-button btn btn-ghost btn-square btn-sm"
           title="Refresh media library"
@@ -312,24 +316,34 @@ export function LibraryView() {
         </div>
       </Show>
       <Show when={rootOpen()}>
-        <nav
-          id="all-media-contents"
-          class={["file-tree", { "is-open": explorerOpen() }]}
-          aria-label="Media folders"
-        >
-          <div class="folder-contents">
+        <nav id="all-media-contents" class="file-tree" aria-label="Media folders">
+          <label class="input input-sm w-full">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Filter loaded files"
+              placeholder="Filter loaded files"
+              value={filter()}
+              onInput={(event) => setFilter(event.currentTarget.value)}
+            />
+          </label>
+          <Show when={query()}>
+            <p class="media-no-matches my-2 text-sm" role="status">
+              No matching files loaded.
+            </p>
+          </Show>
+          <div>
             <Show when={state().folders.length}>
               <ul class="folder-list" aria-label="Virtual folders">
                 <For each={state().folders}>
-                  {(folder) => <FolderBranch folder={folder} api={api} onChoose={choose} />}
+                  {(folder) => <FolderBranch folder={folder} browser={browser} />}
                 </For>
               </ul>
             </Show>
             <MediaItems
               listRef={(element) => (rootMediaList = element)}
               items={visibleMedia()}
-              api={api}
-              onChoose={choose}
+              browser={browser}
             />
           </div>
         </nav>
