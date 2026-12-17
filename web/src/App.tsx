@@ -211,10 +211,15 @@ export function App() {
                       <strong>Editing</strong>
                       <ul class="text-sm">
                         <li>I / O: mark In / Out · C: new draft · B: split</li>
-                        <li>← / →: nudge selected boundary 100 ms</li>
+                        <li>← / →: nudge focused cut or boundary 100 ms</li>
+                        <li>Ctrl+wheel: zoom at cursor · Shift+wheel: pan timeline</li>
                         <li>Delete / Backspace: remove active cut</li>
                         <li>Ctrl/Cmd+Z: undo · Ctrl/Cmd+Y: redo · E: create clips</li>
-                        <li>Esc: deselect cut or clear incomplete marks</li>
+                        <li>
+                          Drag a cut on the timeline to move it. Hold Shift to disable snapping.
+                        </li>
+                        <li>Drag a grip in Cuts to change export order without changing times.</li>
+                        <li>Esc: cancel drag, deselect cut or clear incomplete marks</li>
                       </ul>
                     </section>
                     <section>

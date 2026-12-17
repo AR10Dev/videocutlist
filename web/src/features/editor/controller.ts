@@ -165,11 +165,11 @@ export function createEditorController(deps: {
     if (current.present.inMs === undefined && current.present.outMs === undefined) return;
     writeTimeline(updateTimelineDraft(current, { inMs: undefined, outMs: undefined }));
   };
-  const selectActiveSegment = (index?: number) => {
+  const selectActiveSegment = (index?: number, seek = true) => {
     if (index !== undefined && !present().segments[index]) return;
     setActiveIndex(index);
     clearDraft();
-    if (index !== undefined) {
+    if (index !== undefined && seek) {
       deps.pausePlayback();
       const startMs = present().segments[index]?.startMs;
       if (startMs !== undefined) {
@@ -302,14 +302,6 @@ export function createEditorController(deps: {
   };
 
   const previewMarker = (kind: "inMs" | "outMs", value: number) => {
-    const active = activeSegmentIndex();
-    if (active !== undefined && editingActive()) {
-      previewSegment(active, {
-        boundary: kind === "inMs" ? "start" : "end",
-        valueMs: value,
-      });
-      return;
-    }
     const currentIn = present().inMs;
     const currentOut = present().outMs;
     const nextValue = Math.round(value);
@@ -332,17 +324,20 @@ export function createEditorController(deps: {
   const cancelDrag = () => {
     const original = registry.get(dragOrigin);
     registry.set(dragOrigin, undefined);
-    if (original) writeTimeline(original);
+    if (!original) return;
+    if (original.present.playheadMs !== present().playheadMs)
+      deps.setPreviewCenterMs(original.present.playheadMs);
+    writeTimeline(original);
   };
-  const commitDrag = (kind: "playhead" | "draft-in" | "draft-out" | "segment") => {
+  const commitDrag = (kind: "playhead" | "draft-in" | "draft-out") => {
     const original = registry.get(dragOrigin);
     if (!original) return;
+    registry.set(dragOrigin, undefined);
+    if (kind === "playhead") return;
     const edited = present();
-    cancelDrag();
-    if (kind === "playhead") updateTimeline({ playheadMs: edited.playheadMs });
-    else if (kind === "draft-in" && edited.inMs !== undefined) setMarker("inMs", edited.inMs);
+    writeTimeline(original);
+    if (kind === "draft-in" && edited.inMs !== undefined) setMarker("inMs", edited.inMs);
     else if (kind === "draft-out" && edited.outMs !== undefined) setMarker("outMs", edited.outMs);
-    else if (kind === "segment") updateTimeline({ segments: edited.segments });
   };
   const addSegment = () => {
     if (editingActive()) return setEditorStatus("Choose New segment before starting another cut.");
@@ -370,16 +365,12 @@ export function createEditorController(deps: {
     if (next !== current) updateTimeline({ segments: next });
   };
   type SegmentChange = { boundary: "start" | "end"; valueMs: number } | { startMs: number };
-  const calculateSegmentUpdate = (index: number, change: SegmentChange) => {
+  const updateSegment = (index: number, change: SegmentChange) => {
     const current = present().segments;
     const next =
       "boundary" in change
         ? resizeSegmentInteractive(current, index, change.boundary, change.valueMs, duration())
         : moveSegmentTo(current, index, change.startMs, duration());
-    return { current, next };
-  };
-  const updateSegment = (index: number, change: SegmentChange) => {
-    const { current, next } = calculateSegmentUpdate(index, change);
     if (next === current) {
       const currentValue =
         "boundary" in change
@@ -411,17 +402,6 @@ export function createEditorController(deps: {
     if (validateSegments(next, duration()))
       return "Keep In before Out without overlapping another cut.";
     updateTimeline({ segments: next });
-  };
-  const previewSegment = (index: number, change: SegmentChange) => {
-    const { current, next } = calculateSegmentUpdate(index, change);
-    if (next === current) return;
-    writeTimeline({
-      ...timeline(),
-      present: {
-        ...present(),
-        segments: normalizeSegments(next, segmentIdentityScope() ?? "media"),
-      },
-    });
   };
   const updateSegmentLabel = (index: number, label: string) => {
     const error = validateSegmentLabel(label);
@@ -607,7 +587,6 @@ export function createEditorController(deps: {
     setMarker,
     startSegmentAt,
     previewMarker,
-    previewSegment,
     addSegment,
     removeSegment,
     moveSegment,

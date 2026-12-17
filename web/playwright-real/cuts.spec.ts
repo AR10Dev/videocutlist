@@ -187,6 +187,142 @@ test("each timecode field keeps its own validation message", async ({ page }) =>
   await expect(page.locator(".cut-summary")).toHaveText("1 cut · 00:01.500");
 });
 
+test("Ctrl+wheel zooms at the cursor without seeking or changing cuts", async ({ page }) => {
+  await openMedia(page);
+  await setRange(page, 5000, 20000);
+  const playhead = page.getByRole("slider", { name: "Timeline playhead" });
+  const initialTime = await playhead.inputValue();
+  const timeline = page.locator(".timeline-visual");
+  const bounds = (await timeline.boundingBox())!;
+  const x = Math.round(bounds.x + bounds.width * 0.73);
+  const fraction = (x - bounds.x) / bounds.width;
+  const scale = async () => (await timeline.boundingBox())!.width / bounds.width;
+  const drift = async () => {
+    const box = (await timeline.boundingBox())!;
+    return Math.abs(box.x + fraction * box.width - x);
+  };
+
+  await page.mouse.move(x, bounds.y + bounds.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await expect.poll(scale).toBeGreaterThan(1);
+  await expect.poll(drift).toBeLessThan(1);
+  await page.mouse.wheel(0, -2000);
+  await expect.poll(scale).toBe(16);
+  await expect.poll(drift).toBeLessThan(1);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(scale).toBeLessThan(16);
+  await expect.poll(drift).toBeLessThan(1);
+  await page.mouse.wheel(0, 2000);
+  await expect.poll(scale).toBe(1);
+  await page.keyboard.up("Control");
+  await expect(playhead).toHaveValue(initialTime);
+  await expect(page.getByRole("slider", { name: "Resize cut 1 end" })).toHaveAttribute(
+    "aria-valuenow",
+    "20000",
+  );
+});
+
+test("wheel panning during a drag cannot change the drop behind the preview", async ({ page }) => {
+  await openMedia(page);
+  await setRange(page, 10000, 17000);
+  await page.getByRole("button", { name: "Fit selected cut" }).click();
+  const lanes = page.getByRole("group", { name: "Timeline lanes" });
+  await expect.poll(() => lanes.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
+  const box = (await page.locator(".timeline-segment-select").boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const start = page.getByRole("slider", { name: "Resize cut 1 start" });
+  await page.mouse.move(x, y);
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y);
+  await expect(start).not.toHaveAttribute("aria-valuenow", "10000");
+  const preview = await start.getAttribute("aria-valuenow");
+  const offset = await lanes.evaluate((e) => e.scrollLeft);
+  await lanes.dispatchEvent("wheel", { deltaY: 120, shiftKey: true });
+  expect(await lanes.evaluate((e) => e.scrollLeft)).toBe(offset);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(start).toHaveAttribute("aria-valuenow", preview!);
+});
+
+test("dragging a cut uses the pending In edit and undo restores it", async ({ page }) => {
+  await openMedia(page);
+  await setRange(page, 5000, 12000);
+  const playhead = page.getByLabel("Timeline playhead");
+  await playhead.fill("18000");
+  const scale =
+    (await page.locator(".timeline-visual").boundingBox())!.width /
+    Number(await playhead.getAttribute("max"));
+  const start = page.getByLabel("Cut 1 In", { exact: true });
+  const end = page.getByLabel("Cut 1 Out", { exact: true });
+  await start.fill("00:06.000");
+  const box = (await page.locator(".timeline-segment-select").boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12000 * scale, y, { steps: 4 });
+  await page.mouse.up();
+  await page.getByRole("heading", { name: "Timeline" }).focus();
+  await expect(start).toHaveValue("00:18.000");
+  await expect(end).toHaveValue("00:24.000");
+  await page.keyboard.press("Control+z");
+  await expect(start).toHaveValue("00:06.000");
+  await expect(end).toHaveValue("00:12.000");
+  await page.keyboard.press("Control+z");
+  await expect(start).toHaveValue("00:05.000");
+});
+
+test("dragging previews a cut, snaps both edges and commits only valid drops", async ({ page }) => {
+  await openMedia(page);
+  await setRange(page, 5000, 12000);
+  await startNewSegment(page);
+  await setRange(page, 30000, 38000);
+  const playhead = page.getByLabel("Timeline playhead");
+  await playhead.fill("18000");
+  const px =
+    (await page.locator(".timeline-visual").boundingBox())!.width /
+    Number(await playhead.getAttribute("max"));
+  const cut = page.locator(".timeline-segment-select").first();
+  const start = page.getByRole("slider", { name: "Resize cut 1 start" });
+  const end = page.getByRole("slider", { name: "Resize cut 1 end" });
+  const drag = async (offset: number) => {
+    const box = (await cut.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + offset, y, { steps: 5 });
+  };
+  await drag(13000 * px + 4);
+  await expect(playhead).toHaveValue("18000");
+  await expect(start).toHaveAttribute("aria-valuenow", "18000");
+  await page.keyboard.down("Shift");
+  await expect(start).not.toHaveAttribute("aria-valuenow", "18000");
+  await page.keyboard.up("Shift");
+  await expect(start).toHaveAttribute("aria-valuenow", "18000");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(page.getByRole("button", { name: "Select cut 1" })).toContainText("00:05.000");
+
+  await drag(18000 * px - 4);
+  await expect(end).toHaveAttribute("aria-valuenow", "30000");
+  await page.mouse.up();
+  await expect(start).toHaveAttribute("aria-valuenow", "23000");
+  await expect(end).toHaveAttribute("aria-valuenow", "30000");
+  await drag(4000 * px);
+  await page.mouse.up();
+  await expect(start).toHaveAttribute("aria-valuenow", "23000");
+  await page.getByRole("heading", { name: "Timeline" }).focus();
+  await page.keyboard.press("Control+z");
+  await expect(start).toHaveAttribute("aria-valuenow", "5000");
+  await page.keyboard.press("Control+y");
+  await expect(start).toHaveAttribute("aria-valuenow", "23000");
+  await expect(playhead).toHaveValue("18000");
+});
+
 test("a timeline drag ignores other pointers and rolls back if capture is lost", async ({
   page,
 }) => {
@@ -204,10 +340,28 @@ test("a timeline drag ignores other pointers and rolls back if capture is lost",
   await page.mouse.click(seekX, y);
   await expect(playhead).not.toHaveValue(initial);
 
+  const committedTime = await playhead.inputValue();
+  await page.mouse.move(bounds.x + width * 0.5, y);
+  const seek = page.waitForRequest((request) => {
+    const center = new URL(request.url()).searchParams.get("centerMs");
+    return center !== null && center !== committedTime;
+  });
+  await page.mouse.down();
+  await seek;
+  const restore = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("centerMs") === committedTime,
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(playhead).toHaveValue(committedTime);
+  await restore;
+
   const end = page.getByRole("slider", { name: "Resize cut 1 end" });
   const endBox = (await end.boundingBox())!;
   const x = endBox.x + endBox.width / 2;
-  await page.mouse.move(x, y);
+  const handleY = endBox.y + endBox.height / 2;
+  expect(handleY).toBeLessThan(y);
+  await page.mouse.move(x, handleY);
   await page.mouse.down();
   await page.mouse.move(x, y - bounds.height);
   await expect(end).toHaveAttribute("aria-valuenow", "20000");
@@ -238,9 +392,9 @@ test("a timeline drag ignores other pointers and rolls back if capture is lost",
   await page.mouse.up();
   await expect(end).toHaveAttribute("aria-valuenow", "20000");
 
-  await page.mouse.move(x, y);
+  await page.mouse.move(x, handleY);
   await page.mouse.down();
-  await page.mouse.move(x + width * 0.1, y);
+  await page.mouse.move(x + width * 0.1, handleY);
   await expect(end).not.toHaveAttribute("aria-valuenow", "20000");
   const committed = (await end.getAttribute("aria-valuenow"))!;
   await page.mouse.up();

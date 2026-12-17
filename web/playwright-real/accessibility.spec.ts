@@ -36,6 +36,9 @@ test("loaded editor with active trim handles passes automated accessibility chec
   await openRealMedia(page);
   await setRange(page, 1000, 3000);
   await saveProject(page);
+  await expect(page.locator(".timeline-segment-select")).toHaveAccessibleName(
+    "Segment 001 · included",
+  );
   await expect(page.getByRole("slider", { name: "Resize cut 1 start" })).toBeVisible();
   await expect(page.getByRole("slider", { name: "Resize cut 1 end" })).toBeVisible();
 
@@ -55,4 +58,7 @@ test("loaded editor with active trim handles passes automated accessibility chec
     ".cut-handle-start",
     ".cut-handle-end",
   ]);
+  await page.getByRole("button", { name: "Fit selected cut" }).click();
+  await expect(page.getByRole("slider", { name: "Resize cut 1 start" })).toHaveCSS("width", "24px");
+  await expectNoAccessibilityViolations(page);
 });
