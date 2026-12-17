@@ -206,5 +206,12 @@ test("root and nested media pagers append independently", async ({ page, app }) 
   await expect(nested.getByRole("button", select)).toBeFocused();
   await expect(folders.getByRole("button", select)).toHaveCount(2);
   await expect(library.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
+  const filter = library.getByRole("searchbox", { name: "Filter loaded files" });
+  await filter.fill(" missing video ");
+  await expect(folders.getByText("No matching files loaded.")).toBeVisible();
+  await filter.fill(second.name.toUpperCase());
+  await expect(folders.getByRole("button", select)).toHaveCount(2);
+  await expect(folders.getByRole("button", { name: `Select ${first.name}` })).toHaveCount(0);
+  await filter.clear();
   await expect(folders.getByRole("button", { name: `Select ${first.name}` })).toHaveCount(2);
 });

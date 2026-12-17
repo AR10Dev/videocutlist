@@ -390,7 +390,12 @@ export function App() {
             <Show when={drawerId() === "media-panel"}>
               <ProjectNotices />
             </Show>
-            <LibraryView />
+            <LibraryView
+              onChoose={(item) => {
+                controller.chooseMedia(item);
+                if (drawerId() === "media-panel") closeMediaPanel();
+              }}
+            />
           </aside>
           <div
             class={[
