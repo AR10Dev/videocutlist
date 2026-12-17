@@ -16,6 +16,7 @@ import (
 type realMediaPage struct {
 	Items []struct {
 		ID         string `json:"id"`
+		Name       string `json:"name"`
 		ETag       string `json:"etag"`
 		DurationMS int64  `json:"durationMs"`
 	} `json:"items"`

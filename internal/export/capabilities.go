@@ -11,7 +11,7 @@ import (
 	"videocutlist/internal/processio"
 )
 
-func (s Service) checkCapabilities(ctx context.Context, policy exportpolicy.Policy, strategy string) error {
+func (s Service) checkCapabilities(ctx context.Context, policy exportpolicy.Policy, request Request) error {
 	type feature struct {
 		listing string
 		name    string
@@ -19,11 +19,14 @@ func (s Service) checkCapabilities(ctx context.Context, policy exportpolicy.Poli
 	features := []feature{
 		{"-muxers", policy.Muxer},
 	}
-	if strategy == "precise_reencode" || strategy == "hybrid_smart_cut" {
+	if request.CutStrategy == "precise_reencode" || request.CutStrategy == "hybrid_smart_cut" {
 		features = append(features,
 			feature{"-encoders", "libx264"},
 			feature{"-encoders", "aac"},
 		)
+	}
+	if request.preciseMerge() {
+		features = append(features, feature{"-encoders", "alac"})
 	}
 	for _, feature := range features {
 		available, err := s.ffmpegFeature(ctx, feature.listing, feature.name)

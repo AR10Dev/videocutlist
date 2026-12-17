@@ -108,7 +108,8 @@ func (e Executor) PreflightItems(ctx context.Context, items []model.ProjectItem,
 		request.SourceName = media.Name
 		request.SourceSizeBytes = media.SizeBytes
 		request.SourceMtimeNS = media.MtimeNS
-		if request.Mode == "separate" && len(ResolveRanges(item.Segments, request.Selection, media.Metadata.DurationMS)) > MaxExportOutputs {
+		request.segmentCount = len(ResolveRanges(item.Segments, request.Selection, media.Metadata.DurationMS))
+		if request.Mode == "separate" && request.segmentCount > MaxExportOutputs {
 			result.Allowed = false
 			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "too_many_outputs", Message: fmt.Sprintf("Separate exports support at most %d outputs.", MaxExportOutputs)})
 			_ = file.Close()
