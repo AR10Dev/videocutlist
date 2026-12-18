@@ -37,6 +37,8 @@ If a project is missing, keep the tab open. Restart with the original database a
 
 The server works without an open browser. Projects and background jobs belong to that server, not to a browser or MCP session. Run one instance beside each machine's media and connect to the intended instance; instances do not automatically synchronize libraries or transfer originals.
 
+For a first edit, see [Make a clip and troubleshoot common problems](docs/editing.md). It covers cut order, export accuracy, save conflicts and browser downloads.
+
 ## Configuration and deployment
 
 The server reads `VIDEOCUTLIST_*` environment variables. Database, cache, and export paths are required. See [`deployments/containers/videocutlist.env.example`](deployments/containers/videocutlist.env.example) for container defaults and authentication examples, and the [container runbook](docs/runbooks/containers.md) for Compose setup, storage, proxy, and exposure guidance.
