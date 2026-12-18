@@ -49,8 +49,9 @@ export function createWorkspacePanelController(deps: {
   closeSettings: (open: boolean) => unknown;
 }) {
   const { registry, runtime, panelPreferences, workspacePanelState } = deps.server;
-  const narrowLayout = window.matchMedia("(max-width: 1049px)");
-  const initialNarrowViewport = narrowLayout.matches;
+  // Firefox can update a cached MediaQueryList after the resize event.
+  const isNarrow = () => window.matchMedia("(max-width: 1049px)").matches;
+  const initialNarrowViewport = isNarrow();
   registry.update(workspacePanelState, (state) => ({
     ...state,
     mediaOpen: true,
@@ -388,7 +389,7 @@ export function createWorkspacePanelController(deps: {
   );
   onSettled(() => {
     const handleResize = () => {
-      const nextNarrow = narrowLayout.matches;
+      const nextNarrow = isNarrow();
       const wasNarrow = narrowViewport();
       const width = window.innerWidth;
       if (nextNarrow) finishPanelResize();
