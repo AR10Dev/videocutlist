@@ -219,18 +219,7 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
   return (
     <section class="media-panel" aria-label="Media library">
       <div class="panel-heading">
-        <button
-          class="folder btn btn-ghost btn-sm mr-auto w-auto!"
-          aria-expanded={rootOpen() ? "true" : "false"}
-          aria-controls="all-media-contents"
-          onClick={() => setRootOpen((open) => !open)}
-        >
-          <Show when={rootOpen()} fallback={<ChevronRight size={15} aria-hidden="true" />}>
-            <ChevronDown size={15} aria-hidden="true" />
-          </Show>
-          <FolderOpen size={16} aria-hidden="true" />
-          <span>All media</span>
-        </button>
+        <h2>Media library</h2>
         <button
           class="icon-button btn btn-ghost btn-square btn-sm"
           title="Refresh media library"
@@ -315,18 +304,33 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
           <p role="status">{state().libraryMessage}</p>
         </div>
       </Show>
+      <label class="input input-sm w-full">
+        <Search size={15} aria-hidden="true" />
+        <input
+          type="search"
+          aria-label="Filter loaded files"
+          placeholder="Filter loaded files"
+          value={filter()}
+          onInput={(event) => {
+            setRootOpen(true);
+            setFilter(event.currentTarget.value);
+          }}
+        />
+      </label>
+      <button
+        class="folder btn btn-ghost btn-sm mt-1"
+        aria-expanded={rootOpen() ? "true" : "false"}
+        aria-controls="all-media-contents"
+        onClick={() => setRootOpen((open) => !open)}
+      >
+        <Show when={rootOpen()} fallback={<ChevronRight size={15} aria-hidden="true" />}>
+          <ChevronDown size={15} aria-hidden="true" />
+        </Show>
+        <FolderOpen size={16} aria-hidden="true" />
+        <span>All media</span>
+      </button>
       <Show when={rootOpen()}>
         <nav id="all-media-contents" class="file-tree" aria-label="Media folders">
-          <label class="input input-sm w-full">
-            <Search size={15} aria-hidden="true" />
-            <input
-              type="search"
-              aria-label="Filter loaded files"
-              placeholder="Filter loaded files"
-              value={filter()}
-              onInput={(event) => setFilter(event.currentTarget.value)}
-            />
-          </label>
           <Show when={query()}>
             <p class="media-no-matches my-2 text-sm" role="status">
               No matching files loaded.
@@ -355,6 +359,10 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
           onLoad={loadMore}
         />
       </Show>
+      <footer class="library-totals">
+        <Film size={14} aria-hidden="true" />
+        {projectIds().size} {projectIds().size === 1 ? "file" : "files"} in project
+      </footer>
     </section>
   );
 }

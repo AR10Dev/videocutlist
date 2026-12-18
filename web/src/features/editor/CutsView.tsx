@@ -7,7 +7,16 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
-import { ArrowDown, ArrowUp, GripVertical, Play, Repeat2, Scissors, Trash2 } from "@lucide/solid";
+import {
+  ArrowDown,
+  ArrowUp,
+  Clock,
+  GripVertical,
+  Play,
+  Repeat2,
+  Scissors,
+  Trash2,
+} from "@lucide/solid";
 import { isComposing } from "./shortcuts";
 import { formatTime } from "../preview/model";
 import { segmentIncluded, type Segment } from "../segments/model";
@@ -168,9 +177,13 @@ export function CutsView() {
   return (
     <section class="cuts-panel" aria-labelledby="cuts-tab">
       <header class="task-heading">
-        <h2>Cuts</h2>
+        <h2 class="sr-only">Cuts</h2>
         <div class="cut-summary text-sm" role="status">
-          {segments().length} {segments().length === 1 ? "cut" : "cuts"} ·{" "}
+          <strong>
+            {segments().length} {segments().length === 1 ? "cut" : "cuts"}
+          </strong>
+          <span class="sr-only"> · </span>
+          <Clock size={14} aria-hidden="true" />
           <Show when={segments().some((segment) => !segmentIncluded(segment))}>
             {segments().filter(segmentIncluded).length} included ·{" "}
           </Show>
@@ -227,7 +240,7 @@ export function CutsView() {
                             onPointerDown={(event) => beginReorder(event, index())}
                           >
                             <GripVertical size={16} />
-                            {index() + 1}
+                            {String(index() + 1).padStart(2, "0")}
                           </span>
                         </Show>
                         <button
@@ -299,7 +312,7 @@ export function CutsView() {
                               </Show>
                             </label>
                             <div
-                              class="grid grid-cols-2 gap-2"
+                              class="cut-bounds"
                               role="group"
                               aria-label={`Bounds for cut ${index() + 1}`}
                             >
@@ -391,24 +404,7 @@ export function CutsView() {
                               >
                                 <Scissors size={16} />
                               </button>
-                              <button
-                                class="btn btn-ghost btn-sm btn-square text-error"
-                                title="Remove cut"
-                                aria-label={`Remove cut ${index() + 1}`}
-                                onClick={() => {
-                                  const removed = index();
-                                  workspace.editor.removeSegment(removed);
-                                  requestAnimationFrame(() => {
-                                    const row = list?.children[removed] ?? list?.lastElementChild;
-                                    (
-                                      row?.querySelector<HTMLButtonElement>(".cut-select") ??
-                                      document.getElementById("cuts-tab")
-                                    )?.focus();
-                                  });
-                                }}
-                              >
-                                <Trash2 size={16} />
-                              </button>
+
                               <button
                                 class="btn btn-ghost btn-sm btn-square"
                                 title="Play cut"
@@ -426,6 +422,24 @@ export function CutsView() {
                                 onClick={workspace.preview.toggleLoopSelectedSegment}
                               >
                                 <Repeat2 size={16} aria-hidden="true" />
+                              </button>
+                              <button
+                                class="btn btn-ghost btn-sm btn-square text-error"
+                                title="Remove cut"
+                                aria-label={`Remove cut ${index() + 1}`}
+                                onClick={() => {
+                                  const removed = index();
+                                  workspace.editor.removeSegment(removed);
+                                  requestAnimationFrame(() => {
+                                    const row = list?.children[removed] ?? list?.lastElementChild;
+                                    (
+                                      row?.querySelector<HTMLButtonElement>(".cut-select") ??
+                                      document.getElementById("cuts-tab")
+                                    )?.focus();
+                                  });
+                                }}
+                              >
+                                <Trash2 size={16} />
                               </button>
                             </div>
                           </div>

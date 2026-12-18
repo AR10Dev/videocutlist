@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { animate } from "motion";
-import { Maximize, Minus, Plus, Scan } from "@lucide/solid";
+import { AudioLines, Minimize, Minus, Plus, Scan } from "@lucide/solid";
 import { viewportScale } from "../preview/assets";
 import { formatTime } from "../preview/model";
 import { segmentIncluded, type Segment } from "../segments/model";
@@ -297,26 +297,38 @@ export function Timeline() {
         </div>
         <div class="timeline-tools">
           <button
-            class="btn btn-sm btn-ghost btn-square"
+            class="btn btn-sm btn-ghost waveform-toggle"
             type="button"
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={zoom() <= 1}
-            onClick={() => setZoom(zoom() / 2)}
+            aria-pressed={workspace.preview.waveformVisible() ? "true" : "false"}
+            onClick={() =>
+              workspace.preview.setWaveformVisibility(!workspace.preview.waveformVisible())
+            }
           >
-            <Minus size={16} aria-hidden="true" />
+            <AudioLines size={16} aria-hidden="true" /> Waveform
           </button>
-          <span>{Number(zoom().toFixed(1))}×</span>
-          <button
-            class="btn btn-sm btn-ghost btn-square"
-            type="button"
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={zoom() >= 16}
-            onClick={() => setZoom(zoom() * 2)}
-          >
-            <Plus size={16} aria-hidden="true" />
-          </button>
+          <div class="zoom-controls">
+            <button
+              class="btn btn-sm btn-ghost btn-square"
+              type="button"
+              aria-label="Zoom out"
+              title="Zoom out"
+              disabled={zoom() <= 1}
+              onClick={() => setZoom(zoom() / 2)}
+            >
+              <Minus size={16} aria-hidden="true" />
+            </button>
+            <span>{Number(zoom().toFixed(1))}×</span>
+            <button
+              class="btn btn-sm btn-ghost btn-square"
+              type="button"
+              aria-label="Zoom in"
+              title="Zoom in"
+              disabled={zoom() >= 16}
+              onClick={() => setZoom(zoom() * 2)}
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
+          </div>
           <button
             class="btn btn-sm btn-ghost"
             type="button"
@@ -335,7 +347,7 @@ export function Timeline() {
             title="Fit timeline"
             onClick={onFit}
           >
-            <Maximize size={16} aria-hidden="true" />
+            <Minimize size={16} aria-hidden="true" />
             <span>Fit timeline</span>
           </button>
         </div>

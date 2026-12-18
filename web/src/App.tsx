@@ -11,6 +11,8 @@ import {
   Ellipsis,
   FolderOpen,
   LoaderCircle,
+  Redo2,
+  Undo2,
   Save,
   Settings,
   X,
@@ -75,12 +77,14 @@ export function App() {
     resizePanelWithKeyboard,
     beginPanelResize,
   } = panel;
+  const mediaDrawerOpen = () => narrowViewport() && mediaOpen();
   const drawerId = () => {
     if (!narrowViewport() || settingsOpen()) return;
     if (mediaOpen()) return "media-panel";
     if (tasksOpen()) return "segments-panel";
   };
   let projectMenuTrigger: HTMLButtonElement | undefined;
+  let openedSettingsOnDesktop = false;
   let settingsTrigger: HTMLButtonElement | undefined;
   let shortcutReturnFocus: HTMLElement | undefined;
   let queueDetails!: HTMLDetailsElement;
@@ -144,7 +148,8 @@ export function App() {
     setSettingsOpen(false);
     scheduleFrame(() => {
       if (settingsOpen()) return;
-      if (narrowViewport() && !mediaOpen()) panel.restoreTriggerFocus("media");
+      if (openedSettingsOnDesktop && narrowViewport() && !mediaOpen())
+        panel.restoreTriggerFocus("media");
       else settingsTrigger?.focus({ preventScroll: true });
     });
   };
@@ -154,10 +159,13 @@ export function App() {
     scheduledFrames.clear();
   });
   const ProjectHeader = () => (
-    <header class="project-sidebar-header" aria-label="Project controls">
-      <h1 class="brand">
-        <Clapperboard size={20} aria-hidden="true" />
-        VideoCutlist
+    <header
+      class="project-sidebar-header"
+      aria-label="Project controls"
+      inert={drawerId() === "segments-panel"}
+    >
+      <h1 class="brand" aria-label="VideoCutList">
+        <Clapperboard size={20} aria-hidden="true" /> <span>VideoCutList</span>
       </h1>
       <div class="project-identity">
         <strong title={projectName()}>{projectName()}</strong>
@@ -192,6 +200,30 @@ export function App() {
         </span>
       </div>
       <div class="project-header-actions">
+        <Show when={!mediaDrawerOpen()}>
+          <div class="history-actions">
+            <button
+              class="btn btn-sm btn-square btn-ghost"
+              type="button"
+              title="Undo"
+              aria-label="Undo"
+              disabled={!controller.editor.timeline().past.length}
+              onClick={controller.editor.undo}
+            >
+              <Undo2 size={16} aria-hidden="true" />
+            </button>
+            <button
+              class="btn btn-sm btn-square btn-ghost"
+              type="button"
+              title="Redo"
+              aria-label="Redo"
+              disabled={!controller.editor.timeline().future.length}
+              onClick={controller.editor.redo}
+            >
+              <Redo2 size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </Show>
         <button
           class="btn btn-ghost btn-sm btn-square min-h-8 min-w-8"
           type="button"
@@ -208,7 +240,10 @@ export function App() {
           ref={(element) => (settingsTrigger = element)}
           title="Settings"
           aria-label="Settings"
-          onClick={() => void openSettings()}
+          onClick={() => {
+            openedSettingsOnDesktop = !narrowViewport();
+            void openSettings();
+          }}
         >
           <Settings size={16} aria-hidden="true" />
         </button>
@@ -273,7 +308,7 @@ export function App() {
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu>
-        <Show when={narrowViewport()}>
+        <Show when={mediaDrawerOpen()}>
           <button
             class="btn btn-ghost btn-sm btn-square ml-1"
             type="button"
@@ -312,7 +347,7 @@ export function App() {
           }}
           onKeyDown={dismissDrawer}
         >
-          <Show when={!narrowViewport()}>
+          <Show when={!mediaDrawerOpen()}>
             <ProjectHeader />
           </Show>
           <Show when={!drawerId()}>
@@ -423,7 +458,7 @@ export function App() {
             aria-modal={drawerId() === "media-panel" ? "true" : undefined}
             inert={!mediaOpen() || settingsOpen() || drawerId() === "segments-panel"}
           >
-            <Show when={narrowViewport()}>
+            <Show when={mediaDrawerOpen()}>
               <ProjectHeader />
             </Show>
             <Show when={drawerId() === "media-panel"}>
@@ -459,7 +494,7 @@ export function App() {
             openMediaPanel={toggleMediaPanel}
             narrow={narrowViewport()}
             openTaskPanel={toggleTaskPanel}
-            openExport={(trigger) => openTaskPanel("export", trigger)}
+            openMobileTask={openTaskPanel}
             onChooseMedia={openMediaPanel}
           />
           <div
