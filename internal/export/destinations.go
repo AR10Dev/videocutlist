@@ -32,8 +32,6 @@ type Destination struct {
 
 type PublicDestination struct{ ID, Label, Description, Kind, Retention string }
 
-// SourceLocation is the server-side identity of an indexed source. It is never
-// serialized into an API request or response.
 type SourceLocation struct {
 	RootPath     string `json:"-"`
 	RelativePath string `json:"-"`
@@ -105,11 +103,7 @@ func (p preparedDestination) remove(name string)    { _ = p.root.Remove(name) }
 func (p preparedDestination) removeAll(name string) { _ = p.root.RemoveAll(name) }
 func (p preparedDestination) removeOwned(owner manifestOutput) {
 	info, err := p.root.Lstat(owner.Name)
-	if err != nil || !info.Mode().IsRegular() {
-		return
-	}
-	device, inode, ok := manifestFileIdentity(info)
-	if ok && device == owner.Device && inode == owner.Inode {
+	if err == nil && owner.matches(info) {
 		_ = p.root.Remove(owner.Name)
 	}
 }
@@ -123,15 +117,22 @@ func (p preparedDestination) writable() error {
 	}
 	return nil
 }
-func (p preparedDestination) publish(tempName, outputName string) error {
-	return p.publishFrom(p.directory, tempName, outputName)
-}
-
 func (p preparedDestination) publishFrom(sourceDirectory *os.File, tempName, outputName string) error {
 	if p.root == nil || p.directory == nil || sourceDirectory == nil {
 		return errors.New("destination directory is not open")
 	}
 	return PublishOpenedNoReplace(sourceDirectory, p.directory, tempName, outputName)
+}
+
+func (s Service) destinationForResult(result Result) (Destination, bool) {
+	destination := Destination{ID: "download", Kind: KindDownload, Root: s.OutputDir}
+	for _, candidate := range s.Destinations {
+		if candidate.ID == result.DestinationID {
+			destination = candidate
+			break
+		}
+	}
+	return destination, destination.Root != "" && destination.Kind == result.DestinationKind && result.DestinationKind == KindDownload
 }
 
 func (d Destination) Public() PublicDestination {

@@ -2,32 +2,32 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 
+	exporter "videocutlist/internal/export"
 	"videocutlist/internal/exportpolicy"
-	jobqueue "videocutlist/internal/jobs"
+	jobqueue "videocutlist/internal/jobs/model"
 	"videocutlist/internal/projects"
 	"videocutlist/internal/projects/model"
 )
 
 const exportDownloadPath = "/mcp/download/"
 
-// ExportTools wires the existing proposal, job, and download services into the
-// small, scoped MCP export workflow.
 func ExportTools(proposals *ProposalService, jobs interface {
 	Get(context.Context, string) (jobqueue.Job, error)
 	Cancel(context.Context, string) (jobqueue.Job, error)
-}, downloads projects.ExportDownloadService) []Tool {
+}, downloads exporter.ExportDownloadService) []Tool {
 	if proposals == nil || jobs == nil || downloads == nil {
 		return nil
 	}
 	return []Tool{
-		{Name: "propose_export", Description: "Validate and save an authorized export proposal to the download destination.", Permission: PermissionExportsPrepare, InputSchema: proposeExportSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "propose_export", Description: "Validate and save an authorized export proposal to the download destination.", Permission: PermissionExportsPrepare, InputSchema: proposeExportSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			args, err := proposalArguments(raw)
 			if err != nil {
 				return Resource{}, err
@@ -40,7 +40,7 @@ func ExportTools(proposals *ProposalService, jobs interface {
 				return Resource{}, ErrResourceDenied
 			}
 			return Resource{ProjectMedia: []MediaResource{{ID: media.ID, RootID: media.RootID}}}, nil
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			args, err := proposalArguments(raw)
 			if err != nil {
 				return ToolResult{}, err
@@ -51,7 +51,7 @@ func ExportTools(proposals *ProposalService, jobs interface {
 			}
 			return toolData("Export proposed.", proposal), nil
 		}},
-		{Name: "start_export", Description: "Start an approved export proposal; retries return the same jobs.", Permission: PermissionExportsRun, InputSchema: proposalIDSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "start_export", Description: "Start an approved export proposal; retries return the same jobs.", Permission: PermissionExportsRun, InputSchema: proposalIDSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			id, err := proposalIDArgument(raw)
 			if err != nil {
 				return Resource{}, err
@@ -61,7 +61,7 @@ func ExportTools(proposals *ProposalService, jobs interface {
 				return Resource{}, ErrResourceDenied
 			}
 			return proposals.ResourceForProposal(ctx.Request.Context(), proposal.ID)
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			id, err := proposalIDArgument(raw)
 			if err != nil {
 				return ToolResult{}, err
@@ -72,14 +72,14 @@ func ExportTools(proposals *ProposalService, jobs interface {
 			}
 			return toolData("Export started.", map[string]any{"batchId": batchID, "jobs": created}), nil
 		}},
-		{Name: "get_job", Description: "Get a current-scope job created by this credential.", Permission: PermissionJobsRead, InputSchema: jobIDSchema(), Resource: ownedJobResource(proposals, jobs, false), Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		{Name: "get_job", Description: "Get a current-scope job created by this credential.", Permission: PermissionJobsRead, InputSchema: jobIDSchema(), Resource: ownedJobResource(proposals, jobs, false), Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			job, err := authorizeOwnedJob(ctx, proposals, jobs, raw, PermissionJobsRead, false)
 			if err != nil {
 				return ToolResult{}, err
 			}
 			return toolData("Job retrieved.", safeJob(job)), nil
 		}},
-		{Name: "cancel_job", Description: "Cancel a queued or running current-scope job created by this credential.", Permission: PermissionJobsCancel, InputSchema: jobIDSchema(), Resource: ownedJobResource(proposals, jobs, false), Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		{Name: "cancel_job", Description: "Cancel a queued or running current-scope job created by this credential.", Permission: PermissionJobsCancel, InputSchema: jobIDSchema(), Resource: ownedJobResource(proposals, jobs, false), Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			job, err := authorizeOwnedJob(ctx, proposals, jobs, raw, PermissionJobsCancel, false)
 			if err != nil {
 				return ToolResult{}, err
@@ -93,7 +93,7 @@ func ExportTools(proposals *ProposalService, jobs interface {
 			}
 			return toolData("Job cancelled.", safeJob(job)), nil
 		}},
-		{Name: "get_export_download", Description: "Return a protected URL for a completed, authorized export download.", Permission: PermissionExportsDownload, InputSchema: downloadSchema(), Resource: ownedJobResource(proposals, jobs, true), Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		{Name: "get_export_download", Description: "Return a protected URL for a completed, authorized export download.", Permission: PermissionExportsDownload, InputSchema: downloadSchema(), Resource: ownedJobResource(proposals, jobs, true), Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			job, err := authorizeOwnedJob(ctx, proposals, jobs, raw, PermissionExportsDownload, true)
 			if err != nil {
 				return ToolResult{}, err
@@ -115,7 +115,7 @@ type exportProposalArguments struct {
 	Export          projects.ExportInput `json:"export"`
 }
 
-func proposalArguments(raw json.RawMessage) (exportProposalArguments, error) {
+func proposalArguments(raw jsontext.Value) (exportProposalArguments, error) {
 	var args exportProposalArguments
 	if err := decodeToolArguments(raw, &args); err != nil || !validMCPExport(args.Export) {
 		return exportProposalArguments{}, ErrInvalidInput
@@ -158,7 +158,7 @@ func validMCPExport(value projects.ExportInput) bool {
 	return true
 }
 
-func proposalIDArgument(raw json.RawMessage) (string, error) {
+func proposalIDArgument(raw jsontext.Value) (string, error) {
 	var args struct {
 		ProposalID string `json:"proposalId"`
 	}
@@ -168,7 +168,7 @@ func proposalIDArgument(raw json.RawMessage) (string, error) {
 	return args.ProposalID, nil
 }
 
-func downloadPosition(raw json.RawMessage) (int, error) {
+func downloadPosition(raw jsontext.Value) (int, error) {
 	var args struct {
 		JobID    string `json:"jobId"`
 		Position *int   `json:"position"`
@@ -182,8 +182,8 @@ func downloadPosition(raw json.RawMessage) (int, error) {
 func ownedJobResource(proposals *ProposalService, jobs interface {
 	Get(context.Context, string) (jobqueue.Job, error)
 	Cancel(context.Context, string) (jobqueue.Job, error)
-}, download bool) func(Context, json.RawMessage) (Resource, error) {
-	return func(ctx Context, raw json.RawMessage) (Resource, error) {
+}, download bool) func(Context, jsontext.Value) (Resource, error) {
+	return func(ctx Context, raw jsontext.Value) (Resource, error) {
 		job, err := ownedMCPJob(ctx.Request.Context(), jobs, ctx.Credential.ID, raw, download)
 		if err != nil {
 			return Resource{}, err
@@ -198,7 +198,7 @@ func ownedJobResource(proposals *ProposalService, jobs interface {
 func authorizeOwnedJob(ctx Context, proposals *ProposalService, jobs interface {
 	Get(context.Context, string) (jobqueue.Job, error)
 	Cancel(context.Context, string) (jobqueue.Job, error)
-}, raw json.RawMessage, permission Permission, download bool) (jobqueue.Job, error) {
+}, raw jsontext.Value, permission Permission, download bool) (jobqueue.Job, error) {
 	job, err := ownedMCPJob(ctx.Request.Context(), jobs, ctx.Credential.ID, raw, download)
 	if err != nil {
 		return jobqueue.Job{}, err
@@ -219,7 +219,7 @@ func authorizeOwnedJob(ctx Context, proposals *ProposalService, jobs interface {
 func ownedMCPJob(ctx context.Context, jobs interface {
 	Get(context.Context, string) (jobqueue.Job, error)
 	Cancel(context.Context, string) (jobqueue.Job, error)
-}, credentialID string, raw json.RawMessage, download bool) (jobqueue.Job, error) {
+}, credentialID string, raw jsontext.Value, download bool) (jobqueue.Job, error) {
 	var args struct {
 		JobID    string `json:"jobId"`
 		Position *int   `json:"position"`
@@ -257,13 +257,10 @@ func safeJob(job jobqueue.Job) map[string]any {
 	return result
 }
 
-// ExportDownloadHandler streams an owned export after rechecking the bearer
-// credential, permission, and current resource scope. It deliberately does not
-// use a URL token, so revocation takes effect before every artifact download.
 func ExportDownloadHandler(config TransportConfig, proposals *ProposalService, jobs interface {
 	Get(context.Context, string) (jobqueue.Job, error)
 	Cancel(context.Context, string) (jobqueue.Job, error)
-}, downloads projects.ExportDownloadService) (http.Handler, error) {
+}, downloads exporter.ExportDownloadService) (http.Handler, error) {
 	if proposals == nil || jobs == nil || downloads == nil {
 		return nil, errors.New("mcp download dependencies are required")
 	}
@@ -272,7 +269,7 @@ func ExportDownloadHandler(config TransportConfig, proposals *ProposalService, j
 		return nil, err
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		transport := handler.(*transport)
+		transport := handler
 		if !transport.enabled() {
 			http.NotFound(w, r)
 			return
@@ -306,7 +303,7 @@ func ExportDownloadHandler(config TransportConfig, proposals *ProposalService, j
 			http.NotFound(w, r)
 			return
 		}
-		raw := json.RawMessage(`{"jobId":` + strconv.Quote(parts[0]) + `,"position":` + strconv.Itoa(position) + `}`)
+		raw := jsontext.Value(`{"jobId":` + strconv.Quote(parts[0]) + `,"position":` + strconv.Itoa(position) + `}`)
 		job, err := authorizeOwnedJob(Context{Request: r, Credential: credential}, proposals, jobs, raw, PermissionExportsDownload, true)
 		if err != nil {
 			http.NotFound(w, r)

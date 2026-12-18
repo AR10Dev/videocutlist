@@ -11,4 +11,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Review dependencies
-        uses: actions/dependency-review-action@v5.0.0
+        uses: >-
+          actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec

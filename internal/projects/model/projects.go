@@ -4,7 +4,8 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -23,9 +24,6 @@ var (
 
 const ProjectSchemaVersion = 2
 
-// EnsureSegmentIDs upgrades legacy ranges without changing their timing or
-// names. The deterministic fallback keeps an old document stable until it is
-// saved with its new metadata.
 func EnsureSegmentIDs(document *Document) {
 	for itemIndex := range document.Items {
 		item := &document.Items[itemIndex]
@@ -41,9 +39,6 @@ func EnsureSegmentIDs(document *Document) {
 	}
 }
 
-// Segment is a retained source range. ID and Included were added after v2
-// shipped; custom unmarshalling keeps older project documents included by
-// default while preserving explicit exclusions.
 type Segment struct {
 	ID       string `json:"id,omitempty"`
 	StartMS  int64  `json:"startMs"`
@@ -54,7 +49,7 @@ type Segment struct {
 	includedSet bool
 }
 
-func (s *Segment) UnmarshalJSON(data []byte) error {
+func (s *Segment) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
 	type segmentFields struct {
 		ID       string `json:"id"`
 		StartMS  int64  `json:"startMs"`
@@ -63,7 +58,7 @@ func (s *Segment) UnmarshalJSON(data []byte) error {
 		Included *bool  `json:"included"`
 	}
 	var fields segmentFields
-	if err := json.Unmarshal(data, &fields); err != nil {
+	if err := json.UnmarshalDecode(decoder, &fields); err != nil {
 		return err
 	}
 	s.ID = fields.ID
@@ -75,10 +70,14 @@ func (s *Segment) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// IsIncluded treats the zero value as the legacy default while honoring an
-// explicit JSON exclusion from a decoded project document.
 func (s Segment) IsIncluded() bool {
 	return !s.includedSet || s.Included
+}
+
+func (s Segment) WithIncluded(included bool) Segment {
+	s.Included = included
+	s.includedSet = true
+	return s
 }
 
 type UIState struct {
@@ -87,7 +86,6 @@ type UIState struct {
 	Muted      bool    `json:"muted"`
 }
 
-// ExportOptions are the project-item settings that become an export snapshot.
 type ExportOptions struct {
 	Mode             string `json:"mode,omitempty"`
 	Selection        string `json:"selection,omitempty"`
@@ -98,8 +96,6 @@ type ExportOptions struct {
 	FilenameTemplate string `json:"filenameTemplate,omitempty"`
 }
 
-// WithExportDefaults resolves optional saved fields before handing an item to
-// preflight or a worker. Keep this aligned with new project-item defaults.
 func (options ExportOptions) WithExportDefaults() ExportOptions {
 	if options.Mode == "" {
 		options.Mode = "separate"
@@ -120,19 +116,16 @@ type ProjectItem struct {
 	ID            string        `json:"id"`
 	MediaID       string        `json:"mediaId"`
 	Segments      []Segment     `json:"segments"`
-	EditorState   *UIState      `json:"editorState,omitempty"`
+	EditorState   *UIState      `json:"editorState,omitzero"`
 	ExportOptions ExportOptions `json:"exportOptions,omitzero"`
 }
 
-// Document is the editable project payload; revision belongs to its envelope.
 type Document struct {
 	SchemaVersion int           `json:"schemaVersion"`
 	Name          string        `json:"name"`
 	Items         []ProjectItem `json:"items"`
 }
 
-// ValidateProject checks document-only invariants. Item media duration checks
-// happen where a media catalog is available.
 func ValidateProject(document Document) error {
 	EnsureSegmentIDs(&document)
 	if document.SchemaVersion != ProjectSchemaVersion {
@@ -163,8 +156,6 @@ func ValidateProject(document Document) error {
 	return nil
 }
 
-// ValidateProjectItem checks an item's editor and export state. A negative
-// duration skips the catalog-backed segment bound check.
 func ValidateProjectItem(item ProjectItem, durationMS int64) error {
 	if err := validateSegments(item.Segments, durationMS); err != nil {
 		return err

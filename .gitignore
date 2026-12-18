@@ -1,12 +1,26 @@
 /.claude/
+
+/.agents/
+/.pi-lens.json
+/skills-lock.json
+
 .worktrees/
+/pi-worktree-*/
+/review-*/
+
 .scratch/
 .cache/
 
-# Build output and dependency caches (including nested frontend assets)
+/.beads/
+/.beads.gate.lock
+/.beads-credential-key
+/.dolt/
+
 dist/
 node_modules/
 .pnpm-store/
+.vite/
+.vite-temp/
 test-results/
 playwright-report/
 blob-report/
@@ -16,20 +30,37 @@ coverage/
 /videocutlist
 /videocutlist.exe
 
-# Incomplete generated files
+.env
+.env.*
+*.env
+!.env.example
+!.env.*.example
+!*.env.example
+
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+
+*.log
 *.tmp
 *.partial
 
-# Devenv
 .devenv*
 devenv.local.nix
 devenv.local.yaml
 .direnv/
 
-# Opt-in natural-media fixture (downloaded, never committed)
 test/fixtures/real-media/
 
-# Local Compose credentials, persistent state, outputs, and mounted originals
 /deployments/containers/videocutlist.env
 /deployments/containers/data/
 /deployments/containers/cache/

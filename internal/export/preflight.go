@@ -15,7 +15,7 @@ type Finding struct {
 	Severity    string `json:"severity"`
 	Code        string `json:"code"`
 	Message     string `json:"message"`
-	StreamIndex *int   `json:"streamIndex,omitempty"`
+	StreamIndex *int   `json:"streamIndex,omitzero"`
 }
 type PreflightResult struct {
 	Allowed   bool      `json:"allowed"`
@@ -23,8 +23,6 @@ type PreflightResult struct {
 	Findings  []Finding `json:"findings"`
 }
 
-// Preflight is the single export stream policy. Empty selection deterministically
-// chooses video, audio, and subtitle streams; data and attachments never pass.
 func Preflight(request Request, metadata probe.Metadata) PreflightResult {
 	request = request.withDefaults()
 	result := PreflightResult{Selection: slices.Clone(request.StreamIndexes)}
@@ -105,9 +103,7 @@ func Preflight(request Request, metadata probe.Metadata) PreflightResult {
 	if len(result.Selection) == 0 {
 		result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "no_allowed_streams", Message: "at least one video, audio, or subtitle stream is required"})
 	}
-	// Output verification rejects every probed result without a video stream
-	// (probe normalize requires a video stream), so a selection without video
-	// would always produce a failed export; block it before queueing.
+
 	hasVideo := false
 	for _, index := range result.Selection {
 		if stream, ok := byIndex[index]; ok && stream.Type == "video" {
@@ -178,7 +174,7 @@ func (s Service) Preflight(ctx context.Context, source *os.File, request Request
 		if !ok {
 			result.Allowed = false
 			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "unsupported_container", Message: "container must be MKV, MP4, or MOV"})
-		} else if err := s.checkCapabilities(ctx, policy, request.CutStrategy); err != nil {
+		} else if err := s.checkCapabilities(ctx, policy, request); err != nil {
 			if ctx.Err() != nil {
 				return result, err
 			}

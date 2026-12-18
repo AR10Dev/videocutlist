@@ -1,0 +1,50 @@
+{
+  "name": "videocutlist-solid",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "clean": "make -C .. clean",
+    "clean:deps": "make -C .. clean-deps",
+    "clean:all": "make -C .. clean-all",
+    "build": "tsc --noEmit && vp build && node scripts/compress.mjs",
+    "api:generate": "pnpm run effect:api:generate",
+    "effect:api:generate": "node scripts/generate-effect-api.mjs",
+    "dev": "vp dev",
+    "check": "vp check --deny-warnings && effect-tsgo diagnostics --project tsconfig.json --severity error",
+    "format": "vp fmt",
+    "test": "vp test run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@effect/atom-solid": "4.2.1",
+    "@effect/platform-browser": "4.2.1",
+    "@fontsource-variable/inter": "5.3.2",
+    "@kobalte/core": "2.1.0",
+    "@lucide/solid": "1.91.0",
+    "@solidjs/web": "2.0.5",
+    "effect": "4.2.1",
+    "motion": "15.0.2",
+    "solid-js": "2.0.5"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@effect/openapi-generator": "4.2.1",
+    "@effect/platform-node": "4.2.1",
+    "@effect/tsgo": "0.77.1",
+    "@effect/vitest": "4.2.1",
+    "@playwright/test": "1.66.0",
+    "@shadcn/lint": "0.2.5",
+    "@solidjs/vite-plugin": "3.0.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "daisyui": "5.8.3",
+    "eslint-plugin-solid": "0.20.1",
+    "knip": "6.55.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite-plus": "1.10.0",
+    "yaml": "2.9.1"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

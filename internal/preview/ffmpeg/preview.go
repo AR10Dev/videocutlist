@@ -1,8 +1,6 @@
-// Package ffmpeg runs the fixed software preview transcode safely.
 package ffmpeg
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,8 +12,8 @@ import (
 	"time"
 
 	"videocutlist/internal/fdinput"
-	"videocutlist/internal/projects"
-	"videocutlist/internal/projects/model"
+	"videocutlist/internal/preview"
+	"videocutlist/internal/processio"
 )
 
 const (
@@ -24,8 +22,6 @@ const (
 	softwareProfile = "software-h264-baseline-l31-v2"
 )
 
-// Timing records lifecycle milestones without adding fields to the frozen
-// PreviewRunner contract. OnTiming receives snapshots at spawn, first byte, and completion.
 type Timing struct {
 	SpawnedAt        time.Time
 	FirstByteAt      time.Time
@@ -34,7 +30,6 @@ type Timing struct {
 	Total            time.Duration
 }
 
-// Runner starts one software fMP4 preview process.
 type Runner struct {
 	Path        string
 	GracePeriod time.Duration
@@ -42,9 +37,7 @@ type Runner struct {
 	OnTiming    func(Timing)
 }
 
-// BuildPreviewArgs builds a fixed argument array. It deliberately has no
-// source path argument: Start provides the validated file as inherited fd 3.
-func BuildPreviewArgs(spec model.PreviewSpec) ([]string, error) {
+func BuildPreviewArgs(spec preview.TranscodeSpec) ([]string, error) {
 	if spec.StartMS < 0 || spec.DurationMS < 1 || spec.Width < 1 || spec.Height < 1 || spec.Width > 1280 || spec.Height > 720 || spec.FPS < 1 || spec.FPS > 30 {
 		return nil, errors.New("invalid preview spec")
 	}
@@ -72,8 +65,7 @@ func BuildPreviewArgs(spec model.PreviewSpec) ([]string, error) {
 
 func milliseconds(value int64) string { return fmt.Sprintf("%d.%03d", value/1000, value%1000) }
 
-// Start transcodes an already-open original, never a client-provided path.
-func (r Runner) Start(ctx context.Context, source *os.File, spec model.PreviewSpec) (*projects.RunningPreview, error) {
+func (r Runner) Start(ctx context.Context, source *os.File, spec preview.TranscodeSpec) (*preview.RunningPreview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -103,7 +95,7 @@ func (r Runner) Start(ctx context.Context, source *os.File, spec model.PreviewSp
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg stdout: %w", err)
 	}
-	stderr := &boundedBuffer{limit: limit}
+	stderr := processio.NewTruncatedBuffer(limit)
 	cmd.Stderr = stderr
 	spawned := time.Now()
 	if err := cmd.Start(); err != nil {
@@ -149,32 +141,7 @@ func (r Runner) Start(ctx context.Context, source *os.File, spec model.PreviewSp
 		})
 		return waitErr
 	}
-	return &projects.RunningPreview{Stdout: &timedReadCloser{ReadCloser: stdout, state: state}, PID: cmd.Process.Pid, Wait: wait}, nil
-}
-
-type boundedBuffer struct {
-	mu sync.Mutex
-	bytes.Buffer
-	limit int
-}
-
-func (b *boundedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if remaining := b.limit - b.Len(); remaining > 0 {
-		if len(p) > remaining {
-			_, _ = b.Buffer.Write(p[:remaining])
-		} else {
-			_, _ = b.Buffer.Write(p)
-		}
-	}
-	return len(p), nil
-}
-
-func (b *boundedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.Buffer.String()
+	return &preview.RunningPreview{Stdout: &timedReadCloser{ReadCloser: stdout, state: state}, PID: cmd.Process.Pid, Wait: wait}, nil
 }
 
 type timedReadCloser struct {
@@ -199,7 +166,7 @@ type timingState struct {
 func (s *timingState) firstByte() {
 	s.mu.Lock()
 	if !s.timing.FirstByteAt.IsZero() {
-		// Later reads are ordinary chunks, not lifecycle milestones.
+
 		s.mu.Unlock()
 		return
 	}

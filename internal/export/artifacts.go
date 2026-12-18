@@ -1,21 +1,24 @@
 package export
 
 import (
-	"archive/zip"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"videocutlist/internal/exportpolicy"
-	jobqueue "videocutlist/internal/jobs"
+	jobs "videocutlist/internal/jobs"
+	jobqueue "videocutlist/internal/jobs/model"
 	"videocutlist/internal/library/media/probe"
 )
 
@@ -26,27 +29,27 @@ type Artifact struct {
 	Expires          time.Time
 }
 type ArtifactStore struct {
-	mu        sync.Mutex
-	values    map[string][]Artifact
-	active    map[string]int
-	manifests map[string]string
+	installationID string
+	mu             sync.Mutex
+	values         map[string][]Artifact
+	active         map[string]int
+	manifests      map[string]string
 }
 
-func NewArtifactStore() *ArtifactStore {
-	return &ArtifactStore{values: map[string][]Artifact{}, active: map[string]int{}, manifests: map[string]string{}}
+func NewArtifactStore(installationID string) *ArtifactStore {
+	return &ArtifactStore{installationID: installationID, values: map[string][]Artifact{}, active: map[string]int{}, manifests: map[string]string{}}
 }
 
 const (
 	manifestPrefix           = ".videocutlist-export-"
 	manifestArchiveContainer = "zip"
-	manifestArchiveMaxFiles  = MaxExportOutputs
-	manifestArchiveMaxBytes  = int64(4 << 30)
 )
 
 type manifestOutput struct {
 	Name   string `json:"name"`
-	Device uint64 `json:"device,omitempty"`
-	Inode  uint64 `json:"inode,omitempty"`
+	Device uint64 `json:"device,omitzero"`
+	Inode  uint64 `json:"inode,omitzero"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 func (o manifestOutput) hasIdentity() bool {
@@ -54,13 +57,15 @@ func (o manifestOutput) hasIdentity() bool {
 }
 
 type artifactManifest struct {
-	JobID         string           `json:"jobId"`
-	OutputNames   []string         `json:"outputNames"`
-	OutputOwners  []manifestOutput `json:"outputOwners,omitempty"`
-	Kind          string           `json:"kind"`
-	DestinationID string           `json:"destinationId,omitempty"`
-	Container     string           `json:"container,omitempty"`
-	Expires       string           `json:"expires"`
+	InstallationID string           `json:"installationId,omitempty"`
+	JobID          string           `json:"jobId"`
+	OutputNames    []string         `json:"outputNames"`
+	OutputOwners   []manifestOutput `json:"outputOwners,omitempty"`
+	Kind           string           `json:"kind"`
+	DestinationID  string           `json:"destinationId,omitempty"`
+	Container      string           `json:"container,omitempty"`
+	Expires        string           `json:"expires"`
+	Result         *Result          `json:"result,omitempty"`
 }
 
 func manifestContainer(outputNames []string, containers ...string) (string, error) {
@@ -139,18 +144,6 @@ func validManifestName(name string) bool {
 	return true
 }
 
-func validManifestArchiveName(name string) bool {
-	if !validManifestName(name) {
-		return false
-	}
-	for _, r := range name {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '-' && r != '_' {
-			return false
-		}
-	}
-	return true
-}
-
 func isBatchManifest(manifest artifactManifest) bool {
 	return manifest.Container == manifestArchiveContainer
 }
@@ -193,31 +186,14 @@ func validManifestEntries(manifest artifactManifest) bool {
 	return true
 }
 
-func manifestOwnersForPaths(outputNames, ownerPaths []string) ([]manifestOutput, error) {
-	if len(ownerPaths) == 0 {
-		return nil, nil
-	}
-	if len(outputNames) != len(ownerPaths) {
-		return nil, errors.New("manifest owner count does not match output count")
-	}
-	owners := make([]manifestOutput, len(outputNames))
-	for i, name := range outputNames {
-		info, err := os.Stat(ownerPaths[i])
-		if err != nil {
-			return nil, err
-		}
-		device, inode, ok := manifestFileIdentity(info)
-		if !ok {
-			return nil, nil
-		}
-		owners[i] = manifestOutput{Name: name, Device: device, Inode: inode}
-	}
-	return owners, nil
+func (s *ArtifactStore) ownsManifest(manifest artifactManifest) bool {
+	return manifest.InstallationID == "" || manifest.InstallationID == s.installationID
 }
 
-func newManifest(jobID, kind, destinationID string, outputNames []string, owners []manifestOutput, expires time.Time, container string) artifactManifest {
+func (s *ArtifactStore) newManifest(jobID, kind, destinationID string, outputNames []string, owners []manifestOutput, expires time.Time, container string) artifactManifest {
 	manifest := artifactManifest{
-		JobID: jobID, OutputNames: slices.Clone(outputNames), Kind: kind,
+		InstallationID: s.installationID,
+		JobID:          jobID, OutputNames: slices.Clone(outputNames), Kind: kind,
 		DestinationID: destinationID, Container: container, Expires: expires.UTC().Format(time.RFC3339Nano),
 	}
 	if len(owners) > 0 {
@@ -230,101 +206,21 @@ func cleanupManifest(path string, manifest artifactManifest) error {
 	if err := removeManifestOutputs(path, manifestEntries(manifest)); err != nil {
 		return err
 	}
-	removeManifest(path)
-	return nil
+	return removeArtifactPath(path)
 }
 
-func validateManifestWrite(jobID, kind string, outputNames []string, containers ...string) (string, error) {
-	container, err := manifestContainer(outputNames, containers...)
-	if err != nil || !validManifestOwner(jobID) || kind == "" || len(outputNames) == 0 {
+func (p preparedDestination) writeManifest(scratch string, manifest artifactManifest) (string, error) {
+	container, err := manifestContainer(manifest.OutputNames, manifest.Container)
+	if err != nil || !validManifestOwner(manifest.JobID) || manifest.Kind == "" || len(manifest.OutputOwners) == 0 || !validManifestEntries(manifest) {
 		return "", errors.New("invalid artifact manifest")
 	}
-	for _, name := range outputNames {
-		if !validManifestName(name) {
-			return "", errors.New("invalid artifact name")
-		}
-	}
-	return container, nil
-}
-
-func writeManifestFile(directory, jobID string, manifest artifactManifest) (string, error) {
+	manifest.Container = container
+	root := p.root
 	data, err := json.Marshal(manifest)
 	if err != nil {
 		return "", err
 	}
-	tmp, err := os.CreateTemp(directory, manifestPrefix+jobID+"-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	tmpName := tmp.Name()
-	published := false
-	defer func() {
-		if !published {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	name := filepath.Join(directory, manifestPrefix+jobID+".json")
-	if err := os.Rename(tmpName, name); err != nil {
-		return "", err
-	}
-	published = true
-	return name, nil
-}
-
-// WriteManifest records ownership before any publication. The manifest is
-// published atomically and contains only opaque owner metadata and basenames.
-func WriteManifest(directory, jobID, kind string, outputNames []string, expires time.Time, containers ...string) (string, error) {
-	container, err := validateManifestWrite(jobID, kind, outputNames, containers...)
-	if err != nil {
-		return "", err
-	}
-	return writeManifestFile(directory, jobID, newManifest(jobID, kind, "", outputNames, nil, expires, container))
-}
-
-// WriteManifestWithOwners records the expected identity of each output before
-// descriptor-relative publication. A restart can therefore avoid deleting an
-// external file that won a concurrent name collision.
-func WriteManifestWithOwners(directory, jobID, kind string, outputNames, ownerPaths []string, expires time.Time, containers ...string) (string, error) {
-	container, err := validateManifestWrite(jobID, kind, outputNames, containers...)
-	if err != nil {
-		return "", err
-	}
-	owners, err := manifestOwnersForPaths(outputNames, ownerPaths)
-	if err != nil {
-		return "", err
-	}
-	return writeManifestFile(directory, jobID, newManifest(jobID, kind, "", outputNames, owners, expires, container))
-}
-
-func writeManifestAtWithOwners(root *os.Root, directory, jobID, kind, destinationID string, outputNames []string, owners []manifestOutput, expires time.Time, containers ...string) (string, error) {
-	container, err := validateManifestWrite(jobID, kind, outputNames, containers...)
-	if root == nil || directory == "" || err != nil || len(owners) != 0 && len(owners) != len(outputNames) {
-		return "", errors.New("invalid artifact manifest")
-	}
-	if len(owners) > 0 {
-		for i, owner := range owners {
-			if owner.Name != outputNames[i] || !owner.hasIdentity() {
-				return "", errors.New("invalid artifact manifest owner")
-			}
-		}
-	}
-	manifest := newManifest(jobID, kind, destinationID, outputNames, owners, expires, container)
-	data, err := json.Marshal(manifest)
-	if err != nil {
-		return "", err
-	}
-	tmp, tmpName, err := createRootTemp(root, manifestPrefix+jobID+"-", ".tmp")
+	tmp, tmpName, err := createRootTemp(root, filepath.Join(scratch, ".manifest-"), ".tmp")
 	if err != nil {
 		return "", err
 	}
@@ -334,10 +230,6 @@ func writeManifestAtWithOwners(root *os.Root, directory, jobID, kind, destinatio
 			_ = root.Remove(tmpName)
 		}
 	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return "", err
@@ -349,32 +241,31 @@ func writeManifestAtWithOwners(root *os.Root, directory, jobID, kind, destinatio
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	name := manifestPrefix + jobID + ".json"
+	name := manifestPrefix + manifest.JobID + ".json"
 	if err := root.Rename(tmpName, name); err != nil {
 		return "", err
 	}
 	published = true
-	return filepath.Join(directory, name), nil
+	return filepath.Join(p.path, name), nil
 }
-
-func removeManifest(path string) { _ = os.Remove(path) }
 
 func manifestOutputOwned(path string, entry manifestOutput) bool {
 	if !entry.hasIdentity() {
-		return true
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
 		return false
 	}
+	info, err := os.Lstat(path)
+	return err == nil && entry.matches(info)
+}
+
+func (o manifestOutput) matches(info os.FileInfo) bool {
 	device, inode, ok := manifestFileIdentity(info)
-	return ok && device == entry.Device && inode == entry.Inode
+	return ok && info.Mode().IsRegular() && device == o.Device && inode == o.Inode
 }
 
 func removeManifestOutputs(manifestPath string, outputs []manifestOutput) (err error) {
 	for _, output := range outputs {
 		name := output.Name
-		if !validManifestName(name) {
+		if !validManifestName(name) || !output.hasIdentity() {
 			continue
 		}
 		path := filepath.Join(filepath.Dir(manifestPath), name)
@@ -386,15 +277,10 @@ func removeManifestOutputs(manifestPath string, outputs []manifestOutput) (err e
 			err = errors.Join(err, fmt.Errorf("inspect cancelled artifact %q: %w", name, statErr))
 			continue
 		}
-		if !manifestOutputOwned(path, output) {
+		if !output.matches(info) {
 			continue
 		}
-		if info.IsDir() {
-			err = errors.Join(err, fmt.Errorf("cancelled artifact %q is a directory", name))
-			continue
-		}
-		// Lstat plus Remove avoids following a replacement symlink and never
-		// recursively removes a directory.
+
 		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 			err = errors.Join(err, fmt.Errorf("remove cancelled artifact %q: %w", name, removeErr))
 		}
@@ -402,125 +288,232 @@ func removeManifestOutputs(manifestPath string, outputs []manifestOutput) (err e
 	return err
 }
 
-// Reconcile validates job-owned published outputs before ordinary job restart
-// recovery. Unfinished manifests and their exact listed outputs are removed.
-func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobqueue.JobsStore, ffprobePath string, destinations []Destination) error {
+func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffprobePath string, destinations []Destination, logger *log.Logger) error {
 	if jobs == nil {
 		return errors.New("job store is required")
 	}
-	for _, directory := range manifestDirectories(destinations) {
-		if _, err := os.Stat(directory); errors.Is(err, os.ErrNotExist) {
-			continue
+	return walkArtifactDirectories(ctx, destinations, logger, func(root *os.Root, directory, path string, entry os.DirEntry) (visitErr error) {
+		defer func() {
+			if fsErr, ok := errors.AsType[*fs.PathError](visitErr); ok && (unavailableDestination(fsErr) || errors.Is(fsErr, syscall.EROFS)) {
+				logger.Print("skipped unavailable export artifact during recovery")
+				visitErr = nil
+			}
+		}()
+		if path != directory && entry.IsDir() && strings.HasPrefix(entry.Name(), scratchPrefix) {
+			rel, err := filepath.Rel(directory, path)
+			if err != nil {
+				return err
+			}
+			removed, err := s.removeRecoveredScratch(root, rel)
+			if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+				logger.Print("deferred interrupted export scratch cleanup: export directory is not writable")
+				return filepath.SkipDir
+			}
+			if err != nil {
+				return fmt.Errorf("remove interrupted export scratch: %w", err)
+			}
+			if removed {
+				return filepath.SkipDir
+			}
 		}
-		err := filepath.WalkDir(directory, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !strings.HasPrefix(entry.Name(), manifestPrefix) || !strings.HasSuffix(entry.Name(), ".json") {
+		manifest, ok, err := readArtifactManifest(path, entry)
+		if err != nil {
+			return err
+		}
+		if !ok || !s.ownsManifest(manifest) || len(manifest.OutputOwners) == 0 {
+			return nil
+		}
+		job, local, err := localManifestJob(ctx, jobs, manifest)
+		if err != nil {
+			return err
+		}
+		if !local {
+			if manifest.InstallationID == "" {
 				return nil
 			}
-			data, err := os.ReadFile(path)
+			return cleanupManifest(path, manifest)
+		}
+		if isBatchManifest(manifest) {
+			return s.adoptManifestOutputs(ctx, path, manifest, ffprobePath)
+		}
+		names := manifestNames(manifest)
+		if job.State == jobqueue.JobCancelled {
+			if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
+				return fmt.Errorf("remove cancelled export artifacts: %w", cleanupErr)
+			}
+			return nil
+		}
+		if job.State == jobqueue.JobSucceeded {
+			if err := s.adoptManifestOutputs(ctx, path, manifest, ffprobePath); err != nil {
+				return err
+			}
+			return nil
+		}
+		if job.State != jobqueue.JobRunning {
+			return nil
+		}
+		expires, err := time.Parse(time.RFC3339Nano, manifest.Expires)
+		if err != nil || expires.IsZero() && manifest.Kind != KindArchive {
+			if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
+				return fmt.Errorf("remove invalid export artifacts: %w", cleanupErr)
+			}
+			return nil
+		}
+		container, err := manifestContainer(names, manifest.Container)
+		if err != nil {
+			if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
+				return fmt.Errorf("remove invalid export artifacts: %w", cleanupErr)
+			}
+			return nil
+		}
+		entries := manifestEntries(manifest)
+		values := make([]Artifact, len(entries))
+		var sizeBytes int64
+		for i, entry := range entries {
+			output := filepath.Join(filepath.Dir(path), entry.Name)
+			info, err := os.Lstat(output)
+			if errors.Is(err, fs.ErrNotExist) {
+				return cleanupManifest(path, manifest)
+			}
 			if err != nil {
+				return err
+			}
+			if !entry.matches(info) {
 				return nil
 			}
-			var manifest artifactManifest
-			if json.Unmarshal(data, &manifest) != nil || !validManifestOwner(manifest.JobID) || !validManifestEntries(manifest) || filepath.Base(path) != manifestPrefix+manifest.JobID+".json" {
-				removeManifest(path)
-				return nil
-			}
-			names := manifestNames(manifest)
-			if isBatchManifest(manifest) {
-				if err := s.adoptManifestOutputs(ctx, path, manifest, ffprobePath); err != nil {
+			if VerifyArtifact(ctx, ffprobePath, output, container) != nil {
+				if err := ctx.Err(); err != nil {
 					return err
 				}
-				return nil
-			}
-			job, err := jobs.Get(ctx, manifest.JobID)
-			if errors.Is(err, jobqueue.ErrJobNotFound) {
-				if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
-					return fmt.Errorf("remove unknown export artifacts: %w", cleanupErr)
-				}
-				return nil
-			}
-			if err != nil {
-				return fmt.Errorf("load export job %q during recovery: %w", manifest.JobID, err)
-			}
-			if job.State == jobqueue.JobCancelled {
-				if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
-					return fmt.Errorf("remove cancelled export artifacts: %w", cleanupErr)
-				}
-				return nil
-			}
-			if job.State == jobqueue.JobSucceeded {
-				if err := s.adoptManifestOutputs(ctx, path, manifest, ffprobePath); err != nil {
-					return err
-				}
-				return nil
-			}
-			if job.State != jobqueue.JobRunning {
-				return nil
-			}
-			expires, err := time.Parse(time.RFC3339Nano, manifest.Expires)
-			if err != nil || expires.IsZero() && manifest.Kind != KindArchive {
 				if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
 					return fmt.Errorf("remove invalid export artifacts: %w", cleanupErr)
 				}
 				return nil
 			}
-			container, err := manifestContainer(names, manifest.Container)
-			if err != nil {
-				if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
-					return fmt.Errorf("remove invalid export artifacts: %w", cleanupErr)
-				}
-				return nil
-			}
-			entries := manifestEntries(manifest)
-			values := make([]Artifact, len(entries))
-			for i, entry := range entries {
-				output := filepath.Join(filepath.Dir(path), entry.Name)
-				if !manifestOutputOwned(output, entry) {
-					if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
-						return fmt.Errorf("remove invalid export artifacts: %w", cleanupErr)
-					}
-					return nil
-				}
-				if err := validateManifestOutput(ctx, ffprobePath, output, container); err != nil {
-					if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
-						return fmt.Errorf("remove invalid export artifacts: %w", cleanupErr)
-					}
-					return nil
-				}
-				values[i] = Artifact{Path: output, Name: entry.Name, Kind: manifest.Kind, Expires: expires}
-			}
-			s.Put(manifest.JobID, values)
-			s.RegisterManifest(manifest.JobID, path)
-			result := Result{
-				Container:       container,
-				RetainUntil:     expires,
-				DestinationID:   manifestDestinationID(path, manifest, destinations),
-				DestinationKind: manifest.Kind,
-				Verified:        true,
-			}
-			// Download classification requires exactly one of OutputName or
-			// OutputNames; recovered manifests may describe either shape.
+			sizeBytes += info.Size()
+			values[i] = Artifact{Path: output, Name: entry.Name, Kind: manifest.Kind, Expires: expires}
+		}
+		s.Put(manifest.JobID, values)
+		s.RegisterManifest(manifest.JobID, path)
+		result := Result{
+			Container:       container,
+			RetainUntil:     expires,
+			DestinationID:   manifestDestinationID(path, manifest, destinations),
+			DestinationKind: manifest.Kind,
+			SizeBytes:       sizeBytes,
+		}
+		if saved := manifest.Result; saved != nil && matchingRecoveredResult(*saved, result, names) {
+			result = *saved
+		} else {
+			result.Warnings = []Warning{{Code: "recovered_without_export_verification", Message: "Output is readable, but the original export verification is unavailable."}}
 			if len(names) == 1 {
 				result.OutputName = names[0]
 			} else {
 				result.OutputNames = names
 			}
-			resultJSON, err := json.Marshal(result)
-			if err != nil {
-				return fmt.Errorf("marshal recovered export result: %w", err)
-			}
-			if _, err := jobs.Succeed(ctx, manifest.JobID, string(resultJSON)); err != nil {
-				return fmt.Errorf("persist recovered export result: %w", err)
-			}
-			// Keep the manifest as restart evidence until expiry cleanup removes
-			// its owned outputs. A second restart must be able to re-adopt them.
-			return nil
-		})
+		}
+		resultJSON, err := json.Marshal(result)
 		if err != nil {
+			return fmt.Errorf("marshal recovered export result: %w", err)
+		}
+		if _, err := jobs.Succeed(ctx, manifest.JobID, string(resultJSON)); err != nil {
+			return fmt.Errorf("persist recovered export result: %w", err)
+		}
+
+		return nil
+	})
+}
+
+func localManifestJob(ctx context.Context, jobs *jobs.JobsStore, manifest artifactManifest) (jobqueue.Job, bool, error) {
+	if isBatchManifest(manifest) {
+		members, err := jobs.ListByBatch(ctx, manifest.JobID)
+		if errors.Is(err, jobqueue.ErrJobNotFound) {
+			return jobqueue.Job{}, false, nil
+		}
+		if err != nil {
+			return jobqueue.Job{}, false, fmt.Errorf("load export batch during recovery: %w", err)
+		}
+		return jobqueue.Job{}, len(members) > 0 && !slices.ContainsFunc(members, func(job jobqueue.Job) bool {
+			return job.Kind != jobqueue.JobExport || job.State != jobqueue.JobSucceeded
+		}), nil
+	}
+	job, err := jobs.Get(ctx, manifest.JobID)
+	if errors.Is(err, jobqueue.ErrJobNotFound) {
+		return jobqueue.Job{}, false, nil
+	}
+	if err != nil {
+		return jobqueue.Job{}, false, fmt.Errorf("load export job during recovery: %w", err)
+	}
+	return job, job.Kind == jobqueue.JobExport, nil
+}
+
+func readArtifactManifest(path string, entry os.DirEntry) (artifactManifest, bool, error) {
+	var manifest artifactManifest
+	if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), manifestPrefix) || !strings.HasSuffix(entry.Name(), ".json") {
+		return manifest, false, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return manifest, false, err
+	}
+	ok := json.Unmarshal(data, &manifest) == nil && validManifestOwner(manifest.JobID) &&
+		validManifestEntries(manifest) && entry.Name() == manifestPrefix+manifest.JobID+".json"
+	return manifest, ok, nil
+}
+
+func unavailableDestination(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) ||
+		errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+}
+
+func walkArtifactDirectories(ctx context.Context, destinations []Destination, recoveryLogger *log.Logger, visit func(*os.Root, string, string, os.DirEntry) error) error {
+	seen := map[string]bool{}
+	handleUnavailable := func(err error) error {
+		if recoveryLogger != nil {
+			recoveryLogger.Print("skipped unavailable export destination during recovery")
+			return nil
+		}
+		return err
+	}
+	for _, configured := range manifestDirectories(destinations) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		directory, err := filepath.EvalSymlinks(configured)
+		if err != nil {
+			if err := handleUnavailable(err); err != nil {
+				return err
+			}
+			continue
+		}
+		if seen[directory] {
+			continue
+		}
+		root, err := os.OpenRoot(directory)
+		if err != nil {
+			if err := handleUnavailable(err); err != nil {
+				return err
+			}
+			continue
+		}
+		seen[directory] = true
+		err = filepath.WalkDir(directory, func(path string, entry os.DirEntry, walkErr error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if walkErr != nil {
+				if unavailableDestination(walkErr) {
+					return handleUnavailable(walkErr)
+				}
+				return walkErr
+			}
+			return visit(root, directory, path, entry)
+		})
+		if err := errors.Join(err, root.Close()); err != nil {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 func manifestDirectories(destinations []Destination) []string {
@@ -543,11 +536,11 @@ func manifestDirectories(destinations []Destination) []string {
 	return result
 }
 
-func validateManifestOutput(ctx context.Context, ffprobePath, path, container string) error {
-	if container == manifestArchiveContainer {
-		return validateManifestArchive(ctx, path)
-	}
-	return VerifyArtifact(ctx, ffprobePath, path, container)
+func matchingRecoveredResult(saved, observed Result, names []string) bool {
+	outputs, ok := resultOutputNames(saved)
+	return ok && slices.Equal(outputs, names) && saved.Container == observed.Container &&
+		saved.DestinationID == observed.DestinationID && saved.DestinationKind == observed.DestinationKind &&
+		saved.RetainUntil.Equal(observed.RetainUntil) && saved.SizeBytes == observed.SizeBytes
 }
 
 func validateManifestMediaShape(path string) error {
@@ -558,73 +551,6 @@ func validateManifestMediaShape(path string) error {
 	return nil
 }
 
-func validateManifestArchive(ctx context.Context, path string) error {
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > manifestArchiveMaxBytes {
-		return ErrOutputUnavailable
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return ErrOutputUnavailable
-	}
-	defer func() { _ = file.Close() }()
-	fileInfo, err := file.Stat()
-	if err != nil || !os.SameFile(info, fileInfo) {
-		return ErrOutputUnavailable
-	}
-	archive, err := zip.NewReader(file, fileInfo.Size())
-	if err != nil || len(archive.File) == 0 || len(archive.File) > manifestArchiveMaxFiles {
-		return ErrOutputUnavailable
-	}
-	var total int64
-	for _, entry := range archive.File {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !validManifestArchiveName(entry.Name) || entry.FileInfo().IsDir() || entry.FileInfo().Mode()&os.ModeSymlink != 0 {
-			return ErrOutputUnavailable
-		}
-		if entry.UncompressedSize64 > uint64(manifestArchiveMaxBytes-total) {
-			return ErrOutputUnavailable
-		}
-		reader, err := entry.Open()
-		if err != nil {
-			return ErrOutputUnavailable
-		}
-		limit := int64(entry.UncompressedSize64) + 1
-		copied, copyErr := io.Copy(io.Discard, io.LimitReader(manifestContextReader{ctx: ctx, reader: reader}, limit))
-		closeErr := reader.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil || copied != int64(entry.UncompressedSize64) {
-			return ErrOutputUnavailable
-		}
-		total += copied
-	}
-	return nil
-}
-
-type manifestContextReader struct {
-	ctx    context.Context
-	reader io.Reader
-}
-
-func (r manifestContextReader) Read(p []byte) (int, error) {
-	select {
-	case <-r.ctx.Done():
-		return 0, r.ctx.Err()
-	default:
-		return r.reader.Read(p)
-	}
-}
-
-// adoptManifestOutputs registers valid outputs of an already-successful owner
-// so expiry cleanup owns them after a restart. The manifest remains durable
-// evidence until cleanup removes the owned outputs, allowing repeated restarts.
-// Media output validation is intentionally non-destructive when ffprobe is
-// unavailable; a successful durable publication must not be orphaned by a
-// transient validator failure.
 func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, manifest artifactManifest, ffprobePath string) error {
 	expires, err := time.Parse(time.RFC3339Nano, manifest.Expires)
 	if err != nil || expires.IsZero() && manifest.Kind != KindArchive {
@@ -642,11 +568,18 @@ func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, m
 	values := make([]Artifact, 0, len(entries))
 	for _, entry := range entries {
 		output := filepath.Join(filepath.Dir(path), entry.Name)
-		if !manifestOutputOwned(output, entry) {
-			return cleanupManifest(path, manifest)
+		info, err := os.Lstat(output)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !entry.matches(info) {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 		if container == manifestArchiveContainer {
-			if err := validateManifestArchive(ctx, output); err != nil {
+			if err := validateBatchArchive(ctx, output, -1, -1); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return cleanupManifest(path, manifest)
 			}
 		} else {
@@ -654,10 +587,7 @@ func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, m
 				return cleanupManifest(path, manifest)
 			}
 			if err := VerifyArtifact(ctx, ffprobePath, output, container); err != nil {
-				// The output belongs to a durable successful job. Keep the
-				// manifest and file when ffprobe is unavailable or transiently
-				// unable to inspect it, so a later restart can retry adoption.
-				return nil
+				return ctx.Err()
 			}
 		}
 		values = append(values, Artifact{Path: output, Name: entry.Name, Kind: manifest.Kind, Expires: expires})
@@ -686,8 +616,6 @@ func manifestDestinationID(manifestPath string, manifest artifactManifest, desti
 	return ""
 }
 
-// VerifyArtifact performs the minimal independent FFprobe validation available
-// during restart; full source-aware validation already happened pre-publication.
 func VerifyArtifact(ctx context.Context, ffprobePath, path string, containers ...string) error {
 	if len(containers) > 1 {
 		return ErrOutputUnavailable
@@ -708,8 +636,7 @@ func VerifyArtifact(ctx context.Context, ffprobePath, path string, containers ..
 		return ErrOutputUnavailable
 	}
 	defer func() {
-		// Best effort: the artifact was already published, so a post-validation
-		// close failure must not turn a valid artifact into a failed result.
+
 		_ = file.Close()
 	}()
 	fileInfo, err := file.Stat()
@@ -743,8 +670,6 @@ func (s *ArtifactStore) Put(job string, values []Artifact) {
 	s.values[job] = slices.Clone(values)
 }
 
-// Remove rolls back published artifacts after a durable job transition fails;
-// cleanup evidence remains registered when removal cannot complete.
 func (s *ArtifactStore) Remove(job string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -754,7 +679,7 @@ func (s *ArtifactStore) Remove(job string) error {
 			return fmt.Errorf("read artifact manifest before cleanup: %w", err)
 		}
 		var manifest artifactManifest
-		if err := json.Unmarshal(data, &manifest); err != nil || manifest.JobID != job || !validManifestEntries(manifest) {
+		if err := json.Unmarshal(data, &manifest); err != nil || manifest.JobID != job || !s.ownsManifest(manifest) || !validManifestEntries(manifest) {
 			return errors.New("artifact manifest is invalid")
 		}
 		if err := removeManifestOutputs(path, manifestEntries(manifest)); err != nil {
@@ -762,12 +687,6 @@ func (s *ArtifactStore) Remove(job string) error {
 		}
 		if err := removeArtifactPath(path); err != nil {
 			return fmt.Errorf("remove artifact manifest: %w", err)
-		}
-	} else {
-		for _, value := range s.values[job] {
-			if err := removeArtifactPath(value.Path); err != nil {
-				return fmt.Errorf("remove artifact %q: %w", value.Name, err)
-			}
 		}
 	}
 	delete(s.values, job)
@@ -786,7 +705,7 @@ func removeArtifactPath(path string) error {
 	if info.IsDir() {
 		return errors.New("artifact path is a directory")
 	}
-	// Lstat plus Remove never follows a replacement symlink.
+
 	return os.Remove(path)
 }
 func (s *ArtifactStore) Open(job string, position int, now time.Time) (io.ReadCloser, Artifact, error) {
@@ -800,38 +719,40 @@ func (s *ArtifactStore) Open(job string, position int, now time.Time) (io.ReadCl
 	if value.Kind != KindDownload || !value.Expires.After(now) {
 		return nil, Artifact{}, ErrOutputUnavailable
 	}
-	// Open first, then compare the descriptor identity with the current path.
-	// This avoids validating a pathname and reopening a potentially replaced file.
-	file, err := os.Open(value.Path)
+
+	file, err := openDownloadArtifact(value)
 	if err != nil {
-		return nil, Artifact{}, ErrOutputUnavailable
-	}
-	fdInfo, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, Artifact{}, ErrOutputUnavailable
-	}
-	resolved, err := filepath.EvalSymlinks(value.Path)
-	if err != nil {
-		_ = file.Close()
-		return nil, Artifact{}, ErrOutputUnavailable
-	}
-	base, err := filepath.EvalSymlinks(filepath.Dir(value.Path))
-	if err != nil {
-		_ = file.Close()
-		return nil, Artifact{}, ErrOutputUnavailable
-	}
-	rel, relErr := filepath.Rel(base, resolved)
-	pathInfo, pathErr := os.Stat(value.Path)
-	if relErr != nil || pathErr != nil || !os.SameFile(fdInfo, pathInfo) || filepath.Dir(resolved) != base || rel == ".." || len(rel) >= 2 && rel[:2] == ".."+string(filepath.Separator) {
-		_ = file.Close()
-		return nil, Artifact{}, ErrOutputUnavailable
+		return nil, Artifact{}, err
 	}
 	s.active[job]++
-	return &trackedFile{File: file, done: func() { s.mu.Lock(); s.active[job]--; s.mu.Unlock() }}, value, nil
+	done := sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.active[job]--
+		if s.active[job] == 0 {
+			delete(s.active, job)
+		}
+	})
+	return &trackedFile{File: file, done: done}, value, nil
 }
 
-// Cleanup skips active streams; in-process tracking intentionally does not cover another process.
+func openDownloadArtifact(value Artifact) (*os.File, error) {
+	pathInfo, err := os.Lstat(value.Path)
+	if err != nil || !pathInfo.Mode().IsRegular() {
+		return nil, ErrOutputUnavailable
+	}
+	file, err := os.Open(value.Path)
+	if err != nil {
+		return nil, ErrOutputUnavailable
+	}
+	fdInfo, err := file.Stat()
+	if err != nil || !os.SameFile(fdInfo, pathInfo) {
+		_ = file.Close()
+		return nil, ErrOutputUnavailable
+	}
+	return file, nil
+}
+
 func (s *ArtifactStore) Cleanup(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -846,7 +767,7 @@ func (s *ArtifactStore) Cleanup(now time.Time) {
 				continue
 			}
 			var manifest artifactManifest
-			if json.Unmarshal(data, &manifest) != nil || manifest.JobID != job || !validManifestEntries(manifest) {
+			if json.Unmarshal(data, &manifest) != nil || manifest.JobID != job || !s.ownsManifest(manifest) || !validManifestEntries(manifest) {
 				continue
 			}
 			owners = make(map[string]manifestOutput, len(manifest.OutputNames))
@@ -867,8 +788,6 @@ func (s *ArtifactStore) Cleanup(now time.Time) {
 				} else {
 					err = ErrOutputUnavailable
 				}
-			} else {
-				err = removeArtifactPath(v.Path)
 			}
 			if err != nil {
 				kept = append(kept, v)
@@ -891,4 +810,8 @@ type trackedFile struct {
 	done func()
 }
 
-func (f *trackedFile) Close() error { err := f.File.Close(); f.done(); return err }
+func (f *trackedFile) Close() error {
+	err := f.File.Close()
+	f.done()
+	return err
+}

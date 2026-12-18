@@ -16,26 +16,20 @@ const (
 
 type forwardedInfoKey struct{}
 
-// ForwardedInfo contains the validated request values selected at the proxy
-// boundary. PeerIP is always the transport peer; ClientIP may be forwarded.
 type ForwardedInfo struct {
 	ClientIP net.IP
 	PeerIP   net.IP
 	Host     string
 	Proto    string
-	// Trusted reports whether the transport peer matched configured proxies.
+
 	Trusted bool
 }
 
-// GetForwardedInfo returns the values attached by TrustedProxy. It returns the
-// zero value when called outside that middleware.
 func GetForwardedInfo(ctx context.Context) ForwardedInfo {
 	info, _ := ctx.Value(forwardedInfoKey{}).(ForwardedInfo)
 	return info
 }
 
-// TrustedProxy accepts forwarded values only from configured transport peers.
-// It always removes forwarding headers before passing a request downstream.
 func TrustedProxy(trustedCIDRs []string, next http.Handler) (http.Handler, error) {
 	trusted, err := parseTrustedCIDRs(trustedCIDRs)
 	if err != nil {
@@ -82,7 +76,7 @@ func takeForwardedHeaders(headers http.Header) forwardedHeaders {
 		case strings.EqualFold(key, "X-Forwarded-Proto"):
 			values.protoValues = append(values.protoValues, value...)
 		case strings.EqualFold(key, "X-Forwarded-User"):
-			// Strip legacy identity headers without exposing an application identity.
+
 		default:
 			continue
 		}
@@ -97,6 +91,9 @@ func parseTrustedCIDRs(values []string) ([]*net.IPNet, error) {
 		_, network, err := net.ParseCIDR(strings.TrimSpace(value))
 		if err != nil {
 			return nil, err
+		}
+		if prefix, _ := network.Mask.Size(); prefix == 0 {
+			return nil, errors.New("universal trusted-proxy CIDRs are not allowed")
 		}
 		trusted = append(trusted, network)
 	}

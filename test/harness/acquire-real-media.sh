@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Downloads the verified natural-media fixture without adding it to Git.
 set -euo pipefail
 
 url=${REAL_MEDIA_URL:-https://media.w3.org/2010/05/sintel/trailer.mp4}

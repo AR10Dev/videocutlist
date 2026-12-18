@@ -1,0 +1,10 @@
+# Only these pinned releases are newer than pnpm's minimum age.
+minimumReleaseAgeExclude:
+  - "@lucide/solid@1.91.0"
+  - "@effect/tsgo@0.77.1"
+  - "@effect/tsgo-*@0.77.1"
+overrides:
+  # Give Solid and Tailwind the same Vite core as vite-plus.
+  vite@*: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  # Match the runner bundled with vite-plus for @effect/vitest's peer.
+  vitest@*: 5.1.2

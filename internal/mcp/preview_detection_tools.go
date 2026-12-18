@@ -3,30 +3,32 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
+	detectiondomain "videocutlist/internal/detection"
 
+	librarymedia "videocutlist/internal/library/media"
+	previewdomain "videocutlist/internal/preview"
 	"videocutlist/internal/projects"
 	"videocutlist/internal/projects/model"
 )
 
 const maxPreviewBase64Bytes = 512 << 10
 
-// PreviewDetectionTools exposes bounded, scoped preview generation and detection.
 func PreviewDetectionTools(media MediaReader, preview interface {
-	Start(context.Context, projects.PreviewSpec) (projects.PreviewResult, error)
+	Start(context.Context, previewdomain.PreviewSpec) (previewdomain.PreviewResult, error)
 }, detection interface {
-	Create(context.Context, string, projects.DetectionRequest) (projects.DetectionJob, error)
+	Create(context.Context, string, detectiondomain.Request) (detectiondomain.Job, error)
 }, project projects.ProjectService) []Tool {
 	if media == nil || preview == nil || detection == nil || project == nil {
 		return nil
 	}
 	return []Tool{
-		{Name: "create_preview", Description: "Create a bounded MP4 preview for authorized media.", Permission: PermissionPreviewsCreate, InputSchema: previewSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "create_preview", Description: "Create a bounded MP4 preview for authorized media.", Permission: PermissionPreviewsCreate, InputSchema: previewSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			item, err := previewMedia(ctx, media, raw)
 			return Resource{MediaID: item.ID, RootID: item.RootID}, err
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			args, err := previewArguments(raw)
 			if err != nil {
 				return ToolResult{}, err
@@ -35,7 +37,7 @@ func PreviewDetectionTools(media MediaReader, preview interface {
 			if err != nil {
 				return ToolResult{}, err
 			}
-			spec, err := projects.NormalizePreview(item.ID, item.DurationMS, args.CenterMS, args.Mute, model.WindowConfig{BeforeMS: args.BeforeMS, AfterMS: args.AfterMS, MaxMS: 15_000, GridMS: 500})
+			spec, err := previewdomain.NormalizePreview(item.ID, item.DurationMS, args.CenterMS, args.Mute, previewdomain.WindowConfig{BeforeMS: args.BeforeMS, AfterMS: args.AfterMS, MaxMS: 15_000, GridMS: 500})
 			if err != nil {
 				return ToolResult{}, ErrInvalidInput
 			}
@@ -50,7 +52,7 @@ func PreviewDetectionTools(media MediaReader, preview interface {
 			}
 			return toolData("Preview created.", map[string]any{"mimeType": "video/mp4", "data": base64.StdEncoding.EncodeToString(data), "startMs": result.StartMS, "durationMs": result.DurationMS, "offsetMs": result.OffsetMS}), nil
 		}},
-		{Name: "start_detection", Description: "Start authorized pause, black-frame, or scene-change detection and return candidates only.", Permission: PermissionDetectionRun, InputSchema: detectionSchema(), Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+		{Name: "start_detection", Description: "Start authorized pause, black-frame, or scene-change detection and return candidates only.", Permission: PermissionDetectionRun, InputSchema: detectionSchema(), Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 			args, err := detectionArguments(raw)
 			if err != nil {
 				return Resource{}, err
@@ -65,16 +67,26 @@ func PreviewDetectionTools(media MediaReader, preview interface {
 			}
 			resource.MediaID, resource.RootID = item.ID, item.RootID
 			return resource, nil
-		}, Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+		}, Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 			args, err := detectionArguments(raw)
 			if err != nil {
 				return ToolResult{}, err
 			}
 			owned, err := project.Get(ctx.Request.Context(), args.ProjectID)
-			if err != nil || owned.Revision != args.ProjectRevision || !projectContainsMedia(owned, args.ProjectItemID, args.MediaID) {
+			if err != nil || (args.CommandKey == "" && owned.Revision != args.ProjectRevision) || !projectContainsMedia(owned, args.ProjectItemID, args.MediaID) {
 				return ToolResult{}, errors.New("stale project")
 			}
-			job, err := detection.Create(ctx.Request.Context(), args.ProjectID, projects.DetectionRequest{MediaID: args.MediaID, ProjectItemID: args.ProjectItemID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold, CredentialID: ctx.Credential.ID})
+			request := detectiondomain.Request{MediaID: args.MediaID, ProjectItemID: args.ProjectItemID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold, CredentialID: ctx.Credential.ID}
+			var job detectiondomain.Job
+			if args.CommandKey == "" {
+				job, err = detection.Create(ctx.Request.Context(), args.ProjectID, request)
+			} else if submitter, ok := detection.(interface {
+				SubmitMCP(context.Context, string, string, string, detectiondomain.Request) (detectiondomain.Job, error)
+			}); ok {
+				job, err = submitter.SubmitMCP(ctx.Request.Context(), ctx.Credential.ID, args.ProjectID, args.CommandKey, request)
+			} else {
+				return ToolResult{}, errors.New("mcp detection command service is required")
+			}
 			if err != nil {
 				return ToolResult{}, err
 			}
@@ -91,8 +103,8 @@ type previewArgs struct {
 	Mute     bool   `json:"mute"`
 }
 
-func previewArguments(raw json.RawMessage) (previewArgs, error) {
-	// Pointers distinguish omitted/null required fields from explicit 0/false.
+func previewArguments(raw jsontext.Value) (previewArgs, error) {
+
 	var input struct {
 		MediaID  string `json:"mediaId"`
 		CenterMS *int64 `json:"centerMs"`
@@ -110,10 +122,10 @@ func previewArguments(raw json.RawMessage) (previewArgs, error) {
 	return args, nil
 }
 
-func previewMedia(ctx Context, media MediaReader, raw json.RawMessage) (projects.Media, error) {
+func previewMedia(ctx Context, media MediaReader, raw jsontext.Value) (librarymedia.Media, error) {
 	args, err := previewArguments(raw)
 	if err != nil {
-		return projects.Media{}, err
+		return librarymedia.Media{}, err
 	}
 	return media.Get(ctx.Request.Context(), args.MediaID)
 }
@@ -127,11 +139,12 @@ type detectionArgs struct {
 	NoiseDB         float64             `json:"noiseDb"`
 	MinDurationMS   int64               `json:"minDurationMs"`
 	SceneThreshold  float64             `json:"sceneThreshold"`
+	CommandKey      string              `json:"commandKey"`
 }
 
-func detectionArguments(raw json.RawMessage) (detectionArgs, error) {
+func detectionArguments(raw jsontext.Value) (detectionArgs, error) {
 	var args detectionArgs
-	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || !validSafeIdentifier(args.ProjectItemID) || args.MediaID == "" || !validMediaCursor(args.MediaID) || args.ProjectRevision < 1 || projects.ValidateDetectionRequest(projects.DetectionRequest{MediaID: args.MediaID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold}) != nil {
+	if err := decodeToolArguments(raw, &args); err != nil || args.ProjectID == "" || !validProjectID(args.ProjectID) || !validSafeIdentifier(args.ProjectItemID) || args.MediaID == "" || !validMediaCursor(args.MediaID) || args.ProjectRevision < 1 || !validOptionalCommandKey(args.CommandKey) || detectiondomain.ValidateRequest(detectiondomain.Request{MediaID: args.MediaID, ProjectRevision: args.ProjectRevision, Kind: args.Kind, NoiseDB: args.NoiseDB, MinDurationMS: args.MinDurationMS, SceneThreshold: args.SceneThreshold}) != nil {
 		return detectionArgs{}, ErrInvalidInput
 	}
 	return args, nil
@@ -151,5 +164,5 @@ func previewSchema() map[string]any {
 }
 
 func detectionSchema() map[string]any {
-	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"projectId", "projectItemId", "mediaId", "projectRevision", "kind"}, "properties": map[string]any{"projectId": map[string]any{"type": "string"}, "projectItemId": map[string]any{"type": "string"}, "mediaId": map[string]any{"type": "string"}, "projectRevision": map[string]any{"type": "integer", "minimum": 1}, "kind": map[string]any{"type": "string", "enum": []string{"silence", "black", "scene"}}, "noiseDb": map[string]any{"type": "number", "minimum": -100, "maximum": 0}, "minDurationMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 86400000}, "sceneThreshold": map[string]any{"type": "number", "minimum": 0, "maximum": 1}}}
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"projectId", "projectItemId", "mediaId", "projectRevision", "kind"}, "properties": map[string]any{"projectId": map[string]any{"type": "string"}, "projectItemId": map[string]any{"type": "string"}, "mediaId": map[string]any{"type": "string"}, "projectRevision": map[string]any{"type": "integer", "minimum": 1}, "kind": map[string]any{"type": "string", "enum": []string{"silence", "black", "scene"}}, "noiseDb": map[string]any{"type": "number", "minimum": -100, "maximum": 0}, "minDurationMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 86400000}, "sceneThreshold": map[string]any{"type": "number", "minimum": 0, "maximum": 1}, "commandKey": map[string]any{"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_-]{1,128}$"}}}
 }

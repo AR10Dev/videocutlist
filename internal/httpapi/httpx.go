@@ -1,31 +1,28 @@
-// Package httpx contains bounded HTTP boundary helpers.
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"log"
 	"net/http"
+
+	"videocutlist/internal/httpapi/transport"
 )
 
 const MaxJSONBody = 1 << 20
 
-// httpx keeps the handler call sites compact while all boundary helpers remain
-// in this package (there is no cross-layer helper package).
 var httpx boundary
 
 type boundary struct{}
 
-// closeResponseBody records cleanup failures after an HTTP response has been
-// committed; changing the response at that point would produce a misleading status.
 func closeResponseBody(logger *log.Logger, resource string, closer io.Closer) {
 	if err := closer.Close(); err != nil && logger != nil {
-		logger.Printf(`{"error_category":"response_cleanup","resource":%q}`, resource)
+		data, _ := json.Marshal(map[string]string{"error_category": "response_cleanup", "resource": resource})
+		logger.Print(string(data))
 	}
 }
 
@@ -37,8 +34,6 @@ func (boundary) ReadJSON(r *http.Request, destination any) error        { return
 
 type requestIDKey struct{}
 
-// RequestIDFromContext returns the server-generated correlation ID, never a
-// client-supplied identifier or credential.
 func RequestIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey{}).(string)
 	return id
@@ -53,19 +48,27 @@ func RequestID() string {
 }
 
 func WriteJSON(writer http.ResponseWriter, status int, value any) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		Error(writer, http.StatusInternalServerError, "response_encoding_failed", "Response could not be encoded.", "")
+		return
+	}
 	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writer.WriteHeader(status)
-	_ = json.NewEncoder(writer).Encode(value)
+	_, _ = writer.Write(append(data, '\n'))
 }
 
 func Error(writer http.ResponseWriter, status int, code, message, requestID string) {
 	if observed, ok := writer.(*statusWriter); ok {
 		observed.errorCode = code
 	}
-	WriteJSON(writer, status, map[string]any{"error": map[string]string{"code": code, "message": message, "requestId": requestID}})
+	response := transport.Error{}
+	response.Error.Code = code
+	response.Error.Message = message
+	response.Error.RequestId = requestID
+	WriteJSON(writer, status, response)
 }
 
-// ReadJSON rejects oversized, malformed, and trailing JSON values.
 func ReadJSON(request *http.Request, destination any) (err error) {
 	defer func() {
 		if closeErr := request.Body.Close(); closeErr != nil {
@@ -82,13 +85,5 @@ func ReadJSON(request *http.Request, destination any) (err error) {
 	if len(data) > MaxJSONBody {
 		return errors.New("request body exceeds limit")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(destination); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("request body must contain one JSON value")
-	}
-	return nil
+	return json.Unmarshal(data, destination, json.RejectUnknownMembers(true))
 }

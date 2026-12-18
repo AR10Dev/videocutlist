@@ -4,19 +4,58 @@ package realmedia
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+func assertRealStreamSnapshot(t *testing.T, response *http.Response, resourceField, resourceID string) {
+	t.Helper()
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" || response.Header.Get("X-Request-ID") == "" {
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatalf("read error response body: %v", err)
+		}
+		t.Fatalf("SSE response status=%d content-type=%q request-id=%q body=%s", response.StatusCode, response.Header.Get("Content-Type"), response.Header.Get("X-Request-ID"), body)
+	}
+	reader := bufio.NewReader(response.Body)
+	var event, data string
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read initial SSE frame: %v", err)
+		}
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if line == "" {
+			break
+		}
+		if value, ok := strings.CutPrefix(line, "event: "); ok {
+			event = value
+		}
+		if value, ok := strings.CutPrefix(line, "data: "); ok {
+			data = value
+		}
+	}
+	var snapshot map[string]jsontext.Value
+	if event != "snapshot" || json.Unmarshal([]byte(data), &snapshot) != nil {
+		t.Fatalf("invalid initial SSE snapshot event=%q data=%q", event, data)
+	}
+	var actual string
+	if err := json.Unmarshal(snapshot[resourceField], &actual); err != nil || actual != resourceID {
+		t.Fatalf("SSE snapshot %s=%q, want %q (decode error %v)", resourceField, actual, resourceID, err)
+	}
+}
 
 func assertNoTemporaryArtifacts(t *testing.T, root string) {
 	t.Helper()
@@ -58,7 +97,7 @@ func isTemporaryArtifact(info os.FileInfo) bool {
 	}
 	name := info.Name()
 	if name == ".videocutlist-batches.lock" {
-		// The shared flock inode persists so all publishers lock the same file.
+
 		return false
 	}
 	return strings.HasSuffix(name, ".partial") ||
@@ -66,342 +105,440 @@ func isTemporaryArtifact(info os.FileInfo) bool {
 			!(strings.HasPrefix(name, ".videocutlist-export-") && strings.HasSuffix(name, ".json"))
 }
 
-func TestProductionExportsJobsAndOutputs(t *testing.T) {
+func submitExport(t *testing.T, p *process, projectID, itemID string, project map[string]any) (batchID, jobID string) {
+	t.Helper()
+	var saved realProject
+	p.json(t, http.MethodPut, "/api/v2/projects/"+projectID, project, http.StatusOK, &saved)
+	response := p.requestCommand(t, http.MethodPost, "/api/v2/projects/"+projectID+"/exports", map[string]any{"itemIds": []string{itemID}, "projectRevision": saved.Revision})
+	var submitted struct {
+		BatchID string `json:"batchId"`
+		Jobs    []struct {
+			ID string `json:"id"`
+		} `json:"jobs"`
+	}
+	decodeErr := json.UnmarshalRead(response.Body, &submitted)
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusAccepted || decodeErr != nil || len(submitted.Jobs) != 1 || submitted.BatchID == "" {
+		t.Fatalf("submit export: HTTP %d, %v", response.StatusCode, decodeErr)
+	}
+	return submitted.BatchID, submitted.Jobs[0].ID
+}
+
+func TestProductionPreciseMergePreservesOrderAndTracks(t *testing.T) {
+	root := t.TempDir()
+	mediaDir := filepath.Join(root, "media")
+	if err := os.Mkdir(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(mediaDir, "dual.mp4")
+	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", filepath.Join(repositoryRoot(t), fixturePath),
+		"-map", "0:v", "-map", "0:a", "-map", "0:a", "-c", "copy", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=spa", source)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("prepare dual audio: %v: %s", err, out)
+	}
+	p := startProcess(t, root)
+	var media realMediaPage
+	getJSON(t, p, "/api/v2/media", &media)
+	var mediaID string
+	for _, item := range media.Items {
+		if item.Name == "dual.mp4" {
+			mediaID = item.ID
+		}
+	}
+	// Start on video frames but between audio packets.
+	starts := []int{24125, 8125, 37125}
+	var cuts []map[string]int
+	for _, start := range starts {
+		cuts = append(cuts, map[string]int{"startMs": start, "endMs": start + 1000})
+	}
+	itemID := "i_abcdefghijklmnopqrstuvwx"
+	_, jobID := submitExport(t, p, "p_dual_audio_merge", itemID, map[string]any{
+		"revision": 0, "schemaVersion": 2, "name": "reordered",
+		"items": []any{map[string]any{
+			"id": itemID, "mediaId": mediaID, "segments": cuts,
+			"exportOptions": map[string]any{"mode": "merge", "selection": "segments", "cutStrategy": "precise_reencode", "container": "mkv", "destinationId": "download"},
+		}},
+	})
+	var job struct {
+		State  string `json:"state"`
+		Result struct {
+			OutputName string `json:"outputName"`
+		} `json:"result"`
+	}
+	waitFor(t, 30*time.Second, func() bool {
+		getJSON(t, p, "/api/v2/jobs/"+jobID, &job)
+		if job.State == "failed" || job.State == "cancelled" {
+			t.Fatalf("dual audio merge ended unexpectedly: %s", job.State)
+		}
+		return job.State == "succeeded"
+	})
+	output := filepath.Join(root, "exports", job.Result.OutputName)
+	assertMergedContent(t, source, output, starts)
+}
+
+func assertMergedContent(t *testing.T, source, output string, starts []int) {
+	t.Helper()
+	// Sample one luminance byte per displayed frame, including any padding between cuts.
+	frames := func(path string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", path, "-vf", "fps=24,scale=1:1,format=gray", "-f", "rawvideo", "-")
+		data, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("decode frames: %v", err)
+		}
+		return data
+	}
+	got, original := frames(output), frames(source)
+	if len(got) != len(starts)*24 {
+		t.Fatalf("merged duration: got %d frames at 24 fps, want %d", len(got), len(starts)*24)
+	}
+	for i, value := range got {
+		want := original[starts[i/24]*24/1000+i%24]
+		if delta := int(value) - int(want); delta < -5 || delta > 5 {
+			t.Fatalf("merged frame %d: luminance %d, want ~%d", i, value, want)
+		}
+	}
+	for _, language := range []string{"eng", "spa"} {
+		pcm, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", output, "-map", "0:a:m:language:"+language, "-ac", "1", "-ar", "8000", "-f", "s16le", "-").Output()
+		// Allow up to one frame of AAC padding at each end.
+		if want := len(starts) * 8000 * 2; err != nil || len(pcm) < want-1000 || len(pcm) > want+1000 {
+			t.Fatalf("unexpected duration for %s audio, got %d bytes: %v", language, len(pcm), err)
+		}
+	}
+}
+
+func TestProductionExportsPreserveSource(t *testing.T) {
 	root := t.TempDir()
 	p := startProcess(t, root)
-
-	var media struct {
-		Items []struct {
-			ID         string `json:"id"`
-			DurationMS int64  `json:"durationMs"`
-		} `json:"items"`
-	}
-	waitFor(t, startupWait, func() bool {
-		resp := p.request(t, "GET", "/api/v1/media")
-		defer resp.Body.Close()
-		return resp.StatusCode == 200 && json.NewDecoder(resp.Body).Decode(&media) == nil && len(media.Items) > 0
-	})
-	item := media.Items[0]
-	if item.DurationMS < 2_000 {
-		t.Fatalf("fixture duration = %dms", item.DurationMS)
+	var media realMediaPage
+	getJSON(t, p, "/api/v2/media", &media)
+	if len(media.Items) != 1 {
+		t.Fatalf("media items=%d", len(media.Items))
 	}
 	sourcePath := filepath.Join(root, "media", "sintel-trailer.mp4")
-	sourceBefore, err := os.ReadFile(sourcePath)
+	before, err := os.ReadFile(sourcePath)
 	if err != nil {
-		t.Fatalf("read source before export: %v", err)
+		t.Fatal(err)
 	}
-	sourceBeforeInfo, err := os.Stat(sourcePath)
+	beforeInfo, err := os.Stat(sourcePath)
 	if err != nil {
-		t.Fatalf("stat source before export: %v", err)
+		t.Fatal(err)
 	}
-	sourceDigest := sha256.Sum256(sourceBefore)
 	projectID := "p_real_media_exports"
-	projectItem := map[string]any{"id": "i_abcdefghijklmnopqrstuvwx", "mediaId": item.ID, "segments": []any{
-		map[string]any{"startMs": 0, "endMs": 2000, "label": "opening"},
-		map[string]any{"startMs": 3000, "endMs": 5000, "label": "second"},
-	}}
-	project := map[string]any{"revision": 0, "schemaVersion": 2, "name": "real-media exports", "items": []any{projectItem}}
-	resp := p.requestBody(t, "PUT", "/api/v1/projects/"+projectID, project)
-	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		t.Fatalf("create project status=%d body=%s", resp.StatusCode, body)
+	itemID := "i_abcdefghijklmnopqrstuvwx"
+	project := map[string]any{
+		"revision": 0, "schemaVersion": 2, "name": "source preservation",
+		"items": []any{map[string]any{
+			"id": itemID, "mediaId": media.Items[0].ID,
+			"segments": []any{map[string]any{"startMs": 1000, "endMs": 3000}},
+			"exportOptions": map[string]any{
+				"mode": "merge", "selection": "segments", "cutStrategy": "stream_copy_preferred",
+				"container": "mkv", "destinationId": "download", "filenameTemplate": "café-日本語.{ext}",
+			},
+		}},
 	}
-	resp.Body.Close()
-	var reloaded struct {
-		Revision int64 `json:"revision"`
-		Items    []struct {
-			ID       string `json:"id"`
-			MediaID  string `json:"mediaId"`
-			Segments []struct {
-				StartMS int64  `json:"startMs"`
-				EndMS   int64  `json:"endMs"`
-				Label   string `json:"label"`
-			} `json:"segments"`
-		} `json:"items"`
+	batchID, jobID := submitExport(t, p, projectID, itemID, project)
+	assertRealStreamSnapshot(t, p.request(t, http.MethodGet, "/api/v2/jobs/"+jobID+"/events"), "id", jobID)
+	assertRealStreamSnapshot(t, p.request(t, http.MethodGet, "/api/v2/batches/"+batchID+"/events"), "batchId", batchID)
+	var job struct {
+		State  string `json:"state"`
+		Result struct {
+			OutputName string `json:"outputName"`
+		} `json:"result"`
+		WarningDetails []struct {
+			Code string `json:"code"`
+		} `json:"warningDetails"`
 	}
-	getJSON(t, p, "/api/v1/projects/"+projectID, &reloaded)
-	if reloaded.Revision != 1 || len(reloaded.Items) != 1 || reloaded.Items[0].MediaID != item.ID || len(reloaded.Items[0].Segments) != 2 || reloaded.Items[0].Segments[0].StartMS != 0 || reloaded.Items[0].Segments[1].Label != "second" {
-		t.Fatalf("reloaded project = %#v", reloaded)
+	waitFor(t, 30*time.Second, func() bool {
+		getJSON(t, p, "/api/v2/jobs/"+jobID, &job)
+		if job.State == "failed" || job.State == "cancelled" {
+			t.Fatalf("export ended unexpectedly: %s", job.State)
+		}
+		return job.State == "succeeded"
+	})
+	if len(job.WarningDetails) != 1 || job.WarningDetails[0].Code != "stream_copy_cut_may_not_be_frame_exact" {
+		t.Fatalf("stream-copy warning missing: %+v", job.WarningDetails)
 	}
-	revision := int64(1)
-
-	export := func(payload map[string]any) []string {
-		preflight := p.requestBody(t, "POST", "/api/v1/projects/"+projectID+"/exports/preflight", payload)
-		if preflight.StatusCode != 200 {
-			body, _ := io.ReadAll(preflight.Body)
-			preflight.Body.Close()
-			t.Fatalf("preflight status=%d body=%s", preflight.StatusCode, body)
-		}
-		var checked struct {
-			Allowed   bool  `json:"allowed"`
-			Selection []int `json:"selection"`
-			Findings  []struct {
-				Code     string `json:"code"`
-				Severity string `json:"severity"`
-			} `json:"findings"`
-		}
-		if json.NewDecoder(preflight.Body).Decode(&checked) != nil || !checked.Allowed || len(checked.Selection) != 2 || checked.Selection[0] != 0 || checked.Selection[1] != 1 {
-			preflight.Body.Close()
-			t.Fatalf("preflight selection=%v allowed=%v", checked.Selection, checked.Allowed)
-		}
-		preflight.Body.Close()
-		response := p.requestBody(t, "POST", "/api/v1/projects/"+projectID+"/exports", map[string]any{"itemIds": payload["itemIds"]})
-		var submitted struct {
-			BatchID string `json:"batchId"`
-			Jobs    []struct {
-				ID string `json:"id"`
-			} `json:"jobs"`
-		}
-		if response.StatusCode != 202 || json.NewDecoder(response.Body).Decode(&submitted) != nil || submitted.BatchID == "" || len(submitted.Jobs) == 0 {
-			body, _ := io.ReadAll(response.Body)
-			response.Body.Close()
-			t.Fatalf("export status=%d body=%s", response.StatusCode, body)
-		}
-		response.Body.Close()
-		listing := p.request(t, "GET", "/api/v1/batches?limit=100")
-		var batches struct {
-			Items []struct {
-				ID       string  `json:"batchId"`
-				State    string  `json:"state"`
-				Progress float64 `json:"progress"`
-			} `json:"items"`
-		}
-		if json.NewDecoder(listing.Body).Decode(&batches) != nil {
-			listing.Body.Close()
-			t.Fatal("cannot decode batch listing")
-		}
-		listing.Body.Close()
-		found := false
-		for _, batch := range batches.Items {
-			found = found || batch.ID == submitted.BatchID
-		}
-		if !found {
-			t.Fatalf("submitted batch %s missing from paginated listing", submitted.BatchID)
-		}
-		return []string{submitted.BatchID, submitted.Jobs[0].ID}
+	if !strings.HasPrefix(job.Result.OutputName, "café-日本語") {
+		t.Fatalf("Unicode job output name lost: %q", job.Result.OutputName)
 	}
-	base := func(mode, selection, strategy string) map[string]any {
-		return map[string]any{"mode": mode, "selection": selection, "cutStrategy": strategy, "container": "mkv", "itemIds": []string{"i_abcdefghijklmnopqrstuvwx"}}
+	output := p.request(t, http.MethodGet, "/media/v2/jobs/"+jobID+"/outputs/0")
+	data, err := io.ReadAll(output.Body)
+	output.Body.Close()
+	if output.StatusCode != http.StatusOK || err != nil || len(data) == 0 {
+		t.Fatalf("output status=%d bytes=%d err=%v", output.StatusCode, len(data), err)
 	}
-	for _, tc := range []struct {
-		mode, selection, strategy string
-		expectSuccess             bool
-	}{
-		{"merge", "segments", "stream_copy_preferred", true},
-		{"merge", "segments", "precise_reencode", true},
-		{"separate", "gaps", "stream_copy_preferred", true},
-		{"merge", "segments", "hybrid_smart_cut", false},
-	} {
-		projectItem["exportOptions"] = map[string]any{"mode": tc.mode, "selection": tc.selection, "cutStrategy": tc.strategy, "container": "mkv", "destinationId": "download", "streamIndexes": []int{0, 1}}
-		project["revision"] = revision
-		update := p.requestBody(t, "PUT", "/api/v1/projects/"+projectID, project)
-		var saved struct {
-			Revision int64 `json:"revision"`
-		}
-		if update.StatusCode != 200 || json.NewDecoder(update.Body).Decode(&saved) != nil {
-			update.Body.Close()
-			t.Fatalf("update project for %s failed: %d", tc.strategy, update.StatusCode)
-		}
-		update.Body.Close()
-		revision = saved.Revision
-		ids := export(base(tc.mode, tc.selection, tc.strategy))
-		batchID, jobID := ids[0], ids[1]
-		suiteSummary.Add("project_id=%s batch_id=%s job_id=%s", projectID, batchID, jobID)
-		var final map[string]any
-		var terminal map[string]any
-		last := -1.0
-		waitFor(t, 90*time.Second, func() bool {
-			batch := p.request(t, "GET", "/api/v1/batches/"+batchID)
-			defer batch.Body.Close()
-			var value struct {
-				State    string           `json:"state"`
-				Progress float64          `json:"progress"`
-				Jobs     []map[string]any `json:"jobs"`
-			}
-			if json.NewDecoder(batch.Body).Decode(&value) != nil {
-				return false
-			}
-			if value.Progress < last {
-				t.Fatalf("batch progress regressed from %v to %v", last, value.Progress)
-			}
-			last = value.Progress
-			job := p.request(t, "GET", "/api/v1/jobs/"+jobID)
-			var current map[string]any
-			if json.NewDecoder(job.Body).Decode(&current) != nil {
-				job.Body.Close()
-				return false
-			}
-			job.Body.Close()
-			state, _ := current["state"].(string)
-			if state == "succeeded" || state == "failed" || state == "cancelled" {
-				terminal = current
-				final = map[string]any{"state": state, "jobs": value.Jobs}
-				return true
-			}
-			return false
-		})
-		if !tc.expectSuccess {
-			if final["state"] != "failed" {
-				t.Fatalf("hybrid batch state=%v", final["state"])
-			}
-			retry := p.request(t, "POST", "/api/v1/jobs/"+jobID+"/retry")
-			if retry.StatusCode != http.StatusAccepted {
-				retry.Body.Close()
-				t.Fatalf("hybrid retry status=%d", retry.StatusCode)
-			}
-			retry.Body.Close()
-			continue
-		}
-		if final["state"] != "succeeded" {
-			t.Fatalf("batch %s terminal state = %v jobs=%v detail=%v\n%s", batchID, final["state"], final["jobs"], terminal, boundedLog(p.log.Snapshot()))
-		}
-		job := p.request(t, "GET", "/api/v1/jobs/"+jobID)
-		var detail struct {
-			State  string `json:"state"`
-			Result *struct {
-				OutputCount int      `json:"outputCount"`
-				OutputName  string   `json:"outputName"`
-				OutputNames []string `json:"outputNames"`
-			} `json:"result"`
-			Warnings       []string `json:"warnings"`
-			WarningDetails []struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"warningDetails"`
-		}
-		if json.NewDecoder(job.Body).Decode(&detail) != nil || detail.State != "succeeded" || detail.Result == nil {
-			t.Fatalf("job %s is not successful", jobID)
-		}
-		job.Body.Close()
-		if tc.strategy == "stream_copy_preferred" {
-			if len(detail.WarningDetails) != 1 || detail.WarningDetails[0].Code != "stream_copy_cut_may_not_be_frame_exact" || !strings.Contains(detail.WarningDetails[0].Message, "non-keyframe") {
-				t.Fatalf("stream-copy warnings = %#v (%#v)", detail.WarningDetails, detail.Warnings)
-			}
-		}
-		positions := 1
-		if tc.strategy == "stream_copy_preferred" && tc.mode == "merge" {
-			archiveResponse := p.request(t, "GET", "/api/v1/batches/"+batchID+"/download")
-			archiveData, readErr := io.ReadAll(archiveResponse.Body)
-			archiveResponse.Body.Close()
-			if archiveResponse.StatusCode != http.StatusOK || archiveResponse.Header.Get("Content-Type") != "application/zip" || readErr != nil || len(archiveData) == 0 {
-				t.Fatalf("batch download status=%d content-type=%q bytes=%d err=%v", archiveResponse.StatusCode, archiveResponse.Header.Get("Content-Type"), len(archiveData), readErr)
-			}
-			archive, archiveErr := zip.NewReader(bytes.NewReader(archiveData), int64(len(archiveData)))
-			if archiveErr != nil || len(archive.File) != 1 || archive.File[0].Name == "" || strings.ContainsAny(archive.File[0].Name, `/\\`) {
-				t.Fatalf("batch download archive: err=%v files=%#v", archiveErr, archive.File)
-			}
-			entry, entryErr := archive.File[0].Open()
-			if entryErr != nil {
-				t.Fatalf("open batch download entry: %v", entryErr)
-			}
-			entryBytes, entryReadErr := io.ReadAll(entry)
-			entry.Close()
-			if entryReadErr != nil || len(entryBytes) == 0 {
-				t.Fatalf("batch download entry bytes=%d err=%v", len(entryBytes), entryReadErr)
-			}
-		}
-		if tc.mode == "separate" {
-			positions = 2
-		}
-		for position := 0; position < positions; position++ {
-			output := p.request(t, "GET", "/api/v1/jobs/"+jobID+"/outputs/"+strconv.Itoa(position))
-			if output.StatusCode != 200 {
-				output.Body.Close()
-				t.Fatalf("download output status=%d", output.StatusCode)
-			}
-			path := filepath.Join(root, "probe-"+jobID+"-"+strconv.Itoa(position))
-			file, err := os.Create(path)
-			if err != nil {
-				output.Body.Close()
-				t.Fatal(err)
-			}
-			outputBytes, err := io.Copy(file, output.Body)
-			output.Body.Close()
-			if closeErr := file.Close(); err != nil || closeErr != nil {
-				t.Fatalf("save output: %v", err)
-			}
-			probe := exec.Command("ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path)
-			var parsed struct {
-				Format struct {
-					Duration string `json:"duration"`
-				} `json:"format"`
-				Streams []struct {
-					Type string `json:"codec_type"`
-				} `json:"streams"`
-			}
-			data, err := probe.Output()
-			var parseErr error
-			if err == nil {
-				parseErr = json.Unmarshal(data, &parsed)
-			}
-			seconds, durationErr := strconv.ParseFloat(parsed.Format.Duration, 64)
-			if err != nil || parseErr != nil || durationErr != nil || seconds <= 0 {
-				t.Fatalf("ffprobe output: %v", err)
-			}
-			hasVideo, hasAudio := false, false
-			for _, stream := range parsed.Streams {
-				hasVideo = hasVideo || stream.Type == "video"
-				hasAudio = hasAudio || stream.Type == "audio"
-			}
-			if !hasVideo || !hasAudio {
-				t.Fatalf("ffprobe streams: %#v", parsed.Streams)
-			}
-			outputName := detail.Result.OutputName
-			if len(detail.Result.OutputNames) > position {
-				outputName = detail.Result.OutputNames[position]
-			}
-			if outputName == "" {
-				t.Fatalf("missing output name for position %d", position)
-			}
-			suiteSummary.Add("output filename=%s size=%d duration=%.3fs streams=video,audio", outputName, outputBytes, seconds)
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-		}
-		terminalDelete := p.request(t, "DELETE", "/api/v1/jobs/"+jobID)
-		if terminalDelete.StatusCode != http.StatusNoContent {
-			terminalDelete.Body.Close()
-			t.Fatalf("terminal cancellation status=%d", terminalDelete.StatusCode)
-		}
-		terminalDelete.Body.Close()
-		retry := p.request(t, "POST", "/api/v1/jobs/"+jobID+"/retry")
-		if retry.StatusCode != http.StatusConflict {
-			retry.Body.Close()
-			t.Fatalf("successful retry status=%d", retry.StatusCode)
-		}
-		retry.Body.Close()
-		invalidPosition := p.request(t, "GET", "/api/v1/jobs/"+jobID+"/outputs/99")
-		if invalidPosition.StatusCode != http.StatusNotFound {
-			invalidPosition.Body.Close()
-			t.Fatalf("invalid output position status=%d", invalidPosition.StatusCode)
-		}
-		invalidPosition.Body.Close()
+	if !strings.Contains(output.Header.Get("Content-Disposition"), "café-日本語") {
+		t.Fatalf("Unicode export filename lost: %q", output.Header.Get("Content-Disposition"))
 	}
-	sourceAfter, err := os.ReadFile(sourcePath)
+	probeBytes(t, data, ".mkv")
+	after, err := os.ReadFile(sourcePath)
 	if err != nil {
-		t.Fatalf("read source after export: %v", err)
+		t.Fatal(err)
 	}
-	sourceAfterInfo, err := os.Stat(sourcePath)
+	afterInfo, err := os.Stat(sourcePath)
 	if err != nil {
-		t.Fatalf("stat source after export: %v", err)
+		t.Fatal(err)
 	}
-	if sha256.Sum256(sourceAfter) != sourceDigest || sourceAfterInfo.Size() != sourceBeforeInfo.Size() || !sourceAfterInfo.ModTime().Equal(sourceBeforeInfo.ModTime()) {
-		t.Fatal("real-media export changed the source file")
+	if sha256.Sum256(after) != sha256.Sum256(before) || afterInfo.Size() != beforeInfo.Size() || !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatal("export changed the source file")
+	}
+	downloadPath := "/media/v2/batches/" + batchID + "/download"
+	archive := fetchBatchZip(t, p, downloadPath)
+	parsed, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil || len(parsed.File) != 1 || parsed.File[0].Name != job.Result.OutputName {
+		t.Fatalf("batch ZIP did not preserve the Unicode filename: %v", err)
+	}
+	archivePath := filepath.Join(root, "exports", "videocutlist-clips-"+batchID+".zip")
+	archiveInfo, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
 	}
 	assertNoTemporaryArtifacts(t, root)
-	suiteSummary.Add("exports=validated output_names_safe sizes_positive durations_plausible streams=video,audio positions_and_count source_unchanged temp_free")
+	p.stop()
+	p = startProcess(t, root)
+	restartedInfo, err := os.Stat(archivePath)
+	if err != nil || !os.SameFile(archiveInfo, restartedInfo) {
+		t.Fatalf("restart discarded the previously published Unicode ZIP: %v", err)
+	}
+	if restarted := fetchBatchZip(t, p, downloadPath); !bytes.Equal(archive, restarted) {
+		t.Fatal("restarted server did not return the retained batch ZIP")
+	}
+	suiteSummary.Add("export job_id=%s source_unchanged temp_free unicode_zip_retained", jobID)
+}
 
-	invalid := p.request(t, "GET", "/api/v1/jobs/j_invalid-output/outputs/99")
-	if invalid.StatusCode != 404 {
-		invalid.Body.Close()
-		t.Fatalf("invalid output status=%d", invalid.StatusCode)
+func fetchBatchZip(t *testing.T, p *process, path string) []byte {
+	t.Helper()
+	response := p.request(t, http.MethodGet, path)
+	defer response.Body.Close()
+	archive, err := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK || err != nil || len(archive) == 0 {
+		t.Fatalf("batch ZIP status=%d bytes=%d err=%v", response.StatusCode, len(archive), err)
 	}
-	invalid.Body.Close()
-	cancel := p.request(t, "DELETE", "/api/v1/jobs/"+"j_invalid-output")
-	if cancel.StatusCode != 404 {
-		cancel.Body.Close()
-		t.Fatalf("unknown cancellation status=%d", cancel.StatusCode)
+	return archive
+}
+
+func TestProductionExportOwnershipAcrossRestartAndRestore(t *testing.T) {
+	root := t.TempDir()
+	p := startProcess(t, root)
+	var media realMediaPage
+	getJSON(t, p, "/api/v2/media", &media)
+	projectID, itemID := "p_export_ownership", "i_abcdefghijklmnopqrstuvwx"
+	project := map[string]any{"revision": 0, "schemaVersion": 2, "name": "ownership", "items": []any{map[string]any{
+		"id": itemID, "mediaId": media.Items[0].ID, "segments": []any{map[string]any{"startMs": 1000, "endMs": 3000}, map[string]any{"startMs": 4000, "endMs": 6000}},
+		"exportOptions": map[string]any{"mode": "separate", "selection": "segments", "cutStrategy": "stream_copy_preferred", "container": "mkv", "destinationId": "download"},
+	}}}
+	batchID, jobID := submitExport(t, p, projectID, itemID, project)
+	waitForJobState(t, p, jobID, "succeeded")
+	var job struct {
+		Result struct {
+			OutputNames []string `json:"outputNames"`
+		} `json:"result"`
 	}
-	cancel.Body.Close()
+	getJSON(t, p, "/api/v2/jobs/"+jobID, &job)
+	if len(job.Result.OutputNames) != 2 {
+		t.Fatalf("expected two outputs, got %v", job.Result.OutputNames)
+	}
+	outputURL := "/media/v2/jobs/" + jobID + "/outputs/0"
+	batchURL := "/media/v2/batches/" + batchID + "/download"
+	readDownload := func(p *process) []byte {
+		t.Helper()
+		resp := p.request(t, http.MethodGet, outputURL)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK || len(data) == 0 || err != nil {
+			t.Fatalf("export download: HTTP %d bytes=%d, %v", resp.StatusCode, len(data), err)
+		}
+		return data
+	}
+	original := readDownload(p)
+	archive := fetchBatchZip(t, p, batchURL)
+	p.stop()
+
+	exports := filepath.Join(root, "exports")
+	manifestName := func(id string) string { return ".videocutlist-export-" + id + ".json" }
+	writeManifest := func(dir, id string, manifest map[string]jsontext.Value) {
+		t.Helper()
+		data, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, manifestName(id)), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readManifest := func(dir, id string) map[string]jsontext.Value {
+		t.Helper()
+		var manifest map[string]jsontext.Value
+		data, err := os.ReadFile(filepath.Join(dir, manifestName(id)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		return manifest
+	}
+	past := jsontext.Value(`"2000-01-01T00:00:00Z"`)
+	for _, tc := range []struct {
+		id, originalID string
+		ownerless      bool
+	}{
+		{"legacy-job", jobID, false}, {"legacy-batch", batchID, false}, {"legacy-ownerless", jobID, true},
+	} {
+		manifest := readManifest(exports, tc.originalID)
+		delete(manifest, "installationId")
+		if tc.ownerless {
+			delete(manifest, "outputOwners")
+		}
+		manifest["jobId"] = jsontext.Value(`"` + tc.id + `"`)
+		manifest["expires"] = past
+		writeManifest(exports, tc.id, manifest)
+	}
+	link := filepath.Join(root, "linked-exports")
+	if err := os.Symlink(exports, link); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loop := filepath.Join(root, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	destinations, err := json.Marshal([]map[string]string{
+		{"id": "loop", "kind": "archive", "label": "Loop", "root": loop},
+		{"id": "download", "kind": "download", "label": "Downloads", "root": link, "retention": "24h"},
+		{"id": "unavailable", "kind": "archive", "label": "Unavailable", "root": filepath.Join(blocked, "exports")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = startProcessWithEnv(t, root, map[string]string{"VIDEOCUTLIST_EXPORT_DIR": link, "VIDEOCUTLIST_DESTINATIONS_JSON": string(destinations)})
+	if strings.Count(p.log.Snapshot(), "skipped unavailable export destination during recovery") < 2 {
+		t.Fatal("unavailable destination was not logged")
+	}
+	for _, id := range []string{"legacy-job", "legacy-batch", "legacy-ownerless"} {
+		readManifest(exports, id)
+	}
+	if !bytes.Equal(readDownload(p), original) {
+		t.Fatal("restart changed download")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(readDownload(p), original) || !bytes.Equal(fetchBatchZip(t, p, batchURL), archive) {
+		t.Fatal("download lost reconciled artifact after the configured symlink changed")
+	}
+	p.stop()
+
+	command := func(dir, mode string, wantSuccess bool) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), p.cmd.Path, mode)
+		cmd.Env = append(p.cmd.Environ(), "VIDEOCUTLIST_DESTINATIONS_JSON=", "VIDEOCUTLIST_DATABASE_PATH="+filepath.Join(dir, "videocutlist.db"), "VIDEOCUTLIST_EXPORT_DIR="+filepath.Join(dir, "exports"))
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != wantSuccess {
+			t.Fatalf("%s: %v\n%s", mode, err, out)
+		}
+		if ctxErr := t.Context().Err(); ctxErr != nil {
+			t.Fatal(ctxErr)
+		}
+	}
+	missing := t.TempDir()
+	command(missing, "export-backup-proof", false)
+	if _, err := os.Stat(filepath.Join(missing, "videocutlist.db")); !os.IsNotExist(err) {
+		t.Fatalf("offline command created a new DB: %v", err)
+	}
+	legacy := t.TempDir()
+	legacyExports := filepath.Join(legacy, "exports")
+	if err := os.CopyFS(legacyExports, os.DirFS(exports)); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile(filepath.Join(root, "videocutlist.db"), filepath.Join(legacy, "videocutlist.db")); err != nil {
+		t.Fatal(err)
+	}
+	legacyOwners := readManifest(legacyExports, jobID)["outputOwners"]
+	command(legacy, "export-restore-ownership", true)
+	p = startProcess(t, legacy)
+	if !bytes.Equal(readDownload(p), original) || !bytes.Equal(readManifest(legacyExports, jobID)["outputOwners"], legacyOwners) {
+		t.Fatal("proof-less backup lost fallback download or gained cleanup ownership")
+	}
+	p.stop()
+	command(root, "export-backup-proof", true)
+	for _, changed := range []bool{true, false} {
+		restored := t.TempDir()
+		restoredExports := filepath.Join(restored, "exports")
+		if err := os.CopyFS(restoredExports, os.DirFS(exports)); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyFile(filepath.Join(root, "videocutlist.db"), filepath.Join(restored, "videocutlist.db")); err != nil {
+			t.Fatal(err)
+		}
+		var storedOwners = readManifest(restoredExports, jobID)["outputOwners"]
+		if !bytes.Contains(storedOwners, []byte(`"sha256"`)) {
+			t.Fatal("offline backup did not capture a digest")
+		}
+		path := filepath.Join(restoredExports, job.Result.OutputNames[0])
+		if changed {
+			bad := bytes.Clone(original)
+			bad[len(bad)-1] ^= 1
+			if err := os.WriteFile(path, bad, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			command(restored, "export-restore-ownership", false)
+			if !bytes.Equal(readManifest(restoredExports, jobID)["outputOwners"], storedOwners) {
+				t.Fatal("digest mismatch changed manifest ownership")
+			}
+			continue
+		}
+		command(restored, "export-restore-ownership", true)
+		if bytes.Equal(readManifest(restoredExports, jobID)["outputOwners"], storedOwners) {
+			t.Fatal("verified restore did not rebind copied file identity")
+		}
+		p = startProcess(t, restored)
+		if !bytes.Equal(readDownload(p), original) || !bytes.Equal(fetchBatchZip(t, p, batchURL), archive) {
+			t.Fatal("restored downloads differ from backup")
+		}
+		p.stop()
+		// One clip was already removed; expiry must still clean up its owned sibling.
+		if err := os.Remove(filepath.Join(restoredExports, job.Result.OutputNames[1])); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{jobID, batchID} {
+			manifest := readManifest(restoredExports, id)
+			manifest["expires"] = past
+			writeManifest(restoredExports, id, manifest)
+		}
+		startProcess(t, restored)
+		for _, expired := range []string{path, filepath.Join(restoredExports, "videocutlist-clips-"+batchID+".zip")} {
+			if _, err := os.Stat(expired); !os.IsNotExist(err) {
+				t.Fatalf("restored owned artifact survived expiry: %v", err)
+			}
+		}
+	}
+
+	// Recreate a crash after publishing only the first of the two outputs.
+	conn := beginSQLiteWriteLock(t, root)
+	if _, err := conn.ExecContext(t.Context(), "UPDATE jobs SET state='running', result_json=NULL WHERE id=?", jobID); err != nil {
+		t.Fatal(err)
+	}
+	releaseSQLiteWriteLock(t, conn)
+	if err := os.Remove(filepath.Join(exports, job.Result.OutputNames[1])); err != nil {
+		t.Fatal(err)
+	}
+	p = startProcess(t, root)
+	waitForJobState(t, p, jobID, "failed")
+	p.stop()
+	for _, name := range []string{job.Result.OutputNames[0], manifestName(jobID)} {
+		if _, err := os.Stat(filepath.Join(exports, name)); !os.IsNotExist(err) {
+			t.Fatalf("partial export survived recovery: %s: %v", name, err)
+		}
+	}
+	command(root, "export-backup-proof", true)
 }

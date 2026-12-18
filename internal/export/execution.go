@@ -1,0 +1,251 @@
+package export
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"videocutlist/internal/exportpolicy"
+	jobs "videocutlist/internal/jobs"
+	jobqueue "videocutlist/internal/jobs/model"
+	librarymedia "videocutlist/internal/library/media"
+	"videocutlist/internal/library/media/index"
+	"videocutlist/internal/library/media/probe"
+	"videocutlist/internal/preview"
+	"videocutlist/internal/projects/model"
+	settingsmodel "videocutlist/internal/settings/model"
+)
+
+type ExportSnapshot struct {
+	ProjectRevision int64                          `json:"projectRevision"`
+	MediaLabel      string                         `json:"mediaLabel"`
+	Item            model.ProjectItem              `json:"item"`
+	Source          SourceSnapshot                 `json:"source"`
+	RuntimeSettings *settingsmodel.RuntimeSettings `json:"runtimeSettings,omitzero"`
+}
+
+type SourceSnapshot struct {
+	MediaID    string `json:"mediaId"`
+	RootID     string `json:"rootId,omitempty"`
+	ETag       string `json:"etag"`
+	SizeBytes  int64  `json:"sizeBytes"`
+	DurationMS int64  `json:"durationMs"`
+}
+
+type Executor struct {
+	Jobs     *jobs.JobsStore
+	Scanner  *index.Scanner
+	Media    index.Catalog
+	Service  Service
+	Settings *settingsmodel.RuntimeSettingsState
+}
+
+type ExportDownloadService interface {
+	Download(context.Context, string, int) (io.ReadCloser, string, error)
+}
+
+func (e Executor) Capabilities(ctx context.Context, mediaID string) (capabilities Capabilities, err error) {
+	if e.Scanner == nil || e.Media == nil {
+		return Capabilities{}, errors.New("export capability media dependencies are required")
+	}
+	file, media, _, err := e.Scanner.OpenResolved(ctx, e.Media, mediaID)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	defer func() {
+		if closeErr := file.Close(); err == nil && closeErr != nil {
+			err = fmt.Errorf("close export capability source: %w", closeErr)
+		}
+	}()
+	service := e.service()
+	if service.Capacity != nil {
+		release, err := preview.AcquireProcess(ctx, service.Capacity)
+		if err != nil {
+			return Capabilities{}, err
+		}
+		defer release()
+	}
+	metadata, err := (probe.Client{Path: service.FFprobePath}).ProbeFile(ctx, file)
+	if err != nil {
+		return Capabilities{}, fmt.Errorf("probe export capability source: %w", err)
+	}
+	reasons := hybridMetadataCapabilityReasons(metadata, media.Name)
+	if len(reasons) > 0 {
+		return Capabilities{Strategies: []StrategyCapability{{Strategy: "hybrid_smart_cut", Reasons: reasons}}}, nil
+	}
+	frameTimes, err := (probe.Client{Path: service.FFprobePath}).FrameTimes(ctx, file)
+	if err != nil {
+		return Capabilities{}, fmt.Errorf("probe export capability timestamps: %w", err)
+	}
+	reasons = hybridCapabilityReasons(metadata, media.Name, frameTimes)
+	return Capabilities{Strategies: []StrategyCapability{{Strategy: "hybrid_smart_cut", Supported: len(reasons) == 0, Reasons: reasons}}}, nil
+}
+
+func (e Executor) PreflightItems(ctx context.Context, items []model.ProjectItem, override *model.ExportOptions) (PreflightResult, error) {
+	if e.Scanner == nil || e.Media == nil {
+		return PreflightResult{}, errors.New("preflight media dependencies are required")
+	}
+	service := e.service()
+	result := PreflightResult{Allowed: true}
+	for _, item := range items {
+		file, media, location, err := e.Scanner.OpenResolved(ctx, e.Media, item.MediaID)
+		if err != nil {
+			return PreflightResult{}, err
+		}
+		options := item.ExportOptions.WithExportDefaults()
+		if override != nil {
+			options = *override
+			options.StreamIndexes = slices.Clone(override.StreamIndexes)
+		}
+		request := requestForOptions(options)
+		request.SourceRoot = location.RootPath
+		request.SourceRelative = location.RelativePath
+		request.SourceName = media.Name
+		request.SourceSizeBytes = media.SizeBytes
+		request.SourceMtimeNS = media.MtimeNS
+		request.segmentCount = len(ResolveRanges(item.Segments, request.Selection, media.Metadata.DurationMS))
+		if request.Mode == "separate" && request.segmentCount > MaxExportOutputs {
+			result.Allowed = false
+			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "too_many_outputs", Message: fmt.Sprintf("Separate exports support at most %d outputs.", MaxExportOutputs)})
+			_ = file.Close()
+			continue
+		}
+		preflight, preflightErr := service.Preflight(ctx, file, request)
+		closeErr := file.Close()
+		if preflightErr != nil {
+			return PreflightResult{}, preflightErr
+		}
+		if closeErr != nil {
+			return PreflightResult{}, closeErr
+		}
+		if !preflight.Allowed {
+			result.Allowed = false
+		}
+		for _, stream := range preflight.Selection {
+			if !slices.Contains(result.Selection, stream) {
+				result.Selection = append(result.Selection, stream)
+			}
+		}
+		for _, finding := range preflight.Findings {
+			if len(items) > 1 {
+				finding.Message = media.Name + ": " + finding.Message
+			}
+			result.Findings = append(result.Findings, finding)
+		}
+	}
+	return result, nil
+}
+
+func requestForOptions(options model.ExportOptions) Request {
+	return Request{
+		Mode: options.Mode, Selection: options.Selection, StreamIndexes: slices.Clone(options.StreamIndexes),
+		CutStrategy: options.CutStrategy, Container: options.Container,
+		DestinationID: options.DestinationID, FilenameTemplate: options.FilenameTemplate,
+	}
+}
+
+func (e Executor) service() Service {
+	service := e.Service
+	if e.Settings != nil {
+		applyRuntimeSettings(&service, e.Settings.Snapshot())
+	}
+	return service
+}
+
+func (e Executor) Download(ctx context.Context, jobID string, position int) (io.ReadCloser, string, error) {
+	if e.Service.Artifacts == nil || e.Jobs == nil {
+		return nil, "", jobqueue.ErrJobNotFound
+	}
+	var result Result
+	job, err := e.Jobs.Get(ctx, jobID)
+	if err != nil || job.Kind != jobqueue.JobExport || job.State != jobqueue.JobSucceeded || !job.ResultJSON.Valid || json.Unmarshal([]byte(job.ResultJSON.String), &result) != nil {
+		return nil, "", jobqueue.ErrJobNotFound
+	}
+	destination, ok := e.Service.destinationForResult(result)
+	if !ok || result.RetainUntil.IsZero() {
+		return nil, "", jobqueue.ErrJobNotFound
+	}
+	names, ok := resultOutputNames(result)
+	if !ok || position < 0 || position >= len(names) {
+		return nil, "", jobqueue.ErrJobNotFound
+	}
+	now := time.Now().UTC()
+	if !result.RetainUntil.After(now) {
+		return nil, "", ErrOutputUnavailable
+	}
+	if file, artifact, err := e.Service.Artifacts.Open(jobID, position, now); err == nil {
+		return file, artifact.Name, nil
+	}
+	// A persisted result can still be read without granting cleanup ownership.
+	name := names[position]
+	file, err := openDownloadArtifact(Artifact{Path: filepath.Join(destination.Root, name)})
+	if err != nil {
+		return nil, "", err
+	}
+	return file, name, nil
+}
+
+func resultOutputNames(result Result) ([]string, bool) {
+	names, _ := exportpolicy.ResultOutputs(result.Container, result.OutputName, result.OutputNames)
+	return names, names != nil
+}
+
+func (e Executor) RunSnapshot(ctx context.Context, id string, snapshot ExportSnapshot) (resultJSON string, err error) {
+	if e.Scanner == nil || e.Media == nil {
+		return "", errors.New("export source dependencies are required")
+	}
+	file, media, location, err := e.Scanner.OpenResolved(ctx, e.Media, snapshot.Source.MediaID)
+	if err != nil {
+		if errors.Is(err, index.ErrSourceChanged) {
+			return "", fmt.Errorf("%w: %w", jobs.ErrSourceChanged, err)
+		}
+		return "", fmt.Errorf("open batch source: %w", err)
+	}
+	defer func() { err = closeBatchSource(err, file) }()
+	if err := ValidateSnapshot(snapshot, librarymedia.Media{
+		ID: media.ID, RootID: location.RootAlias, ETag: index.SourceFingerprint(media),
+		SizeBytes: media.SizeBytes, DurationMS: media.Metadata.DurationMS,
+	}); err != nil {
+		return "", err
+	}
+	service := e.Service
+	if snapshot.RuntimeSettings != nil {
+		applyRuntimeSettings(&service, *snapshot.RuntimeSettings)
+	}
+	item := snapshot.Item
+	item.ExportOptions = item.ExportOptions.WithExportDefaults()
+	document := model.Document{SchemaVersion: model.ProjectSchemaVersion, Name: "Batch export", Items: []model.ProjectItem{item}}
+	options := item.ExportOptions
+	request := requestForOptions(options)
+	request.JobID = id
+	request.SourceRoot, request.SourceRelative, request.SourceName = location.RootPath, location.RelativePath, media.Name
+	request.SourceSizeBytes, request.SourceMtimeNS = media.SizeBytes, media.MtimeNS
+	result, err := service.Run(ctx, file, document, request)
+	if err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(result)
+	return string(encoded), err
+}
+
+func closeBatchSource(primary error, source io.Closer) error {
+	if closeErr := source.Close(); closeErr != nil && primary != nil {
+		return errors.Join(primary, fmt.Errorf("close batch source: %w", closeErr))
+	}
+	return primary
+}
+
+func applyRuntimeSettings(service *Service, settings settingsmodel.RuntimeSettings) {
+	service.Destinations = make([]Destination, len(settings.Destinations))
+	for i, destination := range settings.Destinations {
+		retention, _ := time.ParseDuration(destination.Retention)
+		service.Destinations[i] = Destination{ID: destination.ID, Label: destination.Label, Description: destination.Description, Kind: destination.Kind, Root: destination.Root, Retention: retention, RetentionText: destination.Retention, MediaRoot: destination.MediaRoot}
+	}
+}
+
+var _ ExportDownloadService = Executor{}

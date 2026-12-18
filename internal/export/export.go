@@ -1,32 +1,26 @@
-// Package export creates stream-copy MKV exports from already-open originals.
 package export
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
-
 	"videocutlist/internal/exportpolicy"
-	"videocutlist/internal/fdinput"
 	"videocutlist/internal/library/media/probe"
-	"videocutlist/internal/projects"
+	"videocutlist/internal/preview"
 	"videocutlist/internal/projects/model"
 )
 
-const maxStderrBytes = 64 << 10
+const (
+	maxStderrBytes            = 64 << 10
+	maxAllocatedFilenameBytes = 255
+)
 
-// MaxExportOutputs is the shared separate-export artifact bound.
 const MaxExportOutputs = exportpolicy.MaxOutputs
 
 var (
@@ -45,13 +39,17 @@ type Request struct {
 	FilenameTemplate string `json:"filenameTemplate,omitempty"`
 	JobID            string `json:"-"`
 
-	// These fields are populated only by the server-side media resolver. They
-	// keep original paths out of durable/API request documents.
-	SourceRoot      string `json:"-"` // Canonical configured media root.
-	SourceRelative  string `json:"-"` // Slash-normalized path below SourceRoot.
+	segmentCount int
+
+	SourceRoot      string `json:"-"`
+	SourceRelative  string `json:"-"`
 	SourceName      string `json:"-"`
 	SourceSizeBytes int64  `json:"-"`
 	SourceMtimeNS   int64  `json:"-"`
+}
+
+func (request Request) preciseMerge() bool {
+	return request.Mode == "merge" && request.CutStrategy == "precise_reencode" && request.segmentCount > 1
 }
 
 func (request Request) withDefaults() Request {
@@ -81,7 +79,16 @@ type OutputFailure struct {
 	Message string `json:"message"`
 }
 
-// Result deliberately contains only an output name, never a filesystem path.
+type StrategyCapability struct {
+	Strategy  string   `json:"strategy"`
+	Supported bool     `json:"supported"`
+	Reasons   []string `json:"reasons"`
+}
+
+type Capabilities struct {
+	Strategies []StrategyCapability `json:"strategies"`
+}
+
 type Result struct {
 	Container         string            `json:"container"`
 	OutputName        string            `json:"outputName,omitempty"`
@@ -97,19 +104,15 @@ type Result struct {
 	Verified          bool              `json:"verified"`
 }
 
-type ProcessLimiter interface {
-	AcquireProcess() (func(), error)
-}
-
 type Service struct {
 	FFmpegPath   string
 	FFprobePath  string
-	OutputDir    string // backwards-compatible default download destination
+	OutputDir    string
 	Destinations []Destination
 	Artifacts    *ArtifactStore
 	Retention    time.Duration
 	Now          func() time.Time
-	Capacity     ProcessLimiter
+	Capacity     preview.ProcessLimiter
 }
 
 func (s Service) Run(ctx context.Context, source *os.File, document model.Document, request Request) (Result, error) {
@@ -130,7 +133,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		sourceName = source.Name()
 	}
 	if s.Capacity != nil {
-		release, err := projects.AcquireProcess(ctx, s.Capacity)
+		release, err := preview.AcquireProcess(ctx, s.Capacity)
 		if err != nil {
 			return Result{}, err
 		}
@@ -145,24 +148,18 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	var metadata probe.Metadata
 	var probeErr error
 	if err := ctx.Err(); err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrCancelled, err)
+		return Result{}, fmt.Errorf("%w: %w", ErrCancelled, err)
 	}
 	metadata, probeErr = (probe.Client{Path: s.FFprobePath}).ProbeFile(ctx, source)
 	if probeErr != nil {
 		if err := ctx.Err(); err != nil {
-			return Result{}, fmt.Errorf("%w: %v", ErrCancelled, err)
+			return Result{}, fmt.Errorf("%w: %w", ErrCancelled, err)
 		}
 		return Result{}, fmt.Errorf("probe export source: %w", probeErr)
 	}
 	preflight := Preflight(request, metadata)
 	if !preflight.Allowed {
 		return Result{}, fmt.Errorf("%w: export preflight blocked", ErrInvalidRequest)
-	}
-	if err := s.checkCapabilities(ctx, policy, request.CutStrategy); err != nil {
-		if ctx.Err() != nil {
-			return Result{}, fmt.Errorf("%w: %v", ErrCancelled, err)
-		}
-		return Result{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
 	request.StreamIndexes = preflight.Selection
 	if len(document.Items) != 1 {
@@ -180,21 +177,39 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			return Result{}, fmt.Errorf("%w: invalid segment bounds", ErrInvalidRequest)
 		}
 	}
+	request.segmentCount = len(segments)
+	if err := s.checkCapabilities(ctx, policy, request); err != nil {
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())
+		}
+		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	if request.CutStrategy == "hybrid_smart_cut" {
+		if reasons := hybridMetadataCapabilityReasons(metadata, sourceName); len(reasons) > 0 {
+			return Result{}, fmt.Errorf("%w: %w: hybrid smart cut unsupported: %s", ErrInvalidRequest, ErrHybridSmartCutUnsupportedMedia, strings.Join(reasons, ","))
+		}
+	}
 	var keyframes []int64
 	hybridInterior := false
 	if request.CutStrategy != "precise_reencode" {
 		var err error
 		keyframes, err = (probe.Client{Path: s.FFprobePath}).Keyframes(ctx, source)
 		if err != nil {
+			if ctx.Err() != nil {
+				return Result{}, fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())
+			}
 			return Result{}, fmt.Errorf("probe export keyframes: %w", err)
 		}
 		if request.CutStrategy == "hybrid_smart_cut" {
-			if !hybridSupported(metadata) || strings.ToLower(filepath.Ext(sourceName)) != ".mkv" {
-				return Result{}, fmt.Errorf("%w: %w: hybrid smart cut requires H.264 CFR MKV", ErrInvalidRequest, ErrHybridSmartCutUnsupportedMedia)
-			}
 			frameTimes, err := (probe.Client{Path: s.FFprobePath}).FrameTimes(ctx, source)
-			if err != nil || !constantFrameTimes(frameTimes) {
-				return Result{}, fmt.Errorf("%w: %w: hybrid smart cut requires finite CFR timestamps", ErrInvalidRequest, ErrHybridSmartCutUnsupportedMedia)
+			if err != nil {
+				if ctx.Err() != nil {
+					return Result{}, fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())
+				}
+				return Result{}, fmt.Errorf("%w: %w: hybrid smart cut requires finite CFR timestamps: %w", ErrInvalidRequest, ErrHybridSmartCutUnsupportedMedia, err)
+			}
+			if reasons := hybridCapabilityReasons(metadata, sourceName, frameTimes); len(reasons) > 0 {
+				return Result{}, fmt.Errorf("%w: %w: hybrid smart cut unsupported: %s", ErrInvalidRequest, ErrHybridSmartCutUnsupportedMedia, strings.Join(reasons, ","))
 			}
 			for _, segment := range segments {
 				if hasInteriorKeyframe(segment, keyframes) {
@@ -212,11 +227,11 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	}
 	destination, err := s.destinationForRequest(request)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	prepared, err := prepareDestination(destination, source, sourceName, SourceLocation{RootPath: request.SourceRoot, RelativePath: request.SourceRelative})
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	defer prepared.close()
 	outputDir := prepared.path
@@ -241,33 +256,25 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			}
 		}()
 	}
-	temporaryOutput, temporaryName, err := prepared.createTemp(".videocutlist-export-", "."+policy.Extension)
-	if err != nil {
-		return Result{}, fmt.Errorf("create export temporary file: %w", err)
-	}
-	temporaryOutputClosed := false
-	defer prepared.remove(temporaryName)
-	defer func() {
-		if !temporaryOutputClosed {
-			// Best effort: when this cleanup runs, the temporary file is not
-			// published, and a cleanup failure must not replace the primary error.
-			_ = temporaryOutput.Close()
-		}
-	}()
-
-	workRoot, workDirectory, workDirName, err := prepared.createTempDir(".videocutlist-segments-")
+	workRoot, workDirectory, workDirName, err := prepared.createScratch(s.Artifacts)
 	if err != nil {
 		return Result{}, err
 	}
 	defer prepared.removeAll(workDirName)
+	defer func() { _ = workRoot.Close() }()
+	defer func() { _ = workDirectory.Close() }()
+
+	temporaryName := "merged." + policy.Extension
+	temporaryOutput, err := workRoot.OpenFile(temporaryName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return Result{}, fmt.Errorf("create export temporary file: %w", err)
+	}
+	temporaryOutputClosed := false
 	defer func() {
-		// Best effort: these descriptors only guard temporary work data, so
-		// cleanup cannot safely change a result after output publication.
-		_ = workRoot.Close()
-	}()
-	defer func() {
-		// Best effort: preserve the primary export error if this cleanup fails.
-		_ = workDirectory.Close()
+		if !temporaryOutputClosed {
+
+			_ = temporaryOutput.Close()
+		}
 	}()
 
 	segmentFiles := make([]string, len(segments))
@@ -293,46 +300,27 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	}
 	appliedStrategies := segmentStrategies(request.CutStrategy, segments, keyframes)
 	if request.Mode == "separate" {
-		result := Result{Container: request.Container, OutputNames: make([]string, 0, len(segmentFiles)), OutputFailures: segmentFailures, RetainUntil: now(s).Add(destinationRetention(destination, s)), DestinationID: destination.ID, DestinationKind: destination.Kind, AppliedStrategy: uniformStrategy(appliedStrategies), AppliedStrategies: appliedStrategies}
-		publishedOwners := make([]manifestOutput, 0, len(segmentFiles))
-		committed := false
-		separateNames := make([]string, len(segmentFiles))
-		separateOwners := make([]manifestOutput, len(segmentFiles))
-		reservedNames := make(map[string]bool, len(segmentFiles))
-		for i := range separateNames {
-			if segmentFiles[i] == "" {
-				continue
-			}
-			separateNames[i], err = prepared.outputFileName(request, sourceName, i, now(s))
-			if err != nil {
-				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_name_failed", Message: safeFailureMessage(err)})
-				continue
-			}
-			base := separateNames[i]
-			for suffix := 1; reservedNames[separateNames[i]]; suffix++ {
-				extension := filepath.Ext(base)
-				separateNames[i] = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(base, extension), suffix, extension)
-			}
-			reservedNames[separateNames[i]] = true
-			info, statErr := workRoot.Stat(segmentFiles[i])
-			if statErr != nil {
-				return Result{}, statErr
-			}
-			device, inode, ok := manifestFileIdentity(info)
-			if !ok {
-				return Result{}, errors.New("cannot establish temporary output ownership")
-			}
-			separateOwners[i] = manifestOutput{Name: separateNames[i], Device: device, Inode: inode}
-		}
-		defer func() {
-			if !committed {
-				for _, owner := range publishedOwners {
-					prepared.removeOwned(owner)
+		result := newResult(request.Container, destination, s, appliedStrategies)
+		result.OutputFailures = segmentFailures
+		applyResultMetadata(&result, request.CutStrategy, segments, keyframes, hybridInterior)
+		owners := make([]manifestOutput, len(segmentFiles))
+		sizes := make([]int64, len(segmentFiles))
+		reserved := make(map[string]bool, len(segmentFiles))
+		allocateName := func(segment int) (string, error) {
+			for range 100 {
+				name, err := prepared.outputFileName(request, sourceName, segment, now(s))
+				if err != nil {
+					return "", err
+				}
+				if !reserved[name] {
+					reserved[name] = true
+					return name, nil
 				}
 			}
-		}()
+			return "", errors.New("could not allocate distinct export name")
+		}
 		for i, segmentFile := range segmentFiles {
-			if segmentFile == "" || separateNames[i] == "" {
+			if segmentFile == "" {
 				continue
 			}
 			tempFile, openErr := workRoot.Open(segmentFile)
@@ -346,7 +334,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_validation_failed", Message: "temporary output is unavailable"})
 				continue
 			}
-			verifyErr := verifyOutputFile(ctx, s.FFprobePath, tempFile, metadata, request.StreamIndexes, segments[i].EndMS-segments[i].StartMS, request.Container)
+			verifyErr := verifyOutputFile(ctx, s.FFprobePath, tempFile, metadata, request.StreamIndexes, segments[i].EndMS-segments[i].StartMS, policy)
 			if verifyErr != nil {
 				_ = tempFile.Close()
 				if ctx.Err() != nil {
@@ -365,77 +353,88 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			if !identityOK {
 				return Result{}, errors.New("cannot establish temporary output ownership")
 			}
-			name := separateNames[i]
-			for attempt := 0; ; attempt++ {
-				if s.Artifacts != nil && request.JobID != "" {
-					separateNames[i] = name
-					separateOwners[i] = manifestOutput{Name: name, Device: device, Inode: inode}
-					pendingNames := make([]string, 0, len(separateNames))
-					pendingOwners := make([]manifestOutput, 0, len(separateOwners))
-					for position, plannedName := range separateNames {
-						if plannedName != "" {
-							pendingNames = append(pendingNames, plannedName)
-							pendingOwners = append(pendingOwners, separateOwners[position])
-						}
-					}
-					manifestPath, err = writeManifestAtWithOwners(prepared.root, outputDir, request.JobID, destination.Kind, destination.ID, pendingNames, pendingOwners, result.RetainUntil, request.Container)
-					if err != nil {
-						return Result{}, err
-					}
-					s.Artifacts.RegisterManifest(request.JobID, manifestPath)
-				}
-				err = prepared.publishFrom(workDirectory, segmentFile, name)
-				if err == nil {
-					break
-				}
-				if !errors.Is(err, fs.ErrExist) || attempt == 99 {
-					if ctx.Err() != nil {
-						return Result{}, fmt.Errorf("publish export: %w", err)
-					}
-					result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_publish_failed", Message: safeFailureMessage(err)})
-					name = ""
-					break
-				}
-				name, err = prepared.outputFileName(request, sourceName, i, now(s))
-				if err != nil {
-					result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_name_failed", Message: safeFailureMessage(err)})
-					name = ""
-					break
-				}
-			}
-			if name == "" {
+			name, err := allocateName(i)
+			if err != nil {
+				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_name_failed", Message: safeFailureMessage(err)})
 				continue
 			}
-			publishedOwners = append(publishedOwners, manifestOutput{Name: name, Device: device, Inode: inode})
-			info, err := prepared.root.Lstat(name)
-			if err != nil {
-				return Result{}, err
-			}
-			if !info.Mode().IsRegular() || !os.SameFile(currentInfo, info) {
-				return Result{}, errors.New("published output changed")
-			}
-			result.OutputNames = append(result.OutputNames, name)
-			result.AppliedStrategies[i].OutputName = name
-			result.SizeBytes += info.Size()
+			owners[i] = manifestOutput{Name: name, Device: device, Inode: inode}
+			sizes[i] = currentInfo.Size()
 		}
-		if request.CutStrategy == "precise_reencode" {
-			result.Warnings = []Warning{{Code: "experimental_precise_reencode", Message: "Experimental full re-encode mode; output boundaries and codec behavior require inspection."}}
-		} else if request.CutStrategy == "hybrid_smart_cut" {
-			result.Warnings = hybridWarnings(segments, keyframes, hybridInterior)
-		} else if hasPotentiallyInexactCut(segments, keyframes) {
-			result.Warnings = []Warning{{Code: "stream_copy_cut_may_not_be_frame_exact", Message: "Stream-copy cuts can start on an earlier keyframe; requested non-keyframe boundaries are not frame-exact."}}
+		// Write the exact planned result before publishing. Recovery accepts it only if all owners match.
+		saveResult := func() error {
+			result.OutputNames = result.OutputNames[:0]
+			result.SizeBytes = 0
+			entries := make([]manifestOutput, 0, len(owners))
+			for i, owner := range owners {
+				result.AppliedStrategies[i].OutputName = owner.Name
+				if owner.Name != "" {
+					entries = append(entries, owner)
+					result.OutputNames = append(result.OutputNames, owner.Name)
+					result.SizeBytes += sizes[i]
+				}
+			}
+			if len(entries) == 0 {
+				return errors.New("all separate outputs failed")
+			}
+			if s.Artifacts != nil && request.JobID != "" {
+				manifest := s.Artifacts.newManifest(request.JobID, destination.Kind, destination.ID, result.OutputNames, entries, result.RetainUntil, request.Container)
+				manifest.Result = &result
+				path, err := prepared.writeManifest(workDirName, manifest)
+				if err != nil {
+					return err
+				}
+				s.Artifacts.RegisterManifest(request.JobID, path)
+			}
+			return nil
 		}
-		result.Verified = request.CutStrategy != "precise_reencode"
-		if len(result.OutputNames) == 0 {
-			return Result{}, errors.New("all separate outputs failed")
+		if err := saveResult(); err != nil {
+			return Result{}, err
+		}
+		published := make([]manifestOutput, 0, len(result.OutputNames))
+		defer func() {
+			if !manifestPublished {
+				for _, owner := range published {
+					prepared.removeOwned(owner)
+				}
+			}
+		}()
+		for i, owner := range owners {
+			if owner.Name == "" {
+				continue
+			}
+			for attempt := 0; ; attempt++ {
+				err := prepared.publishFrom(workDirectory, segmentFiles[i], owner.Name)
+				if err == nil {
+					published = append(published, owner)
+					info, err := prepared.root.Lstat(owner.Name)
+					if err != nil || !owner.matches(info) || info.Size() != sizes[i] {
+						return Result{}, errors.New("published output changed")
+					}
+					break
+				}
+				if ctx.Err() != nil {
+					return Result{}, fmt.Errorf("publish export: %w", err)
+				}
+				code := "output_publish_failed"
+				owner.Name = ""
+				if errors.Is(err, fs.ErrExist) && attempt < 99 {
+					owner.Name, err = allocateName(i)
+					code = "output_name_failed"
+				}
+				owners[i] = owner
+				if owner.Name == "" {
+					result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: code, Message: safeFailureMessage(err)})
+				}
+				if err := saveResult(); err != nil {
+					return Result{}, err
+				}
+				if owner.Name == "" {
+					break
+				}
+			}
 		}
 		if s.Artifacts != nil && request.JobID != "" {
-			manifestNames := result.OutputNames
-			manifestPath, err = writeManifestAtWithOwners(prepared.root, outputDir, request.JobID, destination.Kind, destination.ID, manifestNames, publishedOwners, result.RetainUntil, request.Container)
-			if err != nil {
-				return Result{}, err
-			}
-			s.Artifacts.RegisterManifest(request.JobID, manifestPath)
 			values := make([]Artifact, len(result.OutputNames))
 			for i, name := range result.OutputNames {
 				values[i] = Artifact{Path: filepath.Join(outputDir, name), Name: name, Kind: destination.Kind, Expires: result.RetainUntil}
@@ -443,7 +442,6 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			s.Artifacts.Put(request.JobID, values)
 		}
 		manifestPublished = true
-		committed = true
 		return result, nil
 	}
 	if len(segmentFiles) == 1 {
@@ -459,8 +457,14 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		if copyErr != nil {
 			return Result{}, copyErr
 		}
-	} else if err := s.concatToFile(ctx, workRoot, workDirectory, segmentFiles, temporaryOutput, policy); err != nil {
-		return Result{}, err
+	} else {
+		var preciseCuts []model.Segment
+		if request.preciseMerge() {
+			preciseCuts = segments
+		}
+		if err := s.concatToFile(ctx, workRoot, workDirectory, segmentFiles, temporaryOutput, policy, preciseCuts); err != nil {
+			return Result{}, err
+		}
 	}
 	if err := temporaryOutput.Sync(); err != nil {
 		return Result{}, err
@@ -469,7 +473,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	for _, segment := range segments {
 		expectedDuration += segment.EndMS - segment.StartMS
 	}
-	if err := verifyOutputFile(ctx, s.FFprobePath, temporaryOutput, metadata, request.StreamIndexes, expectedDuration, request.Container); err != nil {
+	if err := verifyOutputFile(ctx, s.FFprobePath, temporaryOutput, metadata, request.StreamIndexes, expectedDuration, policy); err != nil {
 		return Result{}, fmt.Errorf("validate export: %w", err)
 	}
 	temporaryInfo, err := temporaryOutput.Stat()
@@ -484,18 +488,22 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		return Result{}, err
 	}
 	temporaryOutputClosed = true
-	finalPath := filepath.Join(outputDir, outputName)
+	result := newResult(request.Container, destination, s, appliedStrategies)
+	result.SizeBytes = temporaryInfo.Size()
+	applyResultMetadata(&result, request.CutStrategy, segments, keyframes, hybridInterior)
 	for attempt := 0; ; attempt++ {
+		result.OutputName = outputName
 		mergeOwner = manifestOutput{Name: outputName, Device: device, Inode: inode}
 		if s.Artifacts != nil && request.JobID != "" {
-			owners := []manifestOutput{{Name: outputName, Device: device, Inode: inode}}
-			manifestPath, err = writeManifestAtWithOwners(prepared.root, outputDir, request.JobID, destination.Kind, destination.ID, []string{outputName}, owners, now(s).Add(destinationRetention(destination, s)), request.Container)
+			manifest := s.Artifacts.newManifest(request.JobID, destination.Kind, destination.ID, []string{outputName}, []manifestOutput{mergeOwner}, result.RetainUntil, request.Container)
+			manifest.Result = &result
+			manifestPath, err = prepared.writeManifest(workDirName, manifest)
 			if err != nil {
 				return Result{}, err
 			}
 			s.Artifacts.RegisterManifest(request.JobID, manifestPath)
 		}
-		err = prepared.publish(temporaryName, outputName)
+		err = prepared.publishFrom(workDirectory, temporaryName, outputName)
 		if err == nil {
 			mergePublished = true
 			break
@@ -507,7 +515,6 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		if err != nil {
 			return Result{}, err
 		}
-		finalPath = filepath.Join(outputDir, outputName)
 	}
 	info, err := prepared.root.Lstat(outputName)
 	if err != nil {
@@ -516,379 +523,12 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	if !info.Mode().IsRegular() || !os.SameFile(temporaryInfo, info) {
 		return Result{}, errors.New("published output changed")
 	}
-	result := Result{Container: request.Container, OutputName: outputName, SizeBytes: info.Size(), RetainUntil: now(s).Add(destinationRetention(destination, s)), DestinationID: destination.ID, DestinationKind: destination.Kind, AppliedStrategy: uniformStrategy(appliedStrategies), AppliedStrategies: appliedStrategies, Verified: request.CutStrategy != "precise_reencode"}
 	if s.Artifacts != nil {
-		s.Artifacts.Put(request.JobID, []Artifact{{Path: finalPath, Name: outputName, Kind: destination.Kind, Expires: result.RetainUntil}})
-	}
-	if request.CutStrategy == "precise_reencode" {
-		result.Warnings = []Warning{{Code: "experimental_precise_reencode", Message: "Experimental full re-encode mode; output boundaries and codec behavior require inspection."}}
-	} else if request.CutStrategy == "hybrid_smart_cut" {
-		result.Warnings = hybridWarnings(segments, keyframes, hybridInterior)
-	} else if hasPotentiallyInexactCut(segments, keyframes) {
-		result.Warnings = []Warning{{
-			Code:    "stream_copy_cut_may_not_be_frame_exact",
-			Message: "Stream-copy cuts can start on an earlier keyframe; requested non-keyframe boundaries are not frame-exact.",
-		}}
+		s.Artifacts.Put(request.JobID, []Artifact{{Path: filepath.Join(outputDir, outputName), Name: outputName, Kind: destination.Kind, Expires: result.RetainUntil}})
 	}
 	manifestPublished = true
 	mergeCommitted = true
 	return result, nil
-}
-
-func (s Service) copySegment(ctx context.Context, source *os.File, segment model.Segment, output *os.File, workRoot *os.Root, workDirectory *os.File, request Request, keyframes []int64, policy exportpolicy.Policy) error {
-	if output == nil || workRoot == nil || workDirectory == nil {
-		return errors.New("segment output is not open")
-	}
-	if request.CutStrategy == "hybrid_smart_cut" {
-		return s.hybridSegment(ctx, source, segment, output, workRoot, workDirectory, keyframes, request.StreamIndexes, policy)
-	}
-	if _, err := source.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind export source: %w", err)
-	}
-	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", seconds(segment.StartMS), "-i", sourceArgument(), "-t", seconds(segment.EndMS - segment.StartMS)}
-	if len(request.StreamIndexes) == 0 {
-		args = append(args, "-map", "0")
-	} else {
-		for _, index := range request.StreamIndexes {
-			args = append(args, "-map", fmt.Sprintf("0:%d", index))
-		}
-	}
-	args = append(args, "-avoid_negative_ts", "make_zero")
-	if request.CutStrategy == "precise_reencode" {
-		args = append(args, "-c:v", "libx264", "-c:a", "aac")
-	} else {
-		args = append(args, "-c", "copy")
-	}
-	args = append(args, output.Name())
-	return s.runWithOutput(ctx, source, output, workDirectory, args, policy)
-}
-
-func hybridSupported(metadata probe.Metadata) bool {
-	return metadata.Container == "matroska,webm" && metadata.Video != nil && metadata.Video.Codec == "h264" && validCFR(metadata.Video.AvgFrameRate, metadata.Video.FrameRate)
-}
-
-func validCFR(avg, rate string) bool {
-	parse := func(value string) (int64, int64, bool) {
-		parts := strings.Split(value, "/")
-		if len(parts) != 2 {
-			return 0, 0, false
-		}
-		n, e1 := strconv.ParseInt(parts[0], 10, 64)
-		d, e2 := strconv.ParseInt(parts[1], 10, 64)
-		return n, d, e1 == nil && e2 == nil && n > 0 && d > 0
-	}
-	an, ad, ok := parse(avg)
-	rn, rd, rok := parse(rate)
-	return ok && rok && an*rd == rn*ad
-}
-
-func constantFrameTimes(times []int64) bool {
-	if len(times) < 2 {
-		return false
-	}
-	delta := times[1] - times[0]
-	if delta <= 0 {
-		return false
-	}
-	for i := 2; i < len(times); i++ {
-		step := times[i] - times[i-1]
-		if step <= 0 || abs64(step-delta) > 1 {
-			return false
-		}
-	}
-	return true
-}
-
-func abs64(value int64) int64 {
-	if value < 0 {
-		return -value
-	}
-	return value
-}
-
-func hasInteriorKeyframe(segment model.Segment, keyframes []int64) bool {
-	for _, keyframe := range keyframes {
-		if keyframe > segment.StartMS && keyframe < segment.EndMS {
-			return true
-		}
-	}
-	return false
-}
-
-func hybridWarnings(segments []model.Segment, keyframes []int64, interior bool) []Warning {
-	warnings := make([]Warning, 0, 1+len(segments))
-	if interior {
-		warnings = append(warnings, Warning{Code: "experimental_hybrid_smart_cut", Message: hybridWarning(true)})
-	}
-	for index, segment := range segments {
-		if !hasInteriorKeyframe(segment, keyframes) {
-			warnings = append(warnings, Warning{Code: "hybrid_smart_cut_stream_copy_fallback", Message: fmt.Sprintf("Segment %d had no compatible interior keyframe; the requested span was stream-copied and may not be frame-exact.", index+1)})
-		}
-	}
-	if len(warnings) == 0 {
-		warnings = append(warnings, Warning{Code: hybridWarningCode(false), Message: hybridWarning(false)})
-	}
-	return warnings
-}
-
-func hybridWarningCode(interior bool) string {
-	if interior {
-		return "experimental_hybrid_smart_cut"
-	}
-	return "hybrid_smart_cut_stream_copy_fallback"
-}
-
-func hybridWarning(interior bool) string {
-	if interior {
-		return "Experimental H.264 CFR MKV hybrid cut; the leading video boundary is re-encoded, the remaining video span is stream-copied, and audio is consistently AAC-encoded. Output is not frame-exact without probe confirmation."
-	}
-	return "Hybrid Smart Cut found no compatible interior keyframe; the requested span was stream-copied and may not be frame-exact."
-}
-
-func hybridArgs(input string, startMS, durationMS int64, streamIndexes []int, videoCodec, audioCodec, output string) []string {
-	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", input, "-ss", seconds(startMS), "-t", seconds(durationMS)}
-	if len(streamIndexes) == 0 {
-		args = append(args, "-map", "0")
-	} else {
-		for _, index := range streamIndexes {
-			args = append(args, "-map", fmt.Sprintf("0:%d", index))
-		}
-	}
-	return append(args, "-avoid_negative_ts", "make_zero", "-c:v", videoCodec, "-c:a", audioCodec, output)
-}
-
-func (s Service) hybridSegment(ctx context.Context, source *os.File, segment model.Segment, output *os.File, workRoot *os.Root, workDirectory *os.File, keyframes []int64, streamIndexes []int, policy exportpolicy.Policy) (returnErr error) {
-	boundary := int64(-1)
-	for _, keyframe := range keyframes {
-		if keyframe >= segment.StartMS {
-			boundary = keyframe
-			break
-		}
-	}
-	if boundary <= segment.StartMS || boundary >= segment.EndMS {
-		return s.copySegment(ctx, source, segment, output, workRoot, workDirectory, Request{CutStrategy: "stream_copy_preferred", Container: "mkv", StreamIndexes: streamIndexes}, nil, policy)
-	}
-	prefixName, suffixName := "prefix.mkv", "suffix.mkv"
-	prefix, err := workRoot.OpenFile(prefixName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := prefix.Close(); err != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close hybrid prefix: %w", err))
-		}
-		if err := workRoot.Remove(prefixName); err != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("remove hybrid prefix: %w", err))
-		}
-	}()
-	suffix, err := workRoot.OpenFile(suffixName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := suffix.Close(); err != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close hybrid suffix: %w", err))
-		}
-		if err := workRoot.Remove(suffixName); err != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("remove hybrid suffix: %w", err))
-		}
-	}()
-	if _, err := source.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	prefixArgs := hybridArgs(sourceArgument(), segment.StartMS, boundary-segment.StartMS, streamIndexes, "libx264", "aac", "prefix.mkv")
-	if err := s.runWithOutput(ctx, source, prefix, workDirectory, prefixArgs, policy); err != nil {
-		return err
-	}
-	if _, err := source.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	suffixArgs := hybridArgs(sourceArgument(), boundary, segment.EndMS-boundary, streamIndexes, "copy", "aac", "suffix.mkv")
-	if err := s.runWithOutput(ctx, source, suffix, workDirectory, suffixArgs, policy); err != nil {
-		return err
-	}
-	return s.concatToFile(ctx, workRoot, workDirectory, []string{prefixName, suffixName}, output, policy)
-}
-
-func (s Service) concatToFile(ctx context.Context, workRoot *os.Root, workDirectory *os.File, segments []string, output *os.File, policy exportpolicy.Policy) error {
-	manifest := "ffconcat version 1.0\n"
-	for _, segment := range segments {
-		manifest += "file '" + filepath.Base(segment) + "'\n"
-	}
-	if err := workRoot.WriteFile("segments.ffconcat", []byte(manifest), 0o600); err != nil {
-		return err
-	}
-	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", "segments.ffconcat", "-c", "copy", "output." + policy.Extension}
-	return s.runWithOutput(ctx, nil, output, workDirectory, args, policy)
-}
-
-func (s Service) runWithOutput(ctx context.Context, source, output, directory *os.File, args []string, policy exportpolicy.Policy) error {
-	path := s.FFmpegPath
-	if path == "" {
-		path = "ffmpeg"
-	}
-	args = slices.Clone(args)
-	extraFiles := make([]*os.File, 0, 3)
-	if source != nil {
-		extraFiles = append(extraFiles, source) // Child descriptor 3; no original pathname is passed.
-	}
-	if output != nil {
-		extraFiles = append(extraFiles, output)
-		if len(args) == 0 {
-			return errors.New("ffmpeg output arguments are required")
-		}
-		outputArgs := slices.Clone(args[:len(args)-1])
-		outputLabel := filepath.Base(args[len(args)-1])
-		if outputLabel != "" && outputLabel != "." {
-			outputArgs = append(outputArgs, "-metadata", "videocutlist-output="+outputLabel)
-		}
-		if policy.FastStart {
-			outputArgs = append(outputArgs, "-movflags", "+faststart")
-		}
-		outputArgs = append(outputArgs, "-f", policy.Muxer)
-		outputDescriptor := 3 + len(extraFiles) - 1
-		args = append(outputArgs, fdinput.Path(uintptr(outputDescriptor)))
-	}
-	if directory != nil {
-		extraFiles = append(extraFiles, directory)
-	}
-	cmd := exec.Command(path, args...)
-	if directory != nil {
-		// Cmd.Dir is resolved before ExtraFiles are installed in the child;
-		// use the already-open parent descriptor, not its child slot.
-		cmd.Dir = fdinput.Directory(directory)
-	}
-	cmd.ExtraFiles = extraFiles
-	var stderr limitedBuffer
-	stderr.limit = maxStderrBytes
-	cmd.Stderr = &stderr
-	if err := runCommand(ctx, cmd); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %v", ErrCancelled, err)
-		}
-		if stderr.err != nil {
-			return fmt.Errorf("ffmpeg output exceeded limit: %w", stderr.err)
-		}
-		return fmt.Errorf("ffmpeg export failed: %w", err)
-	}
-	if stderr.err != nil {
-		return fmt.Errorf("ffmpeg output exceeded limit: %w", stderr.err)
-	}
-	return nil
-}
-
-func runCommand(ctx context.Context, cmd *exec.Cmd) error {
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		_ = terminate(cmd.Process)
-		timer := time.NewTimer(2 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			_ = cmd.Process.Kill()
-			<-done
-		}
-		return ctx.Err()
-	}
-}
-
-// sourceArgument names the inherited source descriptor for FFmpeg input. The
-// Linux and Darwin paths are seekable so input-side -ss works; other platforms
-// fall back to FFmpeg pipe syntax, where only output-side seeks work.
-func sourceArgument() string {
-	return fdinput.Path(3)
-}
-
-func validateStreamIndexes(indexes []int, streams []probe.Stream) error {
-	if len(indexes) == 0 {
-		return nil
-	}
-	known := map[int]bool{}
-	for _, stream := range streams {
-		known[stream.Index] = true
-	}
-	seen := map[int]bool{}
-	for _, index := range indexes {
-		if index < 0 || !known[index] {
-			return fmt.Errorf("unknown stream index %d", index)
-		}
-		if seen[index] {
-			return fmt.Errorf("duplicate stream index %d", index)
-		}
-		seen[index] = true
-	}
-	return nil
-}
-
-// ResolveRanges freezes the exact included ranges for an export selection.
-func ResolveRanges(segments []model.Segment, selection string, duration int64) []model.Segment {
-	included := make([]model.Segment, 0, len(segments))
-	for _, segment := range segments {
-		if segment.IsIncluded() {
-			included = append(included, segment)
-		}
-	}
-	if selection == "segments" {
-		return included
-	}
-	ordered := slices.Clone(included)
-	slices.SortFunc(ordered, func(a, b model.Segment) int { return cmp.Compare(a.StartMS, b.StartMS) })
-	var gaps []model.Segment
-	cursor := int64(0)
-	for _, segment := range ordered {
-		if cursor < segment.StartMS {
-			gaps = append(gaps, model.Segment{StartMS: cursor, EndMS: segment.StartMS})
-		}
-		if segment.EndMS > cursor {
-			cursor = segment.EndMS
-		}
-	}
-	if cursor < duration {
-		gaps = append(gaps, model.Segment{StartMS: cursor, EndMS: duration})
-	}
-	return gaps
-}
-
-func segmentStrategies(requested string, segments []model.Segment, keyframes []int64) []AppliedStrategy {
-	strategies := make([]AppliedStrategy, len(segments))
-	for i, segment := range segments {
-		strategy := requested
-		if requested == "hybrid_smart_cut" && !hasInteriorKeyframe(segment, keyframes) {
-			strategy = "stream_copy"
-		}
-		strategies[i] = AppliedStrategy{Segment: i + 1, Strategy: strategy}
-	}
-	return strategies
-}
-
-func uniformStrategy(strategies []AppliedStrategy) string {
-	if len(strategies) == 0 {
-		return ""
-	}
-	strategy := strategies[0].Strategy
-	for _, value := range strategies[1:] {
-		if value.Strategy != strategy {
-			return ""
-		}
-	}
-	return strategy
-}
-
-func hasPotentiallyInexactCut(segments []model.Segment, keyframes []int64) bool {
-	for _, segment := range segments {
-		if !slices.Contains(keyframes, segment.StartMS) {
-			return true
-		}
-	}
-	return false
 }
 
 func seconds(milliseconds int64) string {
@@ -927,86 +567,3 @@ func destinationRetention(d Destination, s Service) time.Duration {
 	}
 	return retention(s)
 }
-
-func (p preparedDestination) outputFileName(request Request, source string, segment int, at time.Time) (string, error) {
-	policy, ok := exportpolicy.For(request.Container)
-	if !ok {
-		return "", fmt.Errorf("%w: unsupported export container", ErrInvalidRequest)
-	}
-	values := map[string]string{"source": strings.TrimSuffix(filepath.Base(source), filepath.Ext(source)), "date": at.Format("20060102"), "time": at.Format("150405"), "segment": strconv.Itoa(segment + 1), "mode": request.Mode, "ext": policy.Extension}
-	name, err := RenderTemplate(request.FilenameTemplate, values)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidRequest, err)
-	}
-	for range 100 {
-		candidateName := name
-		if candidateName == "" {
-			candidateName = "cut-" + uniqueSuffix()
-		}
-		candidateName = strings.TrimSuffix(candidateName, "."+policy.Extension) + "-" + uniqueSuffix() + "." + policy.Extension
-		_, statErr := p.root.Lstat(candidateName)
-		if errors.Is(statErr, os.ErrNotExist) {
-			return candidateName, nil
-		}
-		if statErr != nil {
-			return "", statErr
-		}
-	}
-	return "", errors.New("could not allocate collision-safe export name")
-}
-
-func safeFailureMessage(err error) string {
-	if err == nil {
-		return "output could not be created"
-	}
-	var b strings.Builder
-	for _, character := range err.Error() {
-		if character < 32 || character == 127 {
-			b.WriteByte(' ')
-		} else if character == '/' || character == '\\' {
-			b.WriteByte('_')
-		} else {
-			b.WriteRune(character)
-		}
-		if b.Len() == 500 {
-			break
-		}
-	}
-	if b.Len() == 0 {
-		return "output could not be created"
-	}
-	return b.String()
-}
-
-func copyOpenFileToOpen(source, destination *os.File) error {
-	if source == nil || destination == nil {
-		return errors.New("copy file descriptors are required")
-	}
-	if _, err := destination.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	if err := destination.Truncate(0); err != nil {
-		return err
-	}
-	_, err := io.Copy(destination, source)
-	return err
-}
-
-type limitedBuffer struct {
-	bytes.Buffer
-	limit int
-	err   error
-}
-
-func (b *limitedBuffer) Write(data []byte) (int, error) {
-	if b.err != nil {
-		return 0, b.err
-	}
-	if b.Len()+len(data) > b.limit {
-		b.err = errors.New("stderr exceeds limit")
-		return 0, b.err
-	}
-	return b.Buffer.Write(data)
-}
-
-var _ io.Writer = (*limitedBuffer)(nil)
