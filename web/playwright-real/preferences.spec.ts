@@ -251,6 +251,9 @@ test("keeps the editor in view across phone, landscape and tablet sizes", async 
     [390, 844],
   ] as const) {
     await page.setViewportSize({ width, height });
+    await expect(page.getByRole("button", { name: "Show media library" })).toHaveCount(
+      width <= 1049 ? 1 : 0,
+    );
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Set out" })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("img", { name: "Waveform lane" })).toBeInViewport({ ratio: 1 });
