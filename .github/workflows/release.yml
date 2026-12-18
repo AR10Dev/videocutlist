@@ -139,6 +139,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          flags=()
+          if [[ "$TAG" == *-* ]]; then
+            flags=(--prerelease --latest=false)
+          fi
           gh release view "$TAG" || \
             gh release create "$TAG" --repo "$GH_REPO" --verify-tag \
-              --title "$TAG" --generate-notes
+              --title "$TAG" --generate-notes "${flags[@]}"
