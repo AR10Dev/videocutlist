@@ -2,6 +2,8 @@
 
 VideoCutList is a self-hosted web application for organizing video media, reviewing clips, and preparing exports. It scans configured media roots and uses FFmpeg/FFprobe for media operations.
 
+**Upgrading an existing installation?** Read the [upgrade and rollback guide](docs/runbooks/upgrade.md) first. Databases from before Goose require a separate installation; do not delete or overwrite the original files.
+
 ## Quick start (local source)
 
 Build from the repository root with Go 1.27.5 or newer, Node.js 26.15.0, pnpm 12.29.0 and Make:

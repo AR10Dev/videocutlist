@@ -24,12 +24,13 @@ func Apply(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("inspect database schema: %w", err)
 	}
 	if legacy {
-		return errors.New("pre-Goose development database is unsupported; stop the server and remove the database and its -wal/-shm files, or configure a new database path")
+		return errors.New("unsupported pre-Goose database: keep the original files, back them up and use a new database path; see docs/runbooks/upgrade.md for project transfer")
 	}
-	if err := apply(ctx, db, schema); err != nil {
-		return err
+	// WAL persists in the file header, so enable it only after recognizing the database.
+	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
+		return fmt.Errorf("enable WAL: %w", err)
 	}
-	return nil
+	return apply(ctx, db, schema)
 }
 
 func apply(ctx context.Context, db *sql.DB, migrations fs.FS) error {

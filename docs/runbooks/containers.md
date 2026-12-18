@@ -55,6 +55,8 @@ For a concrete HTTPS proxy example, backup/restore procedure, and capacity check
 
 ## Data and upgrades
 
+Follow the [upgrade and rollback guide](upgrade.md) before changing images. In particular, do not point a new container at a pre-Goose data volume.
+
 Persist `/var/lib/videocutlist/data`, `/var/cache/videocutlist/previews`, and `/var/lib/videocutlist/exports` as shown in Compose. The media mount is read-only. Back up the database and any exports you need before upgrading. Only the latest release is supported, and older database/configuration compatibility is not promised. Use the health/readiness endpoints after an upgrade. Do not remove application data as part of routine image updates.
 
 The checked-in Dockerfile installs FFmpeg and FFprobe, exposes port 8787, and retains a curl-based container health check. Hardening flags are applied by Compose and the local deployment script, not by the image itself; a bare `podman run` or `docker run` must specify equivalent restrictions.
