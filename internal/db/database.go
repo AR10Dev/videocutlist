@@ -27,7 +27,7 @@ func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	dsn := (&url.URL{
 		Scheme: "file", Path: absolutePath,
-		RawQuery: "_foreign_keys=on&_busy_timeout=5000&_journal_mode=wal",
+		RawQuery: "_foreign_keys=on&_busy_timeout=5000",
 	}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
