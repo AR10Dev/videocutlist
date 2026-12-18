@@ -113,6 +113,10 @@ test("narrow drawers keep focus out of the editor until dismissed", async ({ pag
   await expect(page.locator("body")).toHaveCSS("overflow", "auto");
   const showMedia = page.getByRole("button", { name: "Show media library" });
   await expect(showMedia).toBeFocused();
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await settings.click();
+  await page.getByRole("button", { name: "Back to editor" }).click();
+  await expect(settings).toBeFocused();
 
   const showTasks = page.getByRole("button", { name: "Show editing tools" });
   await showTasks.click();
@@ -236,6 +240,31 @@ test("settings fit at 320px and return focus to the opener", async ({ page }) =>
   await expect(settings).toBeFocused();
 });
 
+test("reports when the browser has no fullscreen API", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLVideoElement.prototype, "requestFullscreen", { value: undefined });
+  });
+  await openMedia(page);
+  await page.getByRole("button", { name: "Fullscreen" }).click();
+  await expect(page.getByRole("alert")).toContainText("Fullscreen is unavailable");
+});
+
+test("a marker at the start of the ruler is reachable through the rounded surface", async ({
+  page,
+}) => {
+  await openMedia(page);
+  await page.getByLabel("Timeline playhead").fill("0");
+  await page.getByRole("button", { name: "Set in" }).click();
+  const marker = page.locator(".timeline-in");
+  await expect(marker).toBeVisible();
+  expect(
+    await marker.evaluate((el) => {
+      const { left, top, width } = el.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2 + 1, top + 1) === el;
+    }),
+  ).toBe(true);
+});
+
 test("keeps the editor in view across phone, landscape and tablet sizes", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await openMedia(page);
@@ -288,15 +317,21 @@ test("keeps motion reduced and overflow local at a narrow viewport", async ({ pa
   );
   await setRange(page, 100, 700);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("1 cut", { exact: true })).toBeVisible();
+  const range = page.getByRole("status", { name: "Cut range" });
+  await expect(range).toContainText("In marker 00:00.100. Out marker 00:00.700.");
+  const readout = page.getByRole("button", { name: /Cut 1 of 1/ });
+  await expect(readout).toContainText("00:00.100 – 00:00.700");
   await setRange(page, 1200, 2300);
-  await expect(page.getByText("2 cuts", { exact: true })).toBeVisible();
-  await openTask(page, "Cuts");
+  await expect(page.getByRole("button", { name: "Cuts (2)" })).toBeVisible();
+  const selected = page.getByRole("button", { name: /Cut 2 of 2/ });
+  await selected.click();
+  await expect(page.getByRole("tab", { name: "Cuts" })).toBeFocused();
   await expect(page.locator(".cut-row[data-segment-id]")).toHaveCount(2);
   await expect(page.locator(".cut-inspector")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Remove cut 2" })).toBeVisible();
   await expect(page.getByLabel("Label cut 2")).toBeVisible();
   await page.getByRole("button", { name: "Close editing tools" }).click();
+  await expect(selected).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const timelineOverflow = await page.locator(".timeline-scroll").evaluate((element) => ({
     client: element.clientWidth,

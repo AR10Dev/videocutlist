@@ -7,6 +7,9 @@ import {
   ChevronsRight,
   ListVideo,
   ListStart,
+  LogIn,
+  LogOut,
+  Maximize,
   Pause,
   Play,
   SkipBack,
@@ -20,7 +23,7 @@ import { useWorkspace } from "../../app/WorkspaceContext";
 
 type PlaybackButtonProps = {
   label: string;
-  children?: JSX.Element;
+  children: JSX.Element;
   variant?: "icon" | "play" | "marker";
   pressed?: boolean;
   disabled?: boolean;
@@ -30,7 +33,7 @@ type PlaybackButtonProps = {
 
 const playbackStyles = {
   icon: "btn btn-sm btn-square btn-ghost",
-  play: "btn btn-sm btn-square btn-primary btn-circle",
+  play: "btn btn-sm btn-primary btn-circle",
   marker: "btn btn-sm",
 };
 
@@ -46,7 +49,8 @@ function PlaybackButton(props: PlaybackButtonProps) {
         onClick={props.onClick}
         disabled={props.disabled}
       >
-        {props.children ?? props.label}
+        {props.children}
+        {props.variant === "marker" && props.label}
       </Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content class="z-50 rounded border border-base-content/18 bg-neutral px-2 py-[5px] text-xs text-neutral-content">
@@ -80,11 +84,12 @@ export function PreviewPlayer() {
     const request = !document.fullscreenElement
       ? videoElement?.requestFullscreen?.()
       : document.exitFullscreen?.();
-    void request?.catch(() =>
+    const unavailable = () =>
       workspace.editor.setEditorStatus(
         "Fullscreen is unavailable. Check your browser permissions.",
-      ),
-    );
+      );
+    if (request) void request.catch(unavailable);
+    else unavailable();
   };
   const jumpToCut = (direction: -1 | 1) => {
     const cuts = workspace.editor
@@ -155,61 +160,6 @@ export function PreviewPlayer() {
                   ? "Preparing preview playback"
                   : "Preview paused"}
             </span>
-            <PlaybackButton label="Previous cut" onClick={() => jumpToCut(-1)}>
-              <ChevronsLeft size={18} aria-hidden="true" />
-            </PlaybackButton>
-            <PlaybackButton label="Previous preview step" keyshortcuts="," onClick={() => step(-1)}>
-              <SkipBack size={18} aria-hidden="true" />
-            </PlaybackButton>
-            <PlaybackButton
-              label={workspace.preview.playbackIntent() ? "Pause preview" : "Play preview"}
-              variant="play"
-              keyshortcuts="Space"
-              disabled={!canStreamPreview()}
-              onClick={togglePlayback}
-            >
-              {workspace.preview.playbackIntent() ? (
-                <Pause size={22} aria-hidden="true" />
-              ) : (
-                <Play size={22} aria-hidden="true" />
-              )}
-            </PlaybackButton>
-            <PlaybackButton label="Next preview step" keyshortcuts="." onClick={() => step(1)}>
-              <SkipForward size={18} aria-hidden="true" />
-            </PlaybackButton>
-            <PlaybackButton label="Next cut" onClick={() => jumpToCut(1)}>
-              <ChevronsRight size={18} aria-hidden="true" />
-            </PlaybackButton>
-            <PlaybackButton
-              label="Play selected segment"
-              keyshortcuts="P"
-              disabled={!workspace.editor.activeSegment() || !canStreamPreview()}
-              onClick={() => workspace.preview.playActiveSegment(false)}
-            >
-              <ListStart size={18} aria-hidden="true" />
-            </PlaybackButton>
-            <PlaybackButton
-              label="Preview selected segments"
-              keyshortcuts="R"
-              disabled={!workspace.editor.present().segments.length || !canStreamPreview()}
-              onClick={workspace.preview.playOrderedSegments}
-            >
-              <ListVideo size={18} aria-hidden="true" />
-            </PlaybackButton>
-            <PlaybackButton
-              label="Set in"
-              variant="marker"
-              keyshortcuts="I"
-              onClick={() => workspace.editor.startSegmentAt(workspace.preview.watchedPosition())}
-            />
-            <PlaybackButton
-              label="Set out"
-              variant="marker"
-              keyshortcuts="O"
-              onClick={() =>
-                workspace.editor.setMarker("outMs", workspace.preview.watchedPosition())
-              }
-            />
             <div class="volume-control gap-1" role="group" aria-label="Preview audio">
               <PlaybackButton
                 label={workspace.muted() ? "Unmute preview" : "Mute preview"}
@@ -246,6 +196,69 @@ export function PreviewPlayer() {
                 }}
               />
             </div>
+            <PlaybackButton label="Previous cut" onClick={() => jumpToCut(-1)}>
+              <ChevronsLeft size={18} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton label="Previous preview step" keyshortcuts="," onClick={() => step(-1)}>
+              <SkipBack size={18} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton
+              label={workspace.preview.playbackIntent() ? "Pause preview" : "Play preview"}
+              variant="play"
+              keyshortcuts="Space"
+              disabled={!canStreamPreview()}
+              onClick={togglePlayback}
+            >
+              {workspace.preview.playbackIntent() ? (
+                <Pause size={22} aria-hidden="true" />
+              ) : (
+                <Play fill="currentColor" size={18} aria-hidden="true" />
+              )}
+            </PlaybackButton>
+            <PlaybackButton label="Next preview step" keyshortcuts="." onClick={() => step(1)}>
+              <SkipForward size={18} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton label="Next cut" onClick={() => jumpToCut(1)}>
+              <ChevronsRight size={18} aria-hidden="true" />
+            </PlaybackButton>
+
+            <PlaybackButton
+              label="Set in"
+              variant="marker"
+              keyshortcuts="I"
+              onClick={() => workspace.editor.startSegmentAt(workspace.preview.watchedPosition())}
+            >
+              <LogIn size={16} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton
+              label="Set out"
+              variant="marker"
+              keyshortcuts="O"
+              onClick={() =>
+                workspace.editor.setMarker("outMs", workspace.preview.watchedPosition())
+              }
+            >
+              <LogOut size={16} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton
+              label="Play selected segment"
+              keyshortcuts="P"
+              disabled={!workspace.editor.activeSegment() || !canStreamPreview()}
+              onClick={() => workspace.preview.playActiveSegment(false)}
+            >
+              <ListStart size={18} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton
+              label="Preview selected segments"
+              keyshortcuts="R"
+              disabled={!workspace.editor.present().segments.length || !canStreamPreview()}
+              onClick={workspace.preview.playOrderedSegments}
+            >
+              <ListVideo size={18} aria-hidden="true" />
+            </PlaybackButton>
+            <PlaybackButton label="Fullscreen" disabled={!canStreamPreview()} onClick={fullscreen}>
+              <Maximize size={17} aria-hidden="true" />
+            </PlaybackButton>
           </div>
         </div>
       </div>
