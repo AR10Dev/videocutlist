@@ -5,6 +5,8 @@ import { createAccessBootstrap } from "./features/access/bootstrap";
 import { render } from "@solidjs/web";
 import { App } from "./App";
 import { AccessGate } from "./features/access/AccessGate";
+import { Desktop } from "./DesktopPicker";
+import { desktopBridge } from "./desktop";
 import "./style.css";
 
 function Bootstrap() {
@@ -24,11 +26,15 @@ function Bootstrap() {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing application root.");
+const bridge = desktopBridge();
 render(
-  () => (
-    <RegistryProvider>
-      <Bootstrap />
-    </RegistryProvider>
-  ),
+  () =>
+    bridge ? (
+      <Desktop bridge={bridge} />
+    ) : (
+      <RegistryProvider>
+        <Bootstrap />
+      </RegistryProvider>
+    ),
   root,
 );

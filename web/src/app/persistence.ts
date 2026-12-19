@@ -84,6 +84,7 @@ function errorFromCause(cause: Cause.Cause<unknown>, fallback: string): Error {
 export function createPersistencePolicy(
   runtime: Atom.AtomRuntime<KeyValueStore.KeyValueStore>,
   registry: AtomRegistry.AtomRegistry,
+  workspaceId?: string,
 ) {
   function value<S extends Schema.ConstraintCodec<unknown, unknown, never, never>>(options: {
     key: string;
@@ -106,7 +107,10 @@ export function createPersistencePolicy(
     let edited = false;
 
     const withStore = <A, E>(use: (store: KeyValueStore.KeyValueStore) => Effect.Effect<A, E>) =>
-      KeyValueStore.KeyValueStore.use((store) => use(options.storage?.(store) ?? store));
+      KeyValueStore.KeyValueStore.use((base) => {
+        const store = workspaceId ? KeyValueStore.prefix(base, `desktop.${workspaceId}.`) : base;
+        return use(options.storage?.(store) ?? store);
+      });
     const jsonSchema = Schema.fromJsonString(Schema.toCodecJson(options.schema));
     const decodeStored = Schema.decodeUnknownEffect(jsonSchema);
     const initialize = runtime.atom(

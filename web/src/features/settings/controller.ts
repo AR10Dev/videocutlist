@@ -13,7 +13,6 @@ import type {
 import { runServerMutation, serverResultError, type ServerState } from "../../app/server";
 import {
   validFilenameTemplateLength,
-  defaultBrowserPreferences,
   validRuntimeSettingsInput,
   type BrowserPreferences,
 } from "./model";
@@ -197,7 +196,12 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
         Effect.try({
           try: () => ({
             ...value,
-            endpoint: new URL(value.endpoint, api.url("settings")).toString(),
+            endpoint: new URL(
+              value.endpoint,
+              server.desktop?.server
+                ? server.desktop.server.replace(/\/+$/, "") + "/api/v2/settings"
+                : api.url("settings"),
+            ).toString(),
           }),
           catch: () => new Error(mcpRefreshMessage),
         }),
@@ -482,7 +486,7 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
             if (disposed) return;
             const next =
               update.type === "reset"
-                ? defaultBrowserPreferences
+                ? server.preferenceDefaults
                 : { ...registry.get(server.preferences.value), ...update.changes };
             registry.set(server.preferences.value, next);
           }),
@@ -513,7 +517,9 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
     Effect.all(
       [
         get.setResult(settingsLoad, undefined).pipe(Effect.catch(() => Effect.void)),
-        get.setResult(mcpLoad, {}).pipe(Effect.catch(() => Effect.void)),
+        server.desktop?.server === ""
+          ? Effect.void
+          : get.setResult(mcpLoad, {}).pipe(Effect.catch(() => Effect.void)),
       ],
       { concurrency: "unbounded" },
     ),

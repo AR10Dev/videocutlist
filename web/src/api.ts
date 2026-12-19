@@ -73,6 +73,7 @@ export type Authentication =
 
 export type ClientConfiguration = {
   serverBaseUrl: string;
+  desktop?: { id: string; server: string };
   authentication: Authentication;
 };
 

@@ -25,6 +25,7 @@ import { ExportView } from "./features/export/ExportView";
 import { LibraryView } from "./features/media/LibraryView";
 import { SettingsView } from "./features/settings/SettingsView";
 import { ProjectDialog } from "./features/projects/ProjectDialog";
+import { authenticationRequiredEvent } from "./api";
 import { ProjectNotices } from "./features/projects/ProjectNotices";
 import { createWorkspaceController } from "./app/controller";
 import { createWorkspacePanelController } from "./app/panelController";
@@ -36,10 +37,16 @@ import {
 } from "./components/ConfirmDialog";
 import { applyAppearance } from "./features/settings/model";
 
-export function App() {
+export function App(props: { workspace?: string; switchWorkspace?: () => void }) {
   const controller = createWorkspaceController();
   const confirmation = createConfirmation();
   const { selected, projectName, revision } = controller;
+  const [accessExpired, setAccessExpired] = createSignal(false);
+  if (controller.server.desktop?.server) {
+    const expired = () => setAccessExpired(true);
+    window.addEventListener(authenticationRequiredEvent, expired);
+    onCleanup(() => window.removeEventListener(authenticationRequiredEvent, expired));
+  }
   const projectSaveState = controller.projects.saveState;
   const { settingsOpen, setSettingsOpen, openSettings, appearance } = controller.settings;
   createEffect(appearance, (preference) => {
@@ -144,6 +151,19 @@ export function App() {
     if (identity === controller.server.registry.get(controller.workspaceIdentity))
       controller.projects.newProject(accepted);
   };
+  async function switchWorkspace() {
+    if (
+      await confirmation.confirm({
+        title: "Switch workspace?",
+        message: `Leave ${props.workspace}? Unsaved changes may be lost. Local jobs and active downloads will stop. Server jobs keep running.`,
+        action: "Switch workspace",
+      })
+    )
+      props.switchWorkspace?.();
+  }
+  const Notices = () => (
+    <ProjectNotices reconnect={accessExpired() ? () => void switchWorkspace() : undefined} />
+  );
   const closeSettings = () => {
     setSettingsOpen(false);
     scheduleFrame(() => {
@@ -305,6 +325,20 @@ export function App() {
                   <CircleHelp size={15} aria-hidden="true" /> Keyboard help
                 </DropdownMenu.Item>
               </li>
+              <Show when={props.workspace}>
+                <li>
+                  <DropdownMenu.Item
+                    as="button"
+                    class="grid data-highlighted:bg-base-300"
+                    onSelect={() => void switchWorkspace()}
+                  >
+                    Switch workspace
+                    <span class="truncate text-xs font-normal" title={props.workspace}>
+                      {props.workspace}
+                    </span>
+                  </DropdownMenu.Item>
+                </li>
+              </Show>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu>
@@ -351,7 +385,7 @@ export function App() {
             <ProjectHeader />
           </Show>
           <Show when={!drawerId()}>
-            <ProjectNotices />
+            <Notices />
           </Show>
           <Show when={projectToolsOpen()}>
             <ProjectDialog
@@ -462,7 +496,7 @@ export function App() {
               <ProjectHeader />
             </Show>
             <Show when={drawerId() === "media-panel"}>
-              <ProjectNotices />
+              <Notices />
             </Show>
             <LibraryView
               onChoose={(item) => {
@@ -564,7 +598,7 @@ export function App() {
               </Show>
             </div>
             <Show when={drawerId() === "segments-panel"}>
-              <ProjectNotices />
+              <Notices />
             </Show>
             <Tabs.Content
               id="cuts-tabpanel"

@@ -12,7 +12,7 @@ import {
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { MCPSettings } from "./MCPSettings";
 
-const sections = [
+const allSections = [
   ["browser", "General"],
   ["exports", "Export"],
   ["library", "Media library"],
@@ -34,6 +34,11 @@ export function SettingsView(props: { onClose: () => void }) {
   let closeButton: HTMLButtonElement | undefined;
   onSettled(() => closeButton?.focus());
   const workspace = useWorkspace();
+  const desktop = workspace.server.desktop;
+  const local = desktop?.server === "";
+  const sections = allSections.filter(([id]) => !local || id !== "mcp");
+  const labelFor = (id: string, label: string) =>
+    local && id === "processing" ? "Processing" : label;
   const {
     settings,
     appearance,
@@ -70,7 +75,9 @@ export function SettingsView(props: { onClose: () => void }) {
           value={section()}
           onChange={(event) => setSection(event.currentTarget.value)}
         >
-          <For each={sections}>{([id, label]) => <option value={id}>{label}</option>}</For>
+          <For each={sections}>
+            {([id, label]) => <option value={id}>{labelFor(id, label)}</option>}
+          </For>
         </select>
       </header>
       <nav class="settings-nav" aria-label="Settings sections">
@@ -86,7 +93,7 @@ export function SettingsView(props: { onClose: () => void }) {
                 aria-current={section() === id ? "true" : undefined}
                 onClick={() => setSection(id)}
               >
-                {label}
+                {labelFor(id, label)}
               </button>
             </>
           )}
@@ -143,9 +150,12 @@ export function SettingsView(props: { onClose: () => void }) {
             </div>
           </div>
           <div class="settings-reset">
-            <p>Reset appearance, playback and export defaults for this browser.</p>
+            <p>
+              Reset appearance, playback and export defaults for this{" "}
+              {desktop ? "workspace" : "browser"}.
+            </p>
             <button class="btn btn-sm" type="button" onClick={() => void resetBrowserPreferences()}>
-              Reset browser preferences
+              Reset {desktop ? "workspace" : "browser"} preferences
             </button>
           </div>
         </section>
@@ -193,7 +203,11 @@ export function SettingsView(props: { onClose: () => void }) {
           <h3 id="library-settings-heading" tabindex={-1}>
             Media library
           </h3>
-          <p>The server sets media locations. Only aliases and availability are shown.</p>
+          <p>
+            {local
+              ? "Switch workspace to choose another media folder."
+              : "The server sets media locations. Only aliases and availability are shown."}
+          </p>
           <Show when={libraryRoots().length > 0} fallback={<p>No media roots configured.</p>}>
             <div class="library-roots" aria-label="Media roots">
               <For each={libraryRoots()}>
@@ -233,7 +247,10 @@ export function SettingsView(props: { onClose: () => void }) {
             Destinations
           </h3>
           <p>
-            Destinations are deployment-managed and read-only. Original media is never modified.
+            {local
+              ? "Choose the export folder in the workspace picker."
+              : "Destinations are deployment-managed and read-only."}{" "}
+            Original media is never modified.
           </p>
           <ul aria-label="Destination settings">
             <For each={runtimeSettings()?.destinations}>
@@ -244,8 +261,12 @@ export function SettingsView(props: { onClose: () => void }) {
                     <p>{destination.description}</p>
                   </Show>
                   <p>
-                    {destination.kind === "download" ? "Browser download" : "Saved export"} ·
-                    Retention: {destination.retention ?? "durable"}
+                    {destination.kind === "download"
+                      ? desktop
+                        ? "Download"
+                        : "Browser download"
+                      : "Saved export"}{" "}
+                    · Retention: {destination.retention ?? "durable"}
                   </p>
                 </li>
               )}
@@ -261,7 +282,7 @@ export function SettingsView(props: { onClose: () => void }) {
           aria-labelledby="processing-settings-heading"
         >
           <h3 id="processing-settings-heading" tabindex={-1}>
-            Server
+            {local ? "Processing" : "Server"}
           </h3>
           <p>
             Changes apply live. Export concurrency (1–64) also limits detection and library jobs:
@@ -474,7 +495,9 @@ export function SettingsView(props: { onClose: () => void }) {
           }
         >
           {browserSection()
-            ? "These preferences only affect this browser."
+            ? desktop
+              ? "These preferences only affect this workspace."
+              : "These preferences only affect this browser."
             : serverSettingsStatus()}
         </p>
         <Show when={!browserSection()}>

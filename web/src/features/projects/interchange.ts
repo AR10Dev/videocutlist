@@ -6,6 +6,7 @@ import {
   validInterchangeFileSize,
   type NativeMediaApiClient,
 } from "../../api";
+import { desktopBridge } from "../../desktop";
 
 export type InterchangeFormat = "csv" | "chapters";
 
@@ -141,6 +142,12 @@ export function readInterchangeAttachment(
 }
 
 export function downloadInterchangeAttachment(attachment: { blob: Blob; filename: string }) {
+  const bridge = desktopBridge();
+  if (bridge)
+    return Effect.tryPromise({
+      try: async () => bridge.SaveCutList(attachment.filename, await attachment.blob.text()),
+      catch: (error) => new Error(String(error)),
+    });
   return Effect.acquireUseRelease(
     Effect.try(() => URL.createObjectURL(attachment.blob)),
     (url) =>

@@ -50,6 +50,8 @@ import {
 type Media = EffectApiTypes.Media;
 
 export interface ServerState extends Readonly<ReturnType<typeof createJobObservation>> {
+  readonly desktop: ClientConfiguration["desktop"];
+  readonly preferenceDefaults: typeof defaultBrowserPreferences;
   readonly api: ApiClient & Pick<NativeMediaApiClient, "mediaRequest">;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly runtime: Atom.AtomRuntime<KeyValueStore.KeyValueStore>;
@@ -100,11 +102,15 @@ export function createServerState(
   const generatedApi = createGeneratedApi(configuration);
 
   const runtime = Atom.runtime(browserPersistenceLayer);
-  const persistence = createPersistencePolicy(runtime, registry);
+  const persistence = createPersistencePolicy(runtime, registry, configuration.desktop?.id);
+  const preferenceDefaults =
+    configuration.desktop?.server === ""
+      ? { ...defaultBrowserPreferences, lastDestinationId: "server" }
+      : defaultBrowserPreferences;
   const preferences = persistence.value({
     key: browserPreferencesKey,
     schema: browserPreferencesSchema,
-    defaultValue: defaultBrowserPreferences,
+    defaultValue: preferenceDefaults,
     legacy: {
       restore: (store) =>
         Effect.gen(function* () {
@@ -216,6 +222,8 @@ export function createServerState(
   return {
     api,
     registry,
+    desktop: configuration.desktop,
+    preferenceDefaults,
     runtime,
     persistence,
     preferences,

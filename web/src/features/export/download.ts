@@ -4,6 +4,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { onCleanup } from "solid-js";
 import type { Authentication, StreamingApiClient } from "../../api";
+import { desktopBridge } from "../../desktop";
 import type { ServerState } from "../../app/server";
 
 export function createExportDownload(
@@ -224,5 +225,22 @@ export function downloadExport(
   name: string,
   authentication: Authentication,
 ): Effect.Effect<void, Error> {
+  const bridge = desktopBridge();
+  if (bridge)
+    return Effect.tryPromise({
+      try: async (signal) => {
+        const id = crypto.randomUUID();
+        const cancel = () => {
+          bridge.CancelDownload(id).catch(() => undefined);
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          await bridge.Download(id, path, name);
+        } finally {
+          signal.removeEventListener("abort", cancel);
+        }
+      },
+      catch: (error) => new Error(String(error)),
+    });
   return Effect.suspend(() => streamDownload(api, api.mediaUrl(path), name, authentication));
 }

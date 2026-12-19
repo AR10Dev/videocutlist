@@ -1,11 +1,19 @@
 import { Show } from "solid-js";
 import { useWorkspace } from "../../app/WorkspaceContext";
 
-export function ProjectNotices() {
+export function ProjectNotices(props: { reconnect: (() => void) | undefined }) {
   const workspace = useWorkspace();
   const missing = () => workspace.projects.saveConflict() === "not_found";
   return (
     <div class="workspace-notices">
+      <Show when={props.reconnect}>
+        <div class="alert alert-soft alert-warning">
+          <span role="alert">Server access expired. Reopen the workspace to sign in again.</span>
+          <button class="btn btn-sm" type="button" onClick={() => props.reconnect?.()}>
+            Switch workspace
+          </button>
+        </div>
+      </Show>
       <Show when={workspace.projects.restoration().failure}>
         {(failure) => (
           <div class="alert alert-soft alert-warning pointer-events-none!" role="alert">
