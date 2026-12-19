@@ -8,11 +8,18 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"videocutlist/internal/db/migrations"
 
 	_ "modernc.org/sqlite"
 )
+
+// DatabaseURL keeps Windows drive letters in the SQLite URI path, not the host.
+func DatabaseURL(absolutePath string) url.URL {
+	path := "/" + strings.TrimPrefix(filepath.ToSlash(absolutePath), "/")
+	return url.URL{Scheme: "file", Path: path}
+}
 
 func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" {
@@ -25,11 +32,9 @@ func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve database path: %w", err)
 	}
-	dsn := (&url.URL{
-		Scheme: "file", Path: absolutePath,
-		RawQuery: "_foreign_keys=on&_busy_timeout=5000",
-	}).String()
-	db, err := sql.Open("sqlite", dsn)
+	dsn := DatabaseURL(absolutePath)
+	dsn.RawQuery = "_foreign_keys=on&_busy_timeout=5000"
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"os"
 	"path/filepath"
 
@@ -26,8 +25,9 @@ func runExportOwnershipCommand(ctx context.Context, command string) (runErr erro
 		return err
 	}
 	// Maintenance must use an existing installation, without creating or migrating its database.
-	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String()
-	database, err := sql.Open("sqlite", dsn)
+	dsn := store.DatabaseURL(path)
+	dsn.RawQuery = "mode=ro"
+	database, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return err
 	}

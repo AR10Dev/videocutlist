@@ -9,6 +9,18 @@ import (
 	"testing"
 )
 
+func TestDatabaseURL(t *testing.T) {
+	for path, want := range map[string]string{
+		filepath.FromSlash("C:/Video Cuts/#1.db"): "file:///C:/Video%20Cuts/%231.db",
+		"/video/100%.db": "file:///video/100%25.db",
+	} {
+		u := DatabaseURL(path)
+		if got := u.String(); got != want {
+			t.Errorf("%q: got %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestRejectPreGooseDatabase(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "legacy.db")
