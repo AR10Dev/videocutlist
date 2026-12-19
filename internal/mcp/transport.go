@@ -174,26 +174,10 @@ func (t *Transport) isShuttingDown() bool {
 func (t *Transport) Shutdown(ctx context.Context) error {
 	t.mu.Lock()
 	t.shuttingDown = true
-	calls := make([]*requestAssociation, 0, len(t.activeCalls))
-	cancels := make([]context.CancelFunc, 0, len(t.activeCalls))
-	for association := range t.activeCalls {
-		association.sealed = true
-		delete(t.associations, association.token)
-		calls = append(calls, association)
-		if association.claimed && association.appCancel != nil {
-			cancels = append(cancels, association.appCancel)
-		}
-	}
+	calls, cancels := t.sealCallsLocked("")
 	t.mu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
-	for _, association := range calls {
-		select {
-		case <-association.dispatchDone:
-		case <-ctx.Done():
-			return fmt.Errorf("wait for MCP application calls: %w", ctx.Err())
-		}
+	if err := drainCalls(ctx, calls, cancels); err != nil {
+		return fmt.Errorf("wait for MCP application calls: %w", err)
 	}
 	if err := t.waitForAdmissions(ctx); err != nil {
 		return err
@@ -206,12 +190,7 @@ func (t *Transport) Shutdown(ctx context.Context) error {
 	}
 	t.mu.Unlock()
 	for id, entry := range sessions {
-		closeServerSession(entry.server, id)
-		t.mu.Lock()
-		if t.sessions[id] == entry {
-			delete(t.sessions, id)
-		}
-		t.mu.Unlock()
+		t.closeSession(id, entry)
 	}
 	return nil
 }
@@ -248,10 +227,25 @@ func (t *Transport) cancelSessionCalls(ctx context.Context, sessionID string) er
 		return nil
 	}
 	entry.closing = true
+	calls, cancels := t.sealCallsLocked(sessionID)
+	t.mu.Unlock()
+	if err := drainCalls(ctx, calls, cancels); err != nil {
+		t.mu.Lock()
+		if t.sessions[sessionID] == entry {
+			entry.closing = false
+		}
+		t.mu.Unlock()
+		return fmt.Errorf("wait for MCP session calls: %w", err)
+	}
+	return nil
+}
+
+// An empty session ID seals all calls during shutdown. Cancel only after releasing t.mu.
+func (t *Transport) sealCallsLocked(sessionID string) ([]*requestAssociation, []context.CancelFunc) {
 	var calls []*requestAssociation
 	var cancels []context.CancelFunc
 	for association := range t.activeCalls {
-		if association.sessionID != sessionID {
+		if sessionID != "" && association.sessionID != sessionID {
 			continue
 		}
 		association.sealed = true
@@ -261,7 +255,10 @@ func (t *Transport) cancelSessionCalls(ctx context.Context, sessionID string) er
 			cancels = append(cancels, association.appCancel)
 		}
 	}
-	t.mu.Unlock()
+	return calls, cancels
+}
+
+func drainCalls(ctx context.Context, calls []*requestAssociation, cancels []context.CancelFunc) error {
 	for _, cancel := range cancels {
 		cancel()
 	}
@@ -269,12 +266,7 @@ func (t *Transport) cancelSessionCalls(ctx context.Context, sessionID string) er
 		select {
 		case <-association.dispatchDone:
 		case <-ctx.Done():
-			t.mu.Lock()
-			if current := t.sessions[sessionID]; current == entry {
-				current.closing = false
-			}
-			t.mu.Unlock()
-			return fmt.Errorf("wait for MCP session calls: %w", ctx.Err())
+			return ctx.Err()
 		}
 	}
 	return nil

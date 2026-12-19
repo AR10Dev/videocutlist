@@ -90,12 +90,7 @@ func (t *Transport) finishInitialization(id string) {
 	}
 	entry.closing = true
 	t.mu.Unlock()
-	closeServerSession(entry.server, id)
-	t.mu.Lock()
-	if t.sessions[id] == entry {
-		delete(t.sessions, id)
-	}
-	t.mu.Unlock()
+	t.closeSession(id, entry)
 }
 func (t *Transport) removeSession(id string) {
 	t.mu.Lock()
@@ -107,6 +102,9 @@ func (t *Transport) removeSession(id string) {
 	if entry == nil {
 		return
 	}
+	t.closeSession(id, entry)
+}
+func (t *Transport) closeSession(id string, entry *session) {
 	closeServerSession(entry.server, id)
 	t.mu.Lock()
 	if t.sessions[id] == entry {
@@ -134,12 +132,7 @@ func (t *Transport) pruneSessions(now time.Time) {
 	}
 	t.mu.Unlock()
 	for _, stale := range stale {
-		closeServerSession(stale.entry.server, stale.id)
-		t.mu.Lock()
-		if t.sessions[stale.id] == stale.entry {
-			delete(t.sessions, stale.id)
-		}
-		t.mu.Unlock()
+		t.closeSession(stale.id, stale.entry)
 	}
 }
 func serverHasInitializedSession(server *sdk.Server, id string) bool {
