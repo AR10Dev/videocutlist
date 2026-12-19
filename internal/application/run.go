@@ -116,7 +116,7 @@ func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error)
 	for _, alias := range aliases {
 		roots = append(roots, index.Root{Alias: alias, Path: cfg.MediaRoots[alias]})
 	}
-	scanner, err := index.NewScannerWithLimits(roots, probe.Client{Path: cfg.FFprobePath}, index.ScanLimits{MaxFiles: cfg.MediaMaxFiles, MaxDepth: cfg.MediaMaxDepth})
+	scanner, err := index.NewScanner(roots, probe.Client{Path: cfg.FFprobePath}, index.ScanLimits{MaxFiles: cfg.MediaMaxFiles, MaxDepth: cfg.MediaMaxDepth})
 	if err != nil {
 		return err
 	}

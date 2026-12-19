@@ -89,11 +89,7 @@ type Scanner struct {
 	status   map[string]RootStatus
 }
 
-func NewScanner(roots []Root, prober probe.Runner) (*Scanner, error) {
-	return NewScannerWithLimits(roots, prober, ScanLimits{})
-}
-
-func NewScannerWithLimits(roots []Root, prober probe.Runner, limits ScanLimits) (*Scanner, error) {
+func NewScanner(roots []Root, prober probe.Runner, limits ScanLimits) (*Scanner, error) {
 	if prober == nil {
 		return nil, errors.New("media prober is required")
 	}

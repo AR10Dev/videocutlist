@@ -43,7 +43,7 @@ func TestQueuedExportChecksOpenedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := index.NewScanner([]index.Root{{Alias: "media", Path: root}}, probe.Client{})
+	scanner, err := index.NewScanner([]index.Root{{Alias: "media", Path: root}}, probe.Client{}, index.ScanLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}

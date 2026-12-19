@@ -45,7 +45,7 @@ func TestEmbeddedTrackThroughIndexedDescriptor(t *testing.T) {
 	if err := catalog.ReconcileRoots(t.Context(), map[string]string{"media": root}); err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := index.NewScanner([]index.Root{{Alias: "media", Path: root}}, probe.Client{Path: ffprobe})
+	scanner, err := index.NewScanner([]index.Root{{Alias: "media", Path: root}}, probe.Client{Path: ffprobe}, index.ScanLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
