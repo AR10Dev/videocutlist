@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,8 +88,10 @@ func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes 
 		args = append(args, "-skip_frame", "nokey")
 	}
 	args = append(args, "-show_frames", "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", fdinput.Path(3))
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.ExtraFiles = []*os.File{source}
+	cmd := processio.CommandContext(ctx, path, args...)
+	if err := fdinput.Attach(cmd, source); err != nil {
+		return nil, err
+	}
 	stderr := processio.NewLimitedBuffer(maxOutputBytes, ErrOutputTooLarge)
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
@@ -153,21 +154,25 @@ func (c Client) ProbeFile(ctx context.Context, source *os.File) (Metadata, error
 	if source == nil {
 		return Metadata{}, errors.New("ffprobe source is required")
 	}
-	return c.run(ctx, fdinput.Path(3), []*os.File{source})
+	return c.run(ctx, fdinput.Path(3), source)
 }
 
-func (c Client) run(ctx context.Context, input string, files []*os.File) (Metadata, error) {
+func (c Client) run(ctx context.Context, input string, source *os.File) (Metadata, error) {
 	path := c.Path
 	if path == "" {
 		path = "ffprobe"
 	}
-	cmd := exec.CommandContext(ctx, path,
+	cmd := processio.CommandContext(ctx, path,
 		"-v", "error",
 		"-show_entries", "format=duration,format_name:stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,channels:stream_tags=language:stream_disposition",
 		"-of", "json",
 		input,
 	)
-	cmd.ExtraFiles = files
+	if source != nil {
+		if err := fdinput.Attach(cmd, source); err != nil {
+			return Metadata{}, err
+		}
+	}
 	stdout := processio.NewLimitedBuffer(maxOutputBytes, ErrOutputTooLarge)
 	stderr := processio.NewLimitedBuffer(maxOutputBytes, ErrOutputTooLarge)
 	cmd.Stdout, cmd.Stderr = stdout, stderr

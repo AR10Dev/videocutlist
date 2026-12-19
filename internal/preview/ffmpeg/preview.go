@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
 	"videocutlist/internal/fdinput"
@@ -89,8 +88,10 @@ func (r Runner) Start(ctx context.Context, source *os.File, spec preview.Transco
 		limit = defaultStderr
 	}
 	cmd := exec.Command(path, args...)
-	cmd.ExtraFiles = []*os.File{source}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := fdinput.Attach(cmd, source); err != nil {
+		return nil, err
+	}
+	configureProcess(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg stdout: %w", err)
@@ -112,14 +113,7 @@ func (r Runner) Start(ctx context.Context, source *os.File, spec preview.Transco
 			cancelMu.Lock()
 			cancelled = true
 			cancelMu.Unlock()
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-			timer := time.NewTimer(grace)
-			defer timer.Stop()
-			select {
-			case <-done:
-			case <-timer.C:
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			}
+			stopProcess(cmd.Process, grace, done)
 		case <-done:
 		}
 	}()

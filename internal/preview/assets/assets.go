@@ -13,7 +13,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -372,8 +371,10 @@ func run(ctx context.Context, path string, file *os.File, args []string, max int
 	if path == "" {
 		path = "ffmpeg"
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.ExtraFiles = []*os.File{file}
+	cmd := processio.CommandContext(ctx, path, args...)
+	if err := fdinput.Attach(cmd, file); err != nil {
+		return nil, err
+	}
 	stderr := processio.NewTruncatedBuffer(64 << 10)
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()

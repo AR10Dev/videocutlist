@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -130,8 +129,10 @@ func (s *Service) Get(ctx context.Context, mediaID string, streamIndex int) (res
 		"-i", fdinput.Path(3), "-map", fmt.Sprintf("0:%d", streamIndex),
 		"-c:s", "srt", "-f", "srt", "pipe:1",
 	}
-	cmd := exec.CommandContext(processCtx, path, args...)
-	cmd.ExtraFiles = []*os.File{input}
+	cmd := processio.CommandContext(processCtx, path, args...)
+	if err := fdinput.Attach(cmd, input); err != nil {
+		return TrackText{}, ErrExtractionFailed
+	}
 	cmd.Stderr = io.Discard
 	output := processio.NewLimitedBuffer(maxOutputBytes, ErrTrackTooLarge)
 	cmd.Stdout = output

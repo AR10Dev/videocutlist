@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	jobqueue "videocutlist/internal/jobs"
 	"videocutlist/internal/library/media/index"
 	"videocutlist/internal/preview"
+	"videocutlist/internal/processio"
 	"videocutlist/internal/projects/model"
 )
 
@@ -77,7 +77,7 @@ func (s *Service) Detect(ctx context.Context, request Request) (candidates []mod
 		model.DetectBlack: fmt.Sprintf("blackdetect=d=%g:pix_th=0.10", minDuration),
 		model.DetectScene: fmt.Sprintf("select='gt(scene,%g)',showinfo", sceneThreshold),
 	}[request.Kind]
-	args := []string{"-hide_banner", "-nostats", "-i", fdinput.Path(3)}
+	args := []string{"-nostdin", "-hide_banner", "-nostats", "-i", fdinput.Path(3)}
 	if request.Kind == model.DetectSilence {
 		args = append(args, "-vn", "-af", fmt.Sprintf("silencedetect=noise=%gdB:d=%g", noiseDB, minDuration))
 	} else {
@@ -96,8 +96,10 @@ func (s *Service) Detect(ctx context.Context, request Request) (candidates []mod
 		}
 		defer release()
 	}
-	cmd := exec.CommandContext(ctx, s.FFmpegPath, args...)
-	cmd.ExtraFiles = []*os.File{f}
+	cmd := processio.CommandContext(ctx, s.FFmpegPath, args...)
+	if err := fdinput.Attach(cmd, f); err != nil {
+		return nil, err
+	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, err

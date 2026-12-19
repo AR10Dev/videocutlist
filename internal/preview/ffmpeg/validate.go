@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -22,15 +20,9 @@ func ValidateFile(ctx context.Context, ffprobePath string, file *os.File) error 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("seek preview for validation: %w", err)
 	}
-	filename := fdinput.Path(3)
-	if runtime.GOOS == "windows" {
-		filename = "pipe:0"
-	}
-	cmd := exec.CommandContext(ctx, ffprobePath, "-v", "error", "-show_entries", "format=format_name:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,channels,sample_rate", "-of", "json", filename)
-	if runtime.GOOS == "windows" {
-		cmd.Stdin = file
-	} else {
-		cmd.ExtraFiles = []*os.File{file}
+	cmd := processio.CommandContext(ctx, ffprobePath, "-v", "error", "-show_entries", "format=format_name:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,channels,sample_rate", "-of", "json", fdinput.Path(3))
+	if err := fdinput.Attach(cmd, file); err != nil {
+		return err
 	}
 	stdout := processio.NewTruncatedBuffer(defaultStderr)
 	stderr := processio.NewTruncatedBuffer(defaultStderr)
