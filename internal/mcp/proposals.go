@@ -275,11 +275,7 @@ func (s *ProposalService) ListPending(ctx context.Context, cursor string, limit 
 	if err != nil {
 		return nil, nil, err
 	}
-	var cursorCreatedAt, cursorID string
-	if cursor != "" {
-		cursorCreatedAt, cursorID = position.createdAt, position.id
-	}
-	rowsList, err := s.repository.ListPendingProposals(ctx, formatTime(s.currentTime()), cursorCreatedAt, cursorID, limit+1)
+	rowsList, err := s.repository.ListPendingProposals(ctx, formatTime(s.currentTime()), position.createdAt, position.id, limit+1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -308,11 +304,7 @@ func (s *ProposalService) ListPendingForCredential(ctx context.Context, credenti
 	if err != nil {
 		return nil, nil, err
 	}
-	var cursorCreatedAt, cursorID string
-	if cursor != "" {
-		cursorCreatedAt, cursorID = position.createdAt, position.id
-	}
-	rowsList, err := s.repository.ListPendingProposalsForCredential(ctx, credentialID, formatTime(s.currentTime()), cursorCreatedAt, cursorID, limit+1)
+	rowsList, err := s.repository.ListPendingProposalsForCredential(ctx, credentialID, formatTime(s.currentTime()), position.createdAt, position.id, limit+1)
 	if err != nil {
 		return nil, nil, err
 	}

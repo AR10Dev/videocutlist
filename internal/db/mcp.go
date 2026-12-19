@@ -372,8 +372,18 @@ func (s *MCPStorage) GetProposal(ctx context.Context, id string) (MCPProposalRec
 }
 
 func (s *MCPStorage) ListPendingProposals(ctx context.Context, now, cursorCreatedAt, cursorID string, limit int) ([]MCPProposalPageEntry, error) {
+	return s.listPendingProposals(ctx, "", now, cursorCreatedAt, cursorID, limit)
+}
+
+func (s *MCPStorage) listPendingProposals(ctx context.Context, credentialID, now, cursorCreatedAt, cursorID string, limit int) ([]MCPProposalPageEntry, error) {
 	query := `SELECT id, created_at FROM export_proposals WHERE approved_at IS NULL AND expires_at > ?`
 	args := []any{now}
+	operation := "list pending export proposals"
+	if credentialID != "" {
+		query += ` AND credential_id = ?`
+		args = append(args, credentialID)
+		operation = "list mcp recovery proposals"
+	}
 	if cursorID != "" {
 		query += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
 		args = append(args, cursorCreatedAt, cursorCreatedAt, cursorID)
@@ -382,7 +392,7 @@ func (s *MCPStorage) ListPendingProposals(ctx context.Context, now, cursorCreate
 	args = append(args, limit)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list pending export proposals: %w", err)
+		return nil, fmt.Errorf("%s: %w", operation, err)
 	}
 	defer func() { _ = rows.Close() }()
 	entries := make([]MCPProposalPageEntry, 0, limit)

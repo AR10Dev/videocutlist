@@ -60,30 +60,5 @@ func (s *MCPStorage) ListPendingProposalsForCredential(ctx context.Context, cred
 			return nil, errors.New("invalid mcp recovery proposal cursor")
 		}
 	}
-	query := `SELECT id, created_at FROM export_proposals
-WHERE credential_id = ? AND approved_at IS NULL AND expires_at > ?`
-	args := []any{credentialID, now}
-	if cursorID != "" {
-		query += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
-		args = append(args, cursorCreatedAt, cursorCreatedAt, cursorID)
-	}
-	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list mcp recovery proposals: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	entries := make([]MCPProposalPageEntry, 0, limit)
-	for rows.Next() {
-		var entry MCPProposalPageEntry
-		if err := rows.Scan(&entry.ID, &entry.CreatedAt); err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return entries, nil
+	return s.listPendingProposals(ctx, credentialID, now, cursorCreatedAt, cursorID, limit)
 }
