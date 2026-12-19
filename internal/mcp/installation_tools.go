@@ -106,16 +106,10 @@ func safeExecutableVersion(output []byte, command string) string {
 	if len(fields) < 3 || fields[0] != command || fields[1] != "version" {
 		return "unknown"
 	}
-	version := fields[2]
-	if len(version) == 0 || len(version) > 64 {
+	if len(fields[2]) > 64 {
 		return "unknown"
 	}
-	for _, character := range version {
-		if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') && !strings.ContainsRune(".+-_", character) {
-			return "unknown"
-		}
-	}
-	return version
+	return safeVersion(fields[2])
 }
 
 type directoryStatus struct {

@@ -41,13 +41,7 @@ func (s *CredentialStore) Authorize(ctx context.Context, token string, permissio
 	if err != nil {
 		return Credential{}, err
 	}
-	if !credential.Allows(permission, resource) {
-		if credential.HasPermission(permission) {
-			return Credential{}, ErrResourceDenied
-		}
-		return Credential{}, ErrPermissionDenied
-	}
-	return credential, nil
+	return credential.authorize(permission, resource)
 }
 
 func (s *CredentialStore) AuthorizeCredential(ctx context.Context, credentialID string, permission Permission, resource Resource) (Credential, error) {
@@ -55,6 +49,10 @@ func (s *CredentialStore) AuthorizeCredential(ctx context.Context, credentialID 
 	if err != nil {
 		return Credential{}, fmt.Errorf("%w: %w", ErrCredentialUnauthorized, err)
 	}
+	return credential.authorize(permission, resource)
+}
+
+func (credential Credential) authorize(permission Permission, resource Resource) (Credential, error) {
 	if !credential.Allows(permission, resource) {
 		if credential.HasPermission(permission) {
 			return Credential{}, ErrResourceDenied

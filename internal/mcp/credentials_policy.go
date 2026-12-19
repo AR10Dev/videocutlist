@@ -25,15 +25,7 @@ func (c Credential) AllowsProjectSummary(projectID string) bool {
 }
 
 func (c Credential) AllowsProject(projectID string, media []MediaResource) bool {
-	if !c.AllowsProjectSummary(projectID) || len(media) == 0 {
-		return false
-	}
-	for _, item := range media {
-		if !c.AllowsMedia(item.ID, item.RootID) {
-			return false
-		}
-	}
-	return true
+	return c.AllowsProjectSummary(projectID) && c.inMediaScope(media)
 }
 
 func (c Credential) AllowsCreateProject(media []MediaResource) bool {
@@ -124,15 +116,7 @@ func (c Credential) inMediaScope(media []MediaResource) bool {
 }
 
 func (c Credential) allowsAllMedia(media []MediaResource) bool {
-	if len(media) == 0 || !c.HasPermission(PermissionMediaRead) {
-		return false
-	}
-	for _, item := range media {
-		if !c.AllowsMedia(item.ID, item.RootID) {
-			return false
-		}
-	}
-	return true
+	return c.HasPermission(PermissionMediaRead) && c.inMediaScope(media)
 }
 
 func (scope MediaScope) allows(mediaID, rootID string) bool {
