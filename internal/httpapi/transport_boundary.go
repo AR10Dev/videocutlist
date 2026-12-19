@@ -259,10 +259,6 @@ func jobTransport(job view.Job) (transport.Job, bool, error) {
 	return mapped, true, nil
 }
 
-func writeDomainJobResponse(writer http.ResponseWriter, status int, job view.Job) {
-	httpx.WriteJSON(writer, status, job)
-}
-
 func writeJobJSON(writer http.ResponseWriter, status int, requestID string, job view.Job) {
 	mapped, ok, err := jobTransport(job)
 	if err != nil {
@@ -270,7 +266,7 @@ func writeJobJSON(writer http.ResponseWriter, status int, requestID string, job 
 		return
 	}
 	if !ok {
-		writeDomainJobResponse(writer, status, job)
+		httpx.WriteJSON(writer, status, job)
 		return
 	}
 	httpx.WriteJSON(writer, status, mapped)

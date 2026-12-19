@@ -8,17 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	jobqueue "videocutlist/internal/jobs/model"
 	"videocutlist/internal/projects"
 )
-
-func jobError(w http.ResponseWriter, id string, err error) {
-	if errors.Is(err, jobqueue.ErrJobNotFound) {
-		notFound(w, id)
-	} else {
-		internalError(w, id, err)
-	}
-}
 
 func (s *Server) getJob(writer http.ResponseWriter, request *http.Request, job string, id string) {
 	if s.config.Jobs == nil {
@@ -27,7 +18,7 @@ func (s *Server) getJob(writer http.ResponseWriter, request *http.Request, job s
 	}
 	value, err := s.config.Jobs.Get(request.Context(), job)
 	if err != nil {
-		jobError(writer, id, err)
+		resourceError(writer, id, err)
 		return
 	}
 	writeJobJSON(writer, http.StatusOK, id, value)
@@ -39,7 +30,7 @@ func (s *Server) cancelJob(writer http.ResponseWriter, request *http.Request, jo
 		return
 	}
 	if err := s.config.Jobs.Cancel(request.Context(), job); err != nil {
-		jobError(writer, id, err)
+		resourceError(writer, id, err)
 		return
 	}
 	writer.WriteHeader(http.StatusNoContent)
@@ -61,7 +52,7 @@ func (s *Server) streamJob(writer http.ResponseWriter, request *http.Request, jo
 		internalError(writer, requestID, nil)
 		return
 	}
-	s.streamSnapshots(writer, request, requestID, jobError, func(ctx context.Context) (observation, error) {
+	s.streamSnapshots(writer, request, requestID, resourceError, func(ctx context.Context) (observation, error) {
 		job, err := s.config.Jobs.Get(ctx, jobID)
 		if err == nil && job.ID != jobID {
 			err = errors.New("unexpected job ID")

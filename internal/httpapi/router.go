@@ -85,6 +85,10 @@ func newRouteMux(server *Server) *http.ServeMux {
 	return mux
 }
 
+func validInterchangeFormat(format string) bool {
+	return format == "csv" || format == "chapters"
+}
+
 func routeResource(r *http.Request) (string, bool) {
 	var resource string
 	for _, field := range []struct {
@@ -101,14 +105,8 @@ func routeResource(r *http.Request) (string, bool) {
 			resource = value
 		}
 	}
-	if format := r.PathValue("format"); format != "" {
-		if format != "csv" && format != "chapters" {
-			return "", false
-		}
-		resource += ":" + format
-	}
-	if position := r.PathValue("position"); position != "" {
-		resource += ":" + position
+	if format := r.PathValue("format"); format != "" && !validInterchangeFormat(format) {
+		return "", false
 	}
 	return resource, true
 }

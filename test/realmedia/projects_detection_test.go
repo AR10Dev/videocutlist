@@ -105,6 +105,11 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 		getJSON(t, p, "/api/v2/jobs/"+job.ID, &job)
 		return job.State == "succeeded"
 	})
+	var status realJob
+	p.json(t, http.MethodPost, "/api/v2/automation", map[string]string{"action": "job.status", "jobId": job.ID}, http.StatusOK, &status)
+	if !reflect.DeepEqual(status, job) {
+		t.Fatalf("automation job status differs from GET: %+v vs %+v", status, job)
+	}
 	for _, candidate := range job.Candidates {
 		if candidate.MediaID != m.ID || candidate.ProjectID != projectID || candidate.Source != "black" || candidate.ProjectRevision != project.Revision {
 			t.Fatalf("invalid black candidate identity: %+v", candidate)
@@ -157,6 +162,47 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	getJSON(t, p, "/api/v2/projects/"+projectID, &unchanged)
 	if unchanged.Revision != project.Revision || len(unchanged.Items) != len(project.Items) {
 		t.Fatalf("stale detection mutated project: before revision %d, after %d", project.Revision, unchanged.Revision)
+	}
+
+	assertInterchangeRoundTrip(t, p, project)
+}
+
+func assertInterchangeRoundTrip(t *testing.T, p *process, project realProject) {
+	t.Helper()
+	projectID, itemID := project.ID, project.Items[0].ID
+	const automation = "/api/v2/automation"
+	const csv = "start,end,label\n00:00:01.000,00:00:02.000,first\n"
+	const chapters = "00:00:03.000 --> 00:00:04.000 second\n"
+	var saved struct {
+		ProjectID string `json:"projectId"`
+	}
+	p.json(t, http.MethodPost, automation, map[string]string{
+		"action": "project.import", "projectId": projectID, "format": "csv", "input": csv,
+	}, http.StatusOK, &saved)
+	if saved.ProjectID != projectID {
+		t.Fatalf("automation saved project %q", saved.ProjectID)
+	}
+	file := p.request(t, http.MethodGet, "/media/v2/projects/"+projectID+"/interchange/csv?itemId="+itemID)
+	defer file.Body.Close()
+	data, err := io.ReadAll(file.Body)
+	if err != nil || file.StatusCode != http.StatusOK || string(data) != csv || file.Header.Get("Content-Type") != "text/csv; charset=utf-8" {
+		t.Fatalf("download status=%d headers=%v data=%q: %v", file.StatusCode, file.Header, data, err)
+	}
+	imported := p.requestHeaders(t, http.MethodPost, "/api/v2/projects/"+projectID+"/interchange/chapters", strings.NewReader(chapters), nil)
+	defer imported.Body.Close()
+	var updated realProject
+	if imported.StatusCode != http.StatusOK || json.UnmarshalRead(imported.Body, &updated) != nil || updated.Revision != project.Revision+2 {
+		t.Fatalf("chapter import status=%d revision=%d", imported.StatusCode, updated.Revision)
+	}
+	var exported struct {
+		Filename string `json:"filename"`
+		Content  string `json:"content"`
+	}
+	p.json(t, http.MethodPost, automation, map[string]string{
+		"action": "project.export", "projectId": projectID, "projectItemId": itemID, "format": "chapters",
+	}, http.StatusOK, &exported)
+	if exported.Filename != "cutlist.chapters" || exported.Content != chapters {
+		t.Fatalf("automation export: %+v", exported)
 	}
 }
 

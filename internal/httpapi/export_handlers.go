@@ -11,21 +11,16 @@ import (
 	"videocutlist/internal/exportpolicy"
 )
 
-func (s *Server) downloadOutput(w http.ResponseWriter, r *http.Request, encoded, id string) {
+func (s *Server) downloadOutput(w http.ResponseWriter, r *http.Request, jobID, id string) {
 	if s.config.Download == nil {
 		return
 	}
-	parts := strings.Split(encoded, ":")
-	if len(parts) != 2 || !validJobID(parts[0]) {
-		notFound(w, id)
-		return
-	}
-	position, err := strconv.Atoi(parts[1])
+	position, err := strconv.Atoi(r.PathValue("position"))
 	if err != nil || position < 0 || position >= exportpolicy.MaxOutputs {
 		notFound(w, id)
 		return
 	}
-	file, name, err := s.config.Download.Download(r.Context(), parts[0], position)
+	file, name, err := s.config.Download.Download(r.Context(), jobID, position)
 	if err != nil {
 		notFound(w, id)
 		return
