@@ -191,6 +191,20 @@ func (s *Scanner) Scan(ctx context.Context, alias string) ([]Record, error) {
 	return records, nil
 }
 
+// Close releases the directory handles pinned for the lifetime of this scanner.
+func (s *Scanner) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var err error
+	for _, root := range s.roots {
+		if root.handle != nil {
+			err = errors.Join(err, root.handle.Close())
+		}
+	}
+	s.roots = nil
+	return err
+}
+
 func (s *Scanner) ReconfigureLimits(limits ScanLimits) error {
 	if limits.MaxFiles < 1 || limits.MaxDepth < 1 {
 		return errors.New("scan limits must be positive")

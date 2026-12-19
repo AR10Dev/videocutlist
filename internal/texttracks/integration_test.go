@@ -49,6 +49,7 @@ func TestEmbeddedTrackThroughIndexedDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = scanner.Close() })
 	records, err := scanner.Scan(t.Context(), "media")
 	if err != nil {
 		t.Fatal(err)

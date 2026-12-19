@@ -120,6 +120,7 @@ func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error)
 	if err != nil {
 		return err
 	}
+	defer func() { runErr = errors.Join(runErr, scanner.Close()) }()
 	previewCacheBytes, timelineCacheBytes := runtime.CacheBudgets(cfg.CacheMaxBytes)
 	cacheStore, err := cache.New(cfg.CacheDir, previewCacheBytes)
 	if err != nil {

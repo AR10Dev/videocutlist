@@ -47,6 +47,7 @@ func TestQueuedExportChecksOpenedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = scanner.Close() })
 	record := index.Record{RootAlias: "media", RelativePath: info.Name(), Media: index.Media{
 		ID: index.MediaID("media", info.Name()), SizeBytes: info.Size(), MtimeNS: info.ModTime().UnixNano(),
 		Metadata: probe.Metadata{DurationMS: 1000},
