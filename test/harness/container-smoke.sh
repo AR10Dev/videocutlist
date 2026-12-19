@@ -55,6 +55,13 @@ if [ -z "${VIDEOCUTLIST_TEST_IMAGE:-}" ]; then
   if [ "$engine" = podman ]; then flags=(--format docker); fi
   "$engine" build "${flags[@]}" -f "$repo/deployments/containers/Dockerfile" -t "$image" "$repo"
 fi
+if [ -n "${VIDEOCUTLIST_TEST_ARCH:-}" ]; then
+  arch=$("$engine" image inspect --format '{{.Architecture}}' "$image")
+  if [ "$arch" != "$VIDEOCUTLIST_TEST_ARCH" ]; then
+    echo "Expected image architecture $VIDEOCUTLIST_TEST_ARCH, got $arch." >&2
+    exit 1
+  fi
+fi
 expected_image=$("$engine" image inspect --format '{{.Id}}' "$image")
 cp "$repo/deployments/containers/compose.yaml" "$work/compose.yaml"
 cp "$repo/deployments/containers/videocutlist.env.example" "$work/videocutlist.env"
