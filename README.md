@@ -1,6 +1,6 @@
 # VideoCutList
 
-**Cut and reorder videos in your browser without changing the originals.** VideoCutList is a self-hosted editor that runs on the machine that stores your media. Mark the parts you want, arrange them in any order, and let FFmpeg export individual clips or a finished sequence.
+**Cut and reorder videos without changing the originals.** Work offline in the Windows or Linux desktop app, or use the same editor with a self-hosted server. Mark the parts you want, arrange them in any order, and let FFmpeg export individual clips or a finished sequence.
 
 [Quick start](#quick-start) · [First export](#your-first-export) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Backups](#backup-and-restore) · [Development](#development) · [Security](#security)
 
@@ -8,19 +8,35 @@
 
 ## Features
 
-- **Browse your library.** Open folders on the server and preview videos without uploading them to a third party.
+- **Browse your library.** Open folders on your device or server and preview videos without uploading them to a third party.
 - **Find the right moment.** Zoom into the waveform and filmstrip, or review pauses, black sections and scene changes with **Auto-detect**.
 - **Edit without rewriting media.** Trim, split, label and reorder cuts. Keep alternate takes in the project but exclude them from the export.
-- **Export in the background.** Queue jobs for several videos, close the browser and return to download the results or use a server destination.
+- **Export in the background.** Queue several videos at once. Download the results or write them to an export folder. Server jobs continue after you close the editor.
 - **Automate workflows.** Use the [HTTP API](api/api.openapi.yaml) or enable the optional Model Context Protocol (MCP) server with scoped credentials.
 
 ## Quick start
 
-**VideoCutList v1 is in development.** To try it before the first release, clone this repository on the machine that holds your videos. From the repository root, choose [Docker Compose](#docker-compose) or [build from source](#build-from-source). Both serve the editor at <http://127.0.0.1:8787>.
+**VideoCutList v1 is in development.** For videos on this computer, use the [desktop app](#desktop-app). No server is required. To host a library for your browser or desktop clients, clone the repository on the media host and use [Docker Compose or Podman](#docker-compose) or [build from source](#build-from-source). Both server options listen at <http://127.0.0.1:8787>.
+
+### Desktop app
+
+**Current builds are unsigned.** Windows may show a SmartScreen or unknown publisher warning. Download only from a trusted [release](https://github.com/AR10Dev/videocutlist/releases) or a [build you trust](.github/workflows/desktop.yml). If you cannot verify the source, do not run the installer.
+
+Check the SHA-256 of `SHA256SUMS` against the **Desktop** job summary for that build. Then compare the installer's hash with its line in `SHA256SUMS`. Use `Get-FileHash <filename>` in PowerShell or `sha256sum <filename>` on Linux. `BUILDINFO.txt` lists the source commit and build run. Checksums detect changes, not the publisher's identity.
+
+- **Windows:** Install the Microsoft Edge WebView2 Runtime if missing. Run the `-windows-amd64-setup.exe` installer and open **VideoCutList** from Start. For offline editing, add a recent FFmpeg build with FFprobe and the `fd` protocol to your user `PATH`, then restart the app. Check with `ffmpeg -protocols` and `ffprobe -protocols`.
+- **Linux:** On Ubuntu 24.04 x64, run `sudo apt install ./VideoCutList-<tag>-linux-amd64.deb` with the actual filename. This installs WebKitGTK, GStreamer codecs and FFmpeg. Launch **VideoCutList** from the applications menu or run `videocutlist-desktop`.
+
+On first launch, choose where to work:
+
+- **This device** → pick a media folder and a separate export folder outside it → **Open workspace**. Editing works offline. Each media folder path has its own projects. **Export folder** writes directly there; use a new filename when saving a download.
+- **Connect to a server** → enter the server's [HTTPS base URL](#network-access-and-authentication) and access token → **Connect**. Use the final URL, not a redirect or an API route. The server handles media and export jobs. Projects, preferences and recovery drafts stay separate between workspaces. Files do not sync.
+
+Choose **Open automatically at startup** to set a default. To reconnect to a protected server automatically, also select **Remember token in system keyring** (Windows Credential Manager or Linux Secret Service). Otherwise enter the token each session. **Project menu → Switch workspace** returns to the picker. Save first and wait for local jobs and downloads to finish; switching stops them. Server jobs continue. Forgetting a workspace removes its recent entry and saved token, not its projects or media.
 
 ### Docker Compose
 
-For a **new installation** on Linux, use Docker with Compose, OpenSSL and curl. The image includes FFmpeg and FFprobe.
+For a **new installation** on Linux, use Docker with Compose, OpenSSL and curl. The image includes FFmpeg and FFprobe. Release images target Linux `amd64` and `arm64`; the commands below build for your host.
 
 ```sh
 docker build -f deployments/containers/Dockerfile -t videocutlist:local .
@@ -59,6 +75,32 @@ Keep using the same image and media directory. In a new shell, repeat the `expor
 
 </details>
 
+<details>
+<summary>Rootless Podman with systemd (Quadlet) instead of Compose</summary>
+
+For a fresh installation with rootless Podman and a systemd user session, build from the repository root. The [Quadlet unit](deployments/containers/videocutlist.container) maps your user to UID 10001 in the container. Keep these directories owned by your user. It mounts `~/Videos` read-only; adjust the unit if your media is elsewhere. Do not run Compose on the same port.
+
+```sh
+podman build --format docker -f deployments/containers/Dockerfile -t localhost/videocutlist:local .
+(
+  set -Ceu
+  umask 077
+  mkdir -p ~/.config/containers/systemd ~/.config/videocutlist ~/Videos \
+    ~/.local/share/videocutlist-server/data ~/.local/share/videocutlist-server/exports \
+    ~/.cache/videocutlist-server
+  token=$(openssl rand -hex 32)
+  {
+    cat deployments/containers/videocutlist.env.example
+    printf '\nVIDEOCUTLIST_BEARER_TOKEN=%s\n' "$token"
+  } > ~/.config/videocutlist/videocutlist.env
+  cat deployments/containers/videocutlist.container > ~/.config/containers/systemd/videocutlist.container
+)
+```
+
+After setup succeeds, run `systemctl --user daemon-reload` and `systemctl --user start videocutlist.service`. Check `curl -fsS http://127.0.0.1:8787/ready`. Open the editor with the token from `~/.config/videocutlist/videocutlist.env`. The unit starts with your user session. Check logs with `journalctl --user -u videocutlist.service` and stop with `systemctl --user stop videocutlist.service`.
+
+</details>
+
 ### Build from source
 
 Build with Go 1.27.5 or newer, Node.js 26.15.0, pnpm 12.29.0 and Make. The binary embeds the web UI. Only FFmpeg and FFprobe are needed alongside it at runtime.
@@ -91,7 +133,7 @@ VIDEOCUTLIST_PORT=8787 \
 3. In **Cuts**, label the clips and use the grips or move buttons to change **export order** without changing timestamps. Uncheck a cut to skip it. Press `R` to preview the included cuts in order.
 4. Save the project and wait for **Saved**. This saves the edit list, not a copy of the video.
 5. Open **Export → Export options**. Select **Included cuts** and **One file per video** to join each video's cuts, or **One file per cut** for separate clips. **Gaps between cuts** instead exports the portions outside the included ranges in time order.
-6. Check the destination and output count, then choose **Create clips**. Track progress in **Queue**. Download browser outputs before they expire, or collect files from the selected server destination.
+6. Check the destination and output count, then choose **Create clips**. Track progress in **Queue**. Save temporary downloads before they expire, or collect files from the selected export folder.
 
 | Export mode | When to use it | Trade-off |
 | --- | --- | --- |
@@ -102,7 +144,7 @@ VIDEOCUTLIST_PORT=8787 \
 
 ## Configuration
 
-Run one server per installation. Each server owns its library, saved projects and job queue. Instances do not synchronize automatically. Keep SQLite on local storage and originals outside the cache and export directories.
+These variables configure self-hosted servers, not **This device**. Run one server per installation. Each server owns its library, saved projects and job queue. Instances do not synchronize automatically. Keep SQLite on local storage and originals outside the cache and export directories.
 
 | Environment variable | Purpose |
 | --- | --- |
@@ -154,7 +196,9 @@ video.example.com {
 
 ## Backup and restore
 
-**Save every open edit, finish or cancel jobs, then stop the server.** Never copy just a live `.db` file or delete its sidecar files. SQLite can have committed changes in its [write-ahead log](https://www.sqlite.org/wal.html). Keep the whole database directory, including `-wal` and `-shm` files if present.
+**Desktop:** Save projects, finish jobs and quit the app. Back up the whole VideoCutList folder (`%APPDATA%\VideoCutList` on Windows, `$XDG_CONFIG_HOME/VideoCutList` or `~/.config/VideoCutList` on Linux), exports and original media separately. Restore with the app closed, keeping media paths unchanged. Server projects need a server backup; saved tokens stay in the OS keyring.
+
+**Server:** Save every open edit, finish or cancel jobs, then stop the server. Never copy just a live `.db` file or delete its sidecar files. SQLite can have committed changes in its [write-ahead log](https://www.sqlite.org/wal.html). Keep the whole database directory, including `-wal` and `-shm` files if present.
 
 Keep the database, export files and manifests, configuration, proxy settings and exact binary or image digest together. Back up original media separately, preserving root aliases and paths. The cache can be rebuilt. Encrypt off-host backups: the database and environment can contain credentials.
 
@@ -216,6 +260,21 @@ Use the [source build tools](#build-from-source) plus `golangci-lint`, ShellChec
 Install Chromium with `pnpm --dir web exec playwright install chromium` before browser tests. `make run` uses `.cache/videocutlist` by default, separate from the quick-start installation.
 
 For a [bug report](https://github.com/AR10Dev/videocutlist/issues), include the version, browser, steps, expected and actual results, and request ID if available. Remove credentials, private filenames and sensitive log data. For a pull request, describe the change and the checks you ran.
+
+### Building the desktop app
+
+On an Ubuntu 24.04 x64 builder with the [source build tools](#build-from-source), use:
+
+```sh
+sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev nsis dpkg
+pnpm --dir web install --frozen-lockfile
+make desktop-packages
+(cd dist/desktop/v0.0.0-dev && sha256sum -c SHA256SUMS)
+```
+
+`make desktop` builds just the Linux executable at `dist/videocutlist-desktop`. Packaging also cross-compiles the Windows app and creates the per-user installer. Override `TAG` for versioned builds. The [desktop workflow](.github/workflows/desktop.yml) tests the Linux and Windows packages and keeps a downloadable `desktop-<attempt>` artifact for 14 days. Choose a successful run for the commit you want; pull request builds can contain unreviewed code.
+
+The [container workflow](.github/workflows/containers.yml) tests Docker Compose on native Linux amd64 and arm64 runners without publishing. Release images record the source repository, commit and tag in the OCI `source`, `revision` and `version` labels. Images are unsigned too.
 
 ## Security
 
