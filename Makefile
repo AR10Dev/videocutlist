@@ -6,24 +6,32 @@ GO_PACKAGES := ./cmd/... ./internal/...
 SHELL_FILES := $(shell find scripts deployments test -type f -name '*.sh')
 DATA_DIR ?= .cache/videocutlist
 
-.PHONY: build check clean clean-deps clean-all generate-go-api web-install e2e format lint run smoke test test-unit test-podman test-real-media
+.PHONY: build build-web desktop desktop-packages check clean clean-deps clean-all generate-go-api web-install e2e format lint run smoke test test-unit test-podman test-real-media
 
 generate-go-api:
 	$(GO) tool oapi-codegen -config api/oapi-codegen.yaml api/api.openapi.yaml
 	$(GO) run ./cmd/jsonv2gen internal/httpapi/transport/openapi.gen.go
 
-build:
+build-web:
 	$(PNPM) --dir web run build
 	rm -rf internal/web/webassets/dist
 	cp -a web/dist internal/web/webassets/dist
+
+build: build-web
 	$(GO) build -tags embed_frontend -o videocutlist ./cmd/videocutlist
 
+desktop: build-web
+	$(GO) build -tags desktop,production,embed_frontend,webkit2_41 -o dist/videocutlist-desktop ./cmd/videocutlist-desktop
+
+desktop-packages: desktop
+	bash deployments/desktop/package.sh
+
 clean:
-	rm -rf -- web/dist internal/web/webassets/dist \
+	rm -rf -- dist/desktop web/dist internal/web/webassets/dist \
 		web/test-results web/playwright-report web/blob-report \
 		test-results playwright-report blob-report coverage \
 		web/node_modules/.vite web/node_modules/.vite-temp node_modules/.vite
-	rm -f -- videocutlist videocutlist.exe *.test *.tsbuildinfo web/*.tsbuildinfo
+	rm -f -- dist/videocutlist-desktop videocutlist videocutlist.exe *.test *.tsbuildinfo web/*.tsbuildinfo
 
 clean-deps: clean
 	rm -rf -- node_modules web/node_modules .pnpm-store
@@ -67,11 +75,8 @@ test-unit:
 test-podman:
 	./scripts/deploy-podman-local.sh --smoke-test
 
-test-real-media:
+test-real-media: build-web
 	./test/harness/acquire-real-media.sh
-	$(PNPM) --dir web run build
-	rm -rf internal/web/webassets/dist
-	cp -a web/dist internal/web/webassets/dist
 	$(GO) test -tags realmedia -count=1 -v ./test/realmedia
 	$(MAKE) e2e
 
