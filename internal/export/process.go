@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -40,13 +41,7 @@ func (s Service) concatToFile(ctx context.Context, workRoot *os.Root, workDirect
 }
 
 func (s Service) runWithOutput(ctx context.Context, source, output, directory *os.File, args []string, policy exportpolicy.Policy) error {
-	args = slices.Clone(args)
-	extraFiles := make([]*os.File, 0, 3)
-	if source != nil {
-		extraFiles = append(extraFiles, source)
-	}
 	if output != nil {
-		extraFiles = append(extraFiles, output)
 		if len(args) == 0 {
 			return errors.New("ffmpeg output arguments are required")
 		}
@@ -55,21 +50,45 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 		if outputLabel != "" && outputLabel != "." {
 			outputArgs = append(outputArgs, "-metadata", "videocutlist-output="+outputLabel)
 		}
-		if policy.FastStart {
+		// faststart reopens its output for reading. With fd: this would
+		// read stdin (the source) and corrupt the video.
+		if policy.FastStart && runtime.GOOS != "windows" {
 			outputArgs = append(outputArgs, "-movflags", "+faststart")
 		}
 		outputArgs = append(outputArgs, "-f", policy.Muxer)
-		outputDescriptor := 3 + len(extraFiles) - 1
+		outputDescriptor := 3
+		if source != nil {
+			outputDescriptor++
+		}
 		args = append(outputArgs, fdinput.Path(uintptr(outputDescriptor)))
 	}
-	if directory != nil {
-		extraFiles = append(extraFiles, directory)
-	}
 	cmd := s.ffmpegCommand(ctx, args...)
-	if directory != nil {
-		cmd.Dir = fdinput.Directory(directory)
+	if source != nil {
+		if err := fdinput.Attach(cmd, source); err != nil {
+			return err
+		}
 	}
-	cmd.ExtraFiles = extraFiles
+	if runtime.GOOS == "windows" {
+		if output != nil {
+			cmd.Stdout = output
+		}
+		if directory != nil {
+			cmd.Dir = directory.Name()
+			opened, err := directory.Stat()
+			current, statErr := os.Stat(cmd.Dir)
+			if err != nil || statErr != nil || !os.SameFile(opened, current) {
+				return ErrOutputUnavailable
+			}
+		}
+	} else {
+		if output != nil {
+			cmd.ExtraFiles = append(cmd.ExtraFiles, output)
+		}
+		if directory != nil {
+			cmd.Dir = fdinput.Directory(directory)
+			cmd.ExtraFiles = append(cmd.ExtraFiles, directory)
+		}
+	}
 	stderr := processio.NewLimitedBuffer(maxStderrBytes, errors.New("stderr exceeds limit"))
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
@@ -88,7 +107,7 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 }
 
 func (s Service) ffmpegCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, cmp.Or(s.FFmpegPath, "ffmpeg"), args...)
+	cmd := processio.CommandContext(ctx, cmp.Or(s.FFmpegPath, "ffmpeg"), args...)
 	cmd.Cancel = func() error { return terminate(cmd.Process) }
 	cmd.WaitDelay = 2 * time.Second
 	return cmd

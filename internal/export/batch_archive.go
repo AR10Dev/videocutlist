@@ -139,7 +139,7 @@ func (e BatchArchiveService) openPublishedBatchArchive(ctx context.Context, batc
 		return nil, "", true, err
 	}
 	stat, err := file.(interface{ Stat() (os.FileInfo, error) }).Stat()
-	if err != nil || !owner.matches(stat) {
+	if err != nil || !owner.matches(stat, path) {
 		_ = file.Close()
 		return nil, "", true, ErrOutputUnavailable
 	}
@@ -247,7 +247,7 @@ func (e BatchArchiveService) prepareBatchArchive(ctx context.Context, batchID, a
 	if err != nil {
 		return nil, "", ErrOutputUnavailable
 	}
-	device, inode, ok := manifestFileIdentity(info)
+	device, inode, ok := manifestFileIdentity(info, temporaryPath)
 	if !ok {
 		return nil, "", ErrOutputUnavailable
 	}

@@ -7,7 +7,7 @@ import (
 
 var errAtomicNoReplaceUnsupported = errors.New("atomic no-replace publication is unsupported on this platform")
 
-const unsupportedPublicationMessage = "merge and separate exports are unavailable on this platform: atomic no-replace publication is supported only on Linux and macOS"
+const unsupportedPublicationMessage = "merge and separate exports are unavailable on this platform: atomic no-replace publication is supported only on Linux, macOS and Windows"
 
 func atomicNoReplacePublicationSupported() bool {
 	return platformAtomicNoReplacePublicationSupported()

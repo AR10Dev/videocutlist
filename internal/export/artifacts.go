@@ -254,11 +254,11 @@ func manifestOutputOwned(path string, entry manifestOutput) bool {
 		return false
 	}
 	info, err := os.Lstat(path)
-	return err == nil && entry.matches(info)
+	return err == nil && entry.matches(info, path)
 }
 
-func (o manifestOutput) matches(info os.FileInfo) bool {
-	device, inode, ok := manifestFileIdentity(info)
+func (o manifestOutput) matches(info os.FileInfo, path string) bool {
+	device, inode, ok := manifestFileIdentity(info, path)
 	return ok && info.Mode().IsRegular() && device == o.Device && inode == o.Inode
 }
 
@@ -277,7 +277,7 @@ func removeManifestOutputs(manifestPath string, outputs []manifestOutput) (err e
 			err = errors.Join(err, fmt.Errorf("inspect cancelled artifact %q: %w", name, statErr))
 			continue
 		}
-		if !output.matches(info) {
+		if !output.matches(info, path) {
 			continue
 		}
 
@@ -378,7 +378,7 @@ func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffp
 			if err != nil {
 				return err
 			}
-			if !entry.matches(info) {
+			if !entry.matches(info, output) {
 				return nil
 			}
 			if VerifyArtifact(ctx, ffprobePath, output, container) != nil {
@@ -569,7 +569,7 @@ func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, m
 	for _, entry := range entries {
 		output := filepath.Join(filepath.Dir(path), entry.Name)
 		info, err := os.Lstat(output)
-		if errors.Is(err, fs.ErrNotExist) || err == nil && !entry.matches(info) {
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !entry.matches(info, output) {
 			return nil
 		}
 		if err != nil {

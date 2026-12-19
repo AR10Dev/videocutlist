@@ -349,7 +349,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 				result.OutputFailures = append(result.OutputFailures, OutputFailure{Segment: i + 1, Code: "output_validation_failed", Message: "temporary output changed during validation"})
 				continue
 			}
-			device, inode, identityOK := manifestFileIdentity(currentInfo)
+			device, inode, identityOK := manifestFileIdentity(currentInfo, tempFile.Name())
 			if !identityOK {
 				return Result{}, errors.New("cannot establish temporary output ownership")
 			}
@@ -408,7 +408,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 				if err == nil {
 					published = append(published, owner)
 					info, err := prepared.root.Lstat(owner.Name)
-					if err != nil || !owner.matches(info) || info.Size() != sizes[i] {
+					if err != nil || !owner.matches(info, filepath.Join(prepared.path, owner.Name)) || info.Size() != sizes[i] {
 						return Result{}, errors.New("published output changed")
 					}
 					break
@@ -480,7 +480,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	if err != nil {
 		return Result{}, err
 	}
-	device, inode, identityOK := manifestFileIdentity(temporaryInfo)
+	device, inode, identityOK := manifestFileIdentity(temporaryInfo, temporaryOutput.Name())
 	if !identityOK {
 		return Result{}, errors.New("cannot establish temporary output ownership")
 	}

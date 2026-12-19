@@ -3,44 +3,14 @@
 package export
 
 import (
-	"context"
-	"errors"
 	"os"
 	"syscall"
-	"time"
 )
 
-func acquireBatchArchiveLock(ctx context.Context, path string) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+func tryArchiveLock(lock *os.File) (bool, error) {
+	err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN || err == syscall.EINTR {
+		return false, nil
 	}
-	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, errors.Join(ErrOutputUnavailable, err)
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			_ = lock.Close()
-			return nil, err
-		}
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() {
-				_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-				_ = lock.Close()
-			}, nil
-		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN && err != syscall.EINTR {
-			_ = lock.Close()
-			return nil, errors.Join(ErrOutputUnavailable, err)
-		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			_ = lock.Close()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-	}
+	return err == nil, err
 }

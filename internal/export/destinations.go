@@ -103,7 +103,7 @@ func (p preparedDestination) remove(name string)    { _ = p.root.Remove(name) }
 func (p preparedDestination) removeAll(name string) { _ = p.root.RemoveAll(name) }
 func (p preparedDestination) removeOwned(owner manifestOutput) {
 	info, err := p.root.Lstat(owner.Name)
-	if err == nil && owner.matches(info) {
+	if err == nil && owner.matches(info, filepath.Join(p.path, owner.Name)) {
 		_ = p.root.Remove(owner.Name)
 	}
 }

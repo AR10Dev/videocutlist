@@ -81,7 +81,7 @@ func backupOutputIdentity(ctx context.Context, root *os.Root, owner manifestOutp
 	if err != nil {
 		return manifestOutput{}, err
 	}
-	if !info.Mode().IsRegular() || !restore && !owner.matches(info) {
+	if !info.Mode().IsRegular() || !restore && !owner.matches(info, filepath.Join(root.Name(), owner.Name)) {
 		return manifestOutput{}, ErrOutputUnavailable
 	}
 	file, err := root.Open(owner.Name)
@@ -111,7 +111,7 @@ func backupOutputIdentity(ctx context.Context, root *os.Root, owner manifestOutp
 	if !os.SameFile(opened, current) || opened.Size() != current.Size() || !opened.ModTime().Equal(current.ModTime()) {
 		return manifestOutput{}, ErrOutputUnavailable
 	}
-	device, inode, ok := manifestFileIdentity(current)
+	device, inode, ok := manifestFileIdentity(current, file.Name())
 	if !ok || device == 0 || inode == 0 {
 		return manifestOutput{}, ErrOutputUnavailable
 	}

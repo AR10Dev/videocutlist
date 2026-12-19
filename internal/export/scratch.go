@@ -4,16 +4,18 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"runtime"
 )
 
 const scratchPrefix = ".videocutlist-scratch-"
 
 // Bind scratch to both the installation and the directory so shared roots and copied markers are safe.
-func (s *ArtifactStore) scratchMarker(info os.FileInfo) (string, bool) {
+func (s *ArtifactStore) scratchMarker(info os.FileInfo, path string) (string, bool) {
 	if s == nil || !validManifestToken(s.installationID) {
 		return "", false
 	}
-	device, inode, ok := manifestFileIdentity(info)
+	device, inode, ok := manifestFileIdentity(info, path)
 	return fmt.Sprintf(".owner-%s-%x-%x", s.installationID, device, inode), ok
 }
 
@@ -24,7 +26,7 @@ func (p preparedDestination) createScratch(artifacts *ArtifactStore) (*os.Root, 
 	}
 	info, err := directory.Stat()
 	if err == nil {
-		marker, ok := artifacts.scratchMarker(info)
+		marker, ok := artifacts.scratchMarker(info, directory.Name())
 		if !ok {
 			err = ErrOutputUnavailable
 		} else {
@@ -50,10 +52,15 @@ func writeScratchMarker(root *os.Root, marker string) error {
 
 func (s *ArtifactStore) removeRecoveredScratch(root *os.Root, name string) (bool, error) {
 	info, err := root.Lstat(name)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+	// Windows reports writable directories/files as 0777/0666 regardless of ACLs.
+	dirMode, markerMode := os.FileMode(0o700), os.FileMode(0o600)
+	if runtime.GOOS == "windows" {
+		dirMode, markerMode = 0o777, 0o666
+	}
+	if err != nil || !info.IsDir() || info.Mode().Perm() != dirMode {
 		return false, nil
 	}
-	marker, ok := s.scratchMarker(info)
+	marker, ok := s.scratchMarker(info, filepath.Join(root.Name(), name))
 	if !ok {
 		return false, nil
 	}
@@ -67,7 +74,7 @@ func (s *ArtifactStore) removeRecoveredScratch(root *os.Root, name string) (bool
 		return false, nil
 	}
 	markerInfo, err := work.Lstat(marker)
-	if err != nil || !markerInfo.Mode().IsRegular() || markerInfo.Size() != 0 || markerInfo.Mode().Perm() != 0o600 {
+	if err != nil || !markerInfo.Mode().IsRegular() || markerInfo.Size() != 0 || markerInfo.Mode().Perm() != markerMode {
 		return false, nil
 	}
 	entries, err := fs.ReadDir(work.FS(), ".")
