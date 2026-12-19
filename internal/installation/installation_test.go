@@ -1,6 +1,7 @@
 package installation
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,26 +11,32 @@ import (
 	store "videocutlist/internal/db"
 )
 
-func TestIdentityPersistsAndCanBeResetOnDatabaseClone(t *testing.T) {
-	directory := t.TempDir()
-	sourcePath := filepath.Join(directory, "source.db")
-	sourceDB, err := store.OpenDatabase(t.Context(), sourcePath)
+func openInstallation(t *testing.T, path string) (*sql.DB, *Service) {
+	t.Helper()
+	db, err := store.OpenDatabase(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := sourceDB.Close(); err != nil {
-			t.Errorf("close source database: %v", err)
+		if err := db.Close(); err != nil {
+			t.Errorf("close installation database: %v", err)
 		}
 	})
-	sourceStore, err := store.NewInstallationStore(sourceDB)
+	storage, err := store.NewInstallationStore(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := NewService(sourceStore)
+	service, err := NewService(storage)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return db, service
+}
+
+func TestIdentityPersistsAndCanBeResetOnDatabaseClone(t *testing.T) {
+	directory := t.TempDir()
+	sourcePath := filepath.Join(directory, "source.db")
+	sourceDB, source := openInstallation(t, sourcePath)
 	identity, err := source.ID(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -49,29 +56,21 @@ func TestIdentityPersistsAndCanBeResetOnDatabaseClone(t *testing.T) {
 	if err := os.WriteFile(clonePath, database, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cloneDB, err := store.OpenDatabase(t.Context(), clonePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := cloneDB.Close(); err != nil {
-			t.Errorf("close clone database: %v", err)
-		}
-	})
-	cloneStore, err := store.NewInstallationStore(cloneDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clone, err := NewService(cloneStore)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cloneDB, clone := openInstallation(t, clonePath)
 	clonedIdentity, err := clone.ID(t.Context())
 	if err != nil || clonedIdentity != identity {
 		t.Fatalf("identity in database clone = %q, %v; want copied identity %q", clonedIdentity, err, identity)
 	}
 
-	reidentified, err := clone.Reidentify(t.Context())
+	// Exercise the documented reset on the clone, followed by normal startup.
+	if _, err := cloneDB.ExecContext(t.Context(), "DELETE FROM installation_identity"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cloneDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cloneDB, clone = openInstallation(t, clonePath)
+	reidentified, err := clone.ID(t.Context())
 	if err != nil || reidentified == identity {
 		t.Fatalf("reidentified clone = %q, %v; want a different identity", reidentified, err)
 	}
@@ -79,40 +78,13 @@ func TestIdentityPersistsAndCanBeResetOnDatabaseClone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cloneDB, err = store.OpenDatabase(t.Context(), clonePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := cloneDB.Close(); err != nil {
-			t.Errorf("close reopened clone database: %v", err)
-		}
-	})
-	cloneStore, err = store.NewInstallationStore(cloneDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clone, err = NewService(cloneStore)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, clone = openInstallation(t, clonePath)
 	persistedClone, err := clone.ID(t.Context())
 	if err != nil || persistedClone != reidentified {
 		t.Fatalf("identity after reopening reset clone = %q, %v; want %q", persistedClone, err, reidentified)
 	}
 
-	sourceDB, err = store.OpenDatabase(t.Context(), sourcePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceStore, err = store.NewInstallationStore(sourceDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	source, err = NewService(sourceStore)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, source = openInstallation(t, sourcePath)
 	persistedSource, err := source.ID(t.Context())
 	if err != nil || persistedSource != identity {
 		t.Fatalf("identity in source after clone reset = %q, %v; want %q", persistedSource, err, identity)
@@ -120,20 +92,8 @@ func TestIdentityPersistsAndCanBeResetOnDatabaseClone(t *testing.T) {
 }
 
 func TestConcurrentIdentityCreationReturnsOnePersistentIdentity(t *testing.T) {
-	db, err := store.OpenDatabase(t.Context(), filepath.Join(t.TempDir(), "installation.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
+	db, service := openInstallation(t, filepath.Join(t.TempDir(), "installation.db"))
 	db.SetMaxOpenConns(8)
-	storage, err := store.NewInstallationStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service, err := NewService(storage)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	const callers = 32
 	identities := make(chan string, callers)

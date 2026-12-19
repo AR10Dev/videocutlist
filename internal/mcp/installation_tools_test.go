@@ -28,11 +28,6 @@ func (storage *installationStorageFake) GetOrCreate(context.Context, string) (st
 	return storage.identity, storage.err
 }
 
-func (storage *installationStorageFake) Reidentify(_ context.Context, identity string) (string, error) {
-	storage.identity = identity
-	return identity, storage.err
-}
-
 func TestInstallationToolRedactsLocalDiagnostics(t *testing.T) {
 	storage := &installationStorageFake{identity: "inst_randomopaqueidentifier0123456789"}
 	identity, err := installation.NewService(storage)
