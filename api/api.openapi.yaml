@@ -14,7 +14,6 @@ info:
     callers needing X-Request-ID or native response metadata use a raw/paired
     HttpClient response mode, including on errors. HEAD responses have no body.
     MCP JSON-RPC remains separate.
-    This replaces v1 without a compatibility facade.
 servers:
   - url: "{serverBaseUrl}/api/v2"
     variables:

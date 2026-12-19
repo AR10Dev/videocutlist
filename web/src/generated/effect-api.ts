@@ -3139,7 +3139,7 @@ export class VideoCutListApi extends HttpApi.make("VideoCutListApi")
   .annotate(OpenApi.Version, "2.0.0")
   .annotate(
     OpenApi.Description,
-    "Deployment authentication applies to application endpoints. API responses carry a server-generated X-Request-ID; errors contain error.code, error.message, and matching error.requestId. Missing/invalid authentication is 401, rejected origins are 403 origin_forbidden, invalid input is 400, conflicts are 409, capacity rejection is 429, and unexpected persistence/runtime failures are safe 500 responses. Native media responses use /media/v2; JSON control uses /api/v2. The Effect generator omits response-header schemas from decoded DTOs; callers needing X-Request-ID or native response metadata use a raw/paired HttpClient response mode, including on errors. HEAD responses have no body. MCP JSON-RPC remains separate. This replaces v1 without a compatibility facade.",
+    "Deployment authentication applies to application endpoints. API responses carry a server-generated X-Request-ID; errors contain error.code, error.message, and matching error.requestId. Missing/invalid authentication is 401, rejected origins are 403 origin_forbidden, invalid input is 400, conflicts are 409, capacity rejection is 429, and unexpected persistence/runtime failures are safe 500 responses. Native media responses use /media/v2; JSON control uses /api/v2. The Effect generator omits response-header schemas from decoded DTOs; callers needing X-Request-ID or native response metadata use a raw/paired HttpClient response mode, including on errors. HEAD responses have no body. MCP JSON-RPC remains separate.",
   )
   .annotate(OpenApi.Servers, [
     {
