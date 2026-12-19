@@ -11,10 +11,14 @@ import (
 //go:embed dist
 var embeddedAssets embed.FS
 
-func DefaultHandler() http.Handler {
+func Embedded() fs.FS {
 	assets, err := fs.Sub(embeddedAssets, "dist")
 	if err != nil {
 		panic(err)
 	}
-	return HandlerFS(assets)
+	return assets
+}
+
+func DefaultHandler() http.Handler {
+	return HandlerFS(Embedded())
 }
