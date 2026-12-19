@@ -85,14 +85,26 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  publish-image:
+  desktop:
     needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
+    uses: ./.github/workflows/desktop.yml
+    with:
+      commit: ${{ needs.validate.outputs.commit }}
+      tag: ${{ inputs.tag || github.ref_name }}
+
+  build-amd64:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: &image-permissions
+      contents: read
       packages: write
-    steps:
+    outputs: &tested-digest
+      digest: ${{ steps.stage.outputs.digest }}
+    steps: &test-image
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -101,16 +113,25 @@ jobs:
         with:
           node-version: "26.15.0"
           package-manager-cache: false
-      - name: Build image
-        run: >-
-          docker build --file deployments/containers/Dockerfile
-          --tag "$IMAGE:$TAG" .
+      - name: Build native image
+        env:
+          REVISION: ${{ needs.validate.outputs.commit }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker build -f deployments/containers/Dockerfile \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --label "org.opencontainers.image.version=$TAG" \
+            --label "org.opencontainers.image.source=$SOURCE" \
+            --tag "$IMAGE:$TAG" .
       - name: Smoke-test the image before publication
         env:
           VIDEOCUTLIST_TEST_ENGINE: docker
           VIDEOCUTLIST_TEST_IMAGE: ${{ env.IMAGE }}:${{ env.TAG }}
-        run: ./test/harness/container-smoke.sh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        run: |
+          export VIDEOCUTLIST_TEST_ARCH="${GITHUB_JOB#build-}"
+          ./test/harness/container-smoke.sh
+      - &login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -127,25 +148,63 @@ jobs:
             echo "Release tag $TAG does not match the validated commit" >&2
             exit 1
           fi
-      - name: Publish the tested image
+      - id: stage
+        name: Stage tested image by digest
         shell: bash
         run: |
-          set -euo pipefail
-          docker push "$IMAGE:$TAG"
-          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            docker tag "$IMAGE:$TAG" "$IMAGE:latest"
-            docker push "$IMAGE:latest"
+          ref="$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${GITHUB_JOB#build-}"
+          docker tag "$IMAGE:$TAG" "$ref"
+          docker push "$ref" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '$2=="digest:" {print $3}' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  build-arm64:
+    needs: validate
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions: *image-permissions
+    outputs: *tested-digest
+    steps: *test-image
+
+  publish-image:
+    needs: [validate, desktop, build-amd64, build-arm64]
+    runs-on: ubuntu-latest
+    permissions: *image-permissions
+    steps:
+      - *login
+      - *check-tag
+      - name: Publish tested platforms
+        env:
+          AMD64: ${{ needs.build-amd64.outputs.digest }}
+          ARM64: ${{ needs.build-arm64.outputs.digest }}
+        run: |
+          tags=(--tag "$IMAGE:$TAG")
+          if [[ "$TAG" != *-* ]]; then
+            tags+=(--tag "$IMAGE:latest")
           fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$IMAGE@$AMD64" "$IMAGE@$ARM64"
 
   publish-release:
-    needs: [validate, publish-image]
+    needs: [validate, desktop, publish-image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     env:
       GH_REPO: ${{ github.repository }}
     steps:
       - *check-tag
+      - name: Retrieve tested installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT: ${{ needs.desktop.outputs.artifact }}
+          CHECKSUMS: ${{ needs.desktop.outputs.checksums }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GH_REPO" -n "$ARTIFACT"
+          echo "$CHECKSUMS  SHA256SUMS" | sha256sum --strict -c -
+          sha256sum --strict -c SHA256SUMS
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -154,6 +213,15 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             flags=(--prerelease --latest=false)
           fi
-          gh release view "$TAG" || \
+          files=("VideoCutList-$TAG-linux-amd64.deb"
+                 "VideoCutList-$TAG-windows-amd64-setup.exe"
+                 BUILDINFO.txt SHA256SUMS)
+          if gh release view "$TAG"; then
+            gh release upload "$TAG" "${files[@]}"
+          else
             gh release create "$TAG" --repo "$GH_REPO" --verify-tag \
-              --title "$TAG" --generate-notes "${flags[@]}"
+              --title "$TAG" --generate-notes \
+              --notes "Unsigned build. Verify SHA256SUMS before installing.
+          See BUILDINFO.txt for the source commit and workflow run." \
+              "${flags[@]}" "${files[@]}"
+          fi

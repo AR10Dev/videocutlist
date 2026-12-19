@@ -1,0 +1,141 @@
+name: Desktop
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+    outputs:
+      artifact:
+        value: ${{ jobs.package.outputs.artifact }}
+      checksums:
+        value: ${{ jobs.package.outputs.checksums }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TAG: ${{ inputs.tag || 'v0.0.0-dev' }}
+    outputs:
+      artifact: desktop-${{ github.run_attempt }}
+      checksums: ${{ steps.verify.outputs.checksums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 12.29.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev nsis \
+            desktop-file-utils ffmpeg xvfb xauth xdotool dbus-x11
+      - run: pnpm --dir web install --frozen-lockfile
+      - run: make desktop-packages
+      - &test-projects
+        name: Check project compatibility and workspace persistence
+        shell: bash
+        run: |
+          go test -count=1 ./internal/db ./internal/projects/model \
+            ./internal/application ./internal/desktop
+          go test -count=1 ./internal/httpapi \
+            -run '^TestProjectInputRequiredFieldsAndDefaults$'
+      - name: Test native media and verify Linux package
+        id: verify
+        env:
+          VCL_TEST_FFMPEG: "1"
+        run: |
+          go test -count=1 ./internal/export -run '^TestPlatform'
+          cd "dist/desktop/$TAG"
+          grep -Fx "commit=$(git rev-parse HEAD)" BUILDINFO.txt
+          grep -Fx "version=$TAG" BUILDINFO.txt
+          grep -Fx 'signed=false' BUILDINFO.txt
+          sha256sum "VideoCutList-$TAG-linux-amd64.deb" \
+            "VideoCutList-$TAG-windows-amd64-setup.exe" BUILDINFO.txt \
+            | cmp - SHA256SUMS
+          hash=$(sha256sum SHA256SUMS | cut -d ' ' -f1)
+          echo "checksums=$hash" >> "$GITHUB_OUTPUT"
+          echo "Unsigned build · SHA256SUMS: $hash" >> "$GITHUB_STEP_SUMMARY"
+          dpkg-deb -x ./*.deb "$RUNNER_TEMP/app"
+          cd "$RUNNER_TEMP/app/usr"
+          desktop-file-validate share/applications/videocutlist.desktop
+          test -x bin/videocutlist-desktop
+          ldd bin/videocutlist-desktop > "$RUNNER_TEMP/libs"
+          if grep 'not found' "$RUNNER_TEMP/libs"; then exit 1; fi
+          dbus-run-session -- xvfb-run -a bash -ec '
+            bin/videocutlist-desktop &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            timeout 30s xdotool search --sync --onlyvisible \
+              --name "^VideoCutList$"
+            kill -0 "$pid"
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: desktop-${{ github.run_attempt }}
+          path: dist/desktop/${{ env.TAG }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - run: choco install ffmpeg -y --no-progress
+      - name: Test Windows storage, seek, export and desktop sessions
+        env:
+          VCL_TEST_FFMPEG: "1"
+        shell: bash
+        run: |
+          for tool in ffmpeg ffprobe; do
+            "$tool" -v error -protocols | grep -E '^[[:space:]]+fd[[:space:]]*$'
+          done
+          go test -count=1 -v ./internal/fdinput ./internal/export \
+            -run '^Test(SeekableStdin|Platform)'
+      - *test-projects
+      - name: Verify installer against the Linux build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.package.outputs.artifact }}
+          CHECKSUMS: ${{ needs.package.outputs.checksums }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n "$ARTIFACT" -D dist
+          cd dist
+          echo "$CHECKSUMS  SHA256SUMS" | sha256sum --strict -c -
+          sha256sum --strict -c SHA256SUMS
+      - name: Install, open a local workspace, exit and uninstall
+        shell: pwsh
+        run: ./test/harness/windows-desktop.ps1
