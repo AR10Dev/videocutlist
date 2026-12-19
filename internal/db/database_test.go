@@ -37,8 +37,8 @@ func TestRejectPreGooseDatabase(t *testing.T) {
 		}
 		t.Fatal("opened a pre-Goose database")
 	}
-	if !strings.Contains(err.Error(), "docs/runbooks/upgrade.md") || strings.Contains(err.Error(), "remove") {
-		t.Fatalf("expected safe upgrade instructions, got %v", err)
+	if !strings.Contains(err.Error(), "back up the original files") || strings.Contains(err.Error(), "remove") {
+		t.Fatalf("expected safe backup instructions, got %v", err)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {

@@ -24,7 +24,7 @@ func Apply(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("inspect database schema: %w", err)
 	}
 	if legacy {
-		return errors.New("unsupported pre-Goose database: keep the original files, back them up and use a new database path; see docs/runbooks/upgrade.md for project transfer")
+		return errors.New("unsupported database format: back up the original files and use a new database path")
 	}
 	// WAL persists in the file header, so enable it only after recognizing the database.
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
