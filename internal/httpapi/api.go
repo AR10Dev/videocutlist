@@ -366,8 +366,12 @@ func optionalInt(value string, fallback int64) (int64, error) {
 	return strconv.ParseInt(value, 10, 64)
 }
 func parseLimit(value string) (int, error) {
+	return parseLimitOr(value, 50)
+}
+
+func parseLimitOr(value string, fallback int) (int, error) {
 	if value == "" {
-		return 50, nil
+		return fallback, nil
 	}
 	limit, err := strconv.Atoi(value)
 	if err != nil || limit < 1 || limit > 100 {

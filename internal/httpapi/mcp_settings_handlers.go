@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"time"
 
 	"videocutlist/internal/httpapi/transport"
@@ -58,23 +57,11 @@ func (s *Server) getMCPSettings(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	query := r.URL.Query()
-	limit := 0
-	if raw := query.Get("limit"); raw != "" {
-		var err error
-		limit, err = strconv.Atoi(raw)
-		if err != nil || limit < 1 || limit > 100 {
-			httpx.Error(w, http.StatusBadRequest, "invalid_query", "Query parameters are invalid.", id)
-			return
-		}
-	}
-	proposalLimit := 0
-	if raw := query.Get("proposalLimit"); raw != "" {
-		var err error
-		proposalLimit, err = strconv.Atoi(raw)
-		if err != nil || proposalLimit < 1 || proposalLimit > 100 {
-			httpx.Error(w, http.StatusBadRequest, "invalid_query", "Query parameters are invalid.", id)
-			return
-		}
+	limit, limitErr := parseLimitOr(query.Get("limit"), 0)
+	proposalLimit, proposalErr := parseLimitOr(query.Get("proposalLimit"), 0)
+	if limitErr != nil || proposalErr != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_query", "Query parameters are invalid.", id)
+		return
 	}
 	settings, err := s.config.Settings.Get(r.Context())
 	if err != nil {

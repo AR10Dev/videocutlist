@@ -108,7 +108,12 @@ func TestProductionSettingsAndAutomationWorkflows(t *testing.T) {
 
 func TestProductionMCPAdministrationUsesRealProcess(t *testing.T) {
 	p := startProcessWithEnv(t, t.TempDir(), map[string]string{"VIDEOCUTLIST_MCP_ENABLED": "true"})
-	settings := p.request(t, http.MethodGet, "/api/v2/settings/mcp")
+	const endpoint = "/api/v2/settings/mcp"
+	for _, query := range []string{"limit=0", "proposalLimit=101", "limit=1&proposalLimit=none"} {
+		p.json(t, http.MethodGet, endpoint+"?"+query, nil, http.StatusBadRequest, nil)
+	}
+	p.json(t, http.MethodGet, endpoint+"?limit=1&proposalLimit=100", nil, http.StatusOK, nil)
+	settings := p.request(t, http.MethodGet, endpoint)
 	var view struct {
 		Enabled             bool   `json:"enabled"`
 		Endpoint            string `json:"endpoint"`
