@@ -327,15 +327,7 @@ func (p *process) request(t *testing.T, method, path string) *http.Response {
 func (p *process) requestCommand(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
 	key := freshIdempotencyKey(t)
-	var payload io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		payload = bytes.NewReader(data)
-	}
-	response := p.requestHeaders(t, method, path, payload, map[string]string{"Idempotency-Key": key})
+	response := p.requestHeaders(t, method, path, jsonBody(t, body), map[string]string{"Idempotency-Key": key})
 	if response.Request.Header.Get("Idempotency-Key") != key {
 		response.Body.Close()
 		t.Fatal("command request did not carry its fresh idempotency key")
@@ -374,15 +366,19 @@ func assertCommandProjectRevision(t *testing.T, response *http.Response, expecte
 
 func (p *process) requestBody(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
-	var payload io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		payload = bytes.NewReader(data)
+	return p.requestHeaders(t, method, path, jsonBody(t, body), nil)
+}
+
+func jsonBody(t *testing.T, body any) io.Reader {
+	t.Helper()
+	if body == nil {
+		return nil
 	}
-	return p.requestHeaders(t, method, path, payload, nil)
+	data, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.NewReader(data)
 }
 
 func (p *process) requestHeaders(t *testing.T, method, path string, body io.Reader, headers map[string]string) *http.Response {

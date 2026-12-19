@@ -3,11 +3,11 @@
 package realmedia
 
 import (
-	"bytes"
 	"encoding/json/v2"
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -56,8 +56,8 @@ type realJob struct {
 func TestProductionDetectionAndImportSafety(t *testing.T) {
 	p := startProcess(t, t.TempDir())
 	var media realMediaPage
-	p.json(t, http.MethodGet, "/api/v2/media", nil, http.StatusOK, &media)
-	if len(media.Items) != 1 || media.Items[0].ID == "" || len(media.Items[0].ID) < 3 {
+	getJSON(t, p, "/api/v2/media", &media)
+	if len(media.Items) != 1 || len(media.Items[0].ID) < 3 {
 		t.Fatalf("media did not return one opaque item: %+v", media)
 	}
 	m := media.Items[0]
@@ -71,17 +71,15 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	if project.Revision != 1 {
 		t.Fatalf("create revision=%d, want 1", project.Revision)
 	}
-	p.json(t, http.MethodGet, "/api/v2/projects/"+projectID, nil, http.StatusOK, &project)
-	p.json(t, http.MethodGet, "/api/v2/projects?limit=1", nil, http.StatusOK, &struct {
+	getJSON(t, p, "/api/v2/projects/"+projectID, &project)
+	getJSON(t, p, "/api/v2/projects?limit=1", &struct {
 		Items []realProject `json:"items"`
 	}{})
-	stale := payload
-	stale["revision"] = 0
-	p.json(t, http.MethodPut, "/api/v2/projects/"+projectID, stale, http.StatusConflict, nil)
+	p.json(t, http.MethodPut, "/api/v2/projects/"+projectID, payload, http.StatusConflict, nil)
 
 	var beforeBadCSV realProject
-	p.json(t, http.MethodGet, "/api/v2/projects/"+projectID, nil, http.StatusOK, &beforeBadCSV)
-	badCSV := p.raw(t, http.MethodPost, "/api/v2/projects/"+projectID+"/interchange/csv?itemId="+itemID, []byte("start,end,label\n999:00,999:01,bad\n"))
+	getJSON(t, p, "/api/v2/projects/"+projectID, &beforeBadCSV)
+	badCSV := p.requestHeaders(t, http.MethodPost, "/api/v2/projects/"+projectID+"/interchange/csv?itemId="+itemID, strings.NewReader("start,end,label\n999:00,999:01,bad\n"), nil)
 	if badCSV.StatusCode != http.StatusBadRequest {
 		data, _ := io.ReadAll(badCSV.Body)
 		badCSV.Body.Close()
@@ -89,7 +87,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	}
 	badCSV.Body.Close()
 	var afterBadCSV realProject
-	p.json(t, http.MethodGet, "/api/v2/projects/"+projectID, nil, http.StatusOK, &afterBadCSV)
+	getJSON(t, p, "/api/v2/projects/"+projectID, &afterBadCSV)
 	if !reflect.DeepEqual(afterBadCSV, beforeBadCSV) {
 		t.Fatalf("rejected out-of-range CSV changed project: before=%+v after=%+v", beforeBadCSV, afterBadCSV)
 	}
@@ -104,7 +102,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	}
 	response.Body.Close()
 	waitFor(t, 45*time.Second, func() bool {
-		p.json(t, http.MethodGet, "/api/v2/jobs/"+job.ID, nil, http.StatusOK, &job)
+		getJSON(t, p, "/api/v2/jobs/"+job.ID, &job)
 		return job.State == "succeeded"
 	})
 	for _, candidate := range job.Candidates {
@@ -125,7 +123,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	}
 	response.Body.Close()
 	waitFor(t, 10*time.Second, func() bool {
-		p.json(t, http.MethodGet, "/api/v2/jobs/"+cancelled.ID, nil, http.StatusOK, &cancelled)
+		getJSON(t, p, "/api/v2/jobs/"+cancelled.ID, &cancelled)
 		return cancelled.State == "running"
 	})
 	ffmpegPID := ffmpegDescendant(t, p)
@@ -138,7 +136,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	_ = syscall.Kill(ffmpegPID, syscall.SIGCONT)
 	waitPIDExit(t, ffmpegPID)
 	waitFor(t, 45*time.Second, func() bool {
-		p.json(t, http.MethodGet, "/api/v2/jobs/"+cancelled.ID, nil, http.StatusOK, &cancelled)
+		getJSON(t, p, "/api/v2/jobs/"+cancelled.ID, &cancelled)
 		return cancelled.State == "cancelled"
 	})
 	badDetection := map[string]any{"mediaId": m.ID, "projectItemId": itemID, "projectRevision": project.Revision, "kind": "scene", "sourceFingerprint": "stale"}
@@ -156,45 +154,21 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 	}
 	response.Body.Close()
 	var unchanged realProject
-	p.json(t, http.MethodGet, "/api/v2/projects/"+projectID, nil, http.StatusOK, &unchanged)
+	getJSON(t, p, "/api/v2/projects/"+projectID, &unchanged)
 	if unchanged.Revision != project.Revision || len(unchanged.Items) != len(project.Items) {
 		t.Fatalf("stale detection mutated project: before revision %d, after %d", project.Revision, unchanged.Revision)
 	}
 }
 
-func (p *process) raw(t *testing.T, method, path string, body []byte) *http.Response {
-	t.Helper()
-	req, err := http.NewRequest(method, p.base+path, bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := p.do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v\n%s", method, path, err, boundedLog(p.log.Snapshot()))
-	}
-	return resp
-}
 func (p *process) json(t *testing.T, method, path string, value any, status int, out any) {
 	t.Helper()
-	var body []byte
-	if value != nil {
-		var err error
-		body, err = json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	resp := p.raw(t, method, path, body)
+	resp := p.requestBody(t, method, path, value)
 	defer resp.Body.Close()
 	if resp.StatusCode != status {
 		data, _ := io.ReadAll(resp.Body)
 		t.Fatalf("%s %s status=%d want=%d: %s", method, path, resp.StatusCode, status, data)
 	}
-	if out != nil && resp.StatusCode == http.StatusOK || out != nil && resp.StatusCode == http.StatusAccepted {
+	if out != nil {
 		if err := json.UnmarshalRead(resp.Body, out); err != nil {
 			t.Fatal(err)
 		}
