@@ -9,9 +9,46 @@ fi
 version=${tag#v}
 name="VideoCutList-$tag"
 out="$PWD/dist/desktop/$tag"
+signed=false
+require_release_checkout() {
+  local head tagged status
+  head=$(git -C "$root" rev-parse --verify HEAD)
+  tagged=$(git -C "$root" rev-parse --verify "refs/tags/$tag^{commit}")
+  status=$(git -C "$root" status --porcelain)
+  if [[ $head != "$commit" || $tagged != "$commit" || -n $status ]]; then
+    echo 'Signing requires a clean checkout of the exact release tag' >&2
+    exit 1
+  fi
+}
+
+if (($#)); then
+  if [[ $# != 5 || $1 != --sign || ! -f $2 || ! $3 =~ ^[[:xdigit:]]{64}$ ||
+    ! $4 =~ ^[[:xdigit:]]{40}$ || $5 != https://* ]]; then
+    echo 'Usage: package.sh [--sign CERT.p12 WINDOWS_CERT_SHA256 GPG_FINGERPRINT HTTPS_TIMESTAMP_URL]' >&2
+    exit 2
+  fi
+  root="$PWD"
+  commit=$(git rev-parse --verify HEAD)
+  require_release_checkout
+  signed=true
+  target="$PWD/dist/signed/$tag"
+  mkdir -p dist/signed
+  test ! -e "$target" || {
+    echo "Release already exists: $target" >&2; exit 1
+  }
+  make desktop
+fi
+mkdir -p dist
+stage=$(mktemp -d "$PWD/dist/package.XXXXXXXX")
+if $signed; then out="$stage/release"; fi
 mkdir -p "$out"
-stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
+
+sign_windows() {
+  osslsigncode sign -pkcs12 "$2" -askpass -h sha256 -ts "$4" -in "$1" -out "$1.signed"
+  osslsigncode verify -require-leaf-hash "sha256:$3" -in "$1.signed"
+  mv "$1.signed" "$1"
+}
 
 pkg="$stage/deb"
 install -Dm755 dist/videocutlist-desktop "$pkg/usr/bin/videocutlist-desktop"
@@ -34,11 +71,16 @@ dpkg-deb --root-owner-group --build "$pkg" "$out/$deb"
 exe="$name-windows-amd64-setup.exe"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags desktop,production,embed_frontend \
   -ldflags="-H windowsgui" -o "$stage/VideoCutList.exe" ./cmd/videocutlist-desktop
+if $signed; then sign_windows "$stage/VideoCutList.exe" "$2" "$3" "$5"; fi
 makensis -V2 "-DAPP=$stage/VideoCutList.exe" "-DOUTPUT=$out/$exe" "-DVERSION=$version" deployments/desktop/windows.nsi
 
-commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
-if [[ $commit != unknown && -n $(git status --porcelain) ]]; then
-  commit+=-dirty
+if $signed; then
+  sign_windows "$out/$exe" "$2" "$3" "$5"
+else
+  commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+  if [[ $commit != unknown && -n $(git status --porcelain) ]]; then
+    commit+=-dirty
+  fi
 fi
 run=local
 if [[ ${GITHUB_ACTIONS:-} == true ]]; then
@@ -51,7 +93,13 @@ cat >BUILDINFO.txt <<EOF
 version=$tag
 commit=$commit
 build=$run
-signed=false
+signed=$signed
 windows_exe_sha256=$app_hash
 EOF
 sha256sum "$deb" "$exe" BUILDINFO.txt >SHA256SUMS
+if $signed; then
+  require_release_checkout
+  gpg --local-user "$4" --armor --detach-sign SHA256SUMS
+  bash "$root/deployments/desktop/verify-signed.sh" "$tag" "$commit" "$3" "$4"
+  mv -T "$out" "$target"
+fi
