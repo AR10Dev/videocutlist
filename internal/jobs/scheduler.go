@@ -21,6 +21,7 @@ var (
 )
 
 const (
+	postClaimReadTimeout      = time.Second
 	terminalShutdownGrace     = 5 * time.Second
 	terminalOperationTimeout  = 100 * time.Millisecond
 	terminalTransitionBackoff = 10 * time.Millisecond
@@ -277,7 +278,9 @@ func (s *Scheduler) worker() {
 		}
 		s.running[job.ID] = runningJob{cancel: cancel}
 		s.mu.Unlock()
-		current, getErr := s.jobs.Get(ctx, job.ID)
+		readCtx, stopRead := context.WithTimeout(ctx, postClaimReadTimeout)
+		current, getErr := s.readJobState(readCtx, job.ID)
+		stopRead()
 		outcome := JobOutcome{}
 		if ctx.Err() != nil || getErr != nil || current.State != model.JobRunning {
 			outcome.Err = context.Canceled
@@ -316,7 +319,7 @@ func (s *Scheduler) finalize(job model.Job, outcome JobOutcome, cancellation err
 		}
 	}()
 	target, result, code := terminalTarget(outcome, cancellation)
-	current, err := s.readTerminalState(ctx, job.ID)
+	current, err := s.readJobState(ctx, job.ID)
 	if err != nil {
 		failed = true
 		s.logTerminalFailure(job.ID, target, "terminal_state_read")
@@ -334,7 +337,7 @@ func (s *Scheduler) finalize(job model.Job, outcome JobOutcome, cancellation err
 		}
 		return
 	}
-	current, readErr := s.readTerminalState(ctx, job.ID)
+	current, readErr := s.readJobState(ctx, job.ID)
 	if readErr == nil && current.State != model.JobRunning {
 		if current.State == model.JobCancelled {
 			s.cleanupCancelledOutcome(job.ID, outcome)
@@ -379,7 +382,7 @@ func (s *Scheduler) cleanupCancelledOutcome(id string, outcome JobOutcome) {
 	}
 }
 
-func (s *Scheduler) readTerminalState(ctx context.Context, id string) (model.Job, error) {
+func (s *Scheduler) readJobState(ctx context.Context, id string) (model.Job, error) {
 	for ctx.Err() == nil {
 		operationCtx, cancel := context.WithTimeout(ctx, terminalOperationTimeout)
 		job, err := s.jobs.Get(operationCtx, id)
