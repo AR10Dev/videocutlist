@@ -1,4 +1,23 @@
-import { newSegmentId, validateSegments, type Segment } from "../segments/model";
+import { newSegmentId, segmentIncluded, validateSegments, type Segment } from "../segments/model";
+
+export type SelectionAction = "include" | "exclude" | "delete";
+
+export const editSelectedSegments = (
+  segments: Segment[],
+  selectedIds: ReadonlySet<string>,
+  action: SelectionAction,
+) => {
+  const selected = (segment: Segment) => segment.id !== undefined && selectedIds.has(segment.id);
+  if (action === "delete") {
+    const remaining = segments.filter((segment) => !selected(segment));
+    return remaining.length === segments.length ? segments : remaining;
+  }
+  const included = action === "include";
+  const needsChange = (segment: Segment) =>
+    selected(segment) && segmentIncluded(segment) !== included;
+  if (!segments.some(needsChange)) return segments;
+  return segments.map((segment) => (needsChange(segment) ? { ...segment, included } : segment));
+};
 
 export const removeSegment = (segments: Segment[], index: number) =>
   segments.filter((_, current) => current !== index);

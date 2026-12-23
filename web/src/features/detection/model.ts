@@ -50,11 +50,16 @@ export function candidatePointMs(candidate: Candidate): number | undefined {
 
 export function candidateRange(
   candidate: Candidate,
+  durationMs = Infinity,
+  padding = 0,
 ): { startMs: number; endMs: number } | undefined {
   if (candidate.source === "scene") return undefined;
   const fields = fieldsOf(candidate);
   if (!Number.isInteger(fields.startMs) || !Number.isInteger(fields.endMs)) return undefined;
-  return { startMs: fields.startMs as number, endMs: fields.endMs as number };
+  const startMs = fields.startMs as number;
+  const endMs = fields.endMs as number;
+  if (startMs < 0 || endMs <= startMs || endMs > durationMs) return undefined;
+  return { startMs: Math.max(0, startMs - padding), endMs: Math.min(durationMs, endMs + padding) };
 }
 
 function candidateSkipReason(
@@ -79,9 +84,7 @@ function candidateSkipReason(
     const point = candidatePointMs(candidate);
     return point === undefined || point < 0 || point > durationMs ? "invalid" : "point";
   }
-  const range = candidateRange(candidate);
-  if (!range || range.startMs < 0 || range.startMs >= range.endMs || range.endMs > durationMs)
-    return "invalid";
+  if (!candidateRange(candidate, durationMs)) return "invalid";
   return undefined;
 }
 
@@ -97,6 +100,7 @@ export function acceptCandidates(
   candidates: Candidate[],
   project: DetectionProject,
   durationMs: number,
+  padding = 0,
 ): CandidateAcceptance {
   const accepted: RangeCandidate[] = [];
   const skippedWithIndex: { skipped: SkippedCandidate; index: number }[] = [];
@@ -110,7 +114,7 @@ export function acceptCandidates(
       skippedWithIndex.push({ skipped: { candidate, reason }, index });
       continue;
     }
-    const range = candidateRange(candidate);
+    const range = candidateRange(candidate, durationMs, padding);
     if (!range) {
       skippedWithIndex.push({ skipped: { candidate, reason: "invalid" }, index });
       continue;
@@ -122,7 +126,7 @@ export function acceptCandidates(
       skippedWithIndex.push({ skipped: { candidate, reason: "overlap" }, index });
       continue;
     }
-    accepted.push(candidate as RangeCandidate);
+    accepted.push({ ...candidate, ...range } as RangeCandidate);
   }
 
   const skipped = skippedWithIndex.sort((a, b) => a.index - b.index).map(({ skipped }) => skipped);
@@ -134,7 +138,7 @@ export function acceptCandidates(
       label: candidate.source,
       included: true,
     })),
-  ].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  ];
   return { segments, accepted, skipped };
 }
 

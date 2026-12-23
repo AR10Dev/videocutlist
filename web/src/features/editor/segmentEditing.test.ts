@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  editSelectedSegments,
   previewCutDrag,
   moveSegment,
   resizeSegmentInteractive,
@@ -10,6 +11,27 @@ const earlier = { startMs: 100, endMs: 200 };
 const middle = { startMs: 300, endMs: 400 };
 const later = { startMs: 500, endMs: 600 };
 const segments = [later, earlier, middle];
+
+it("edits selected cut IDs without changing export order or touching other cuts", () => {
+  const cuts = [
+    { ...later, id: "c", label: "Last" },
+    { ...earlier, id: "a" },
+    { ...middle, id: "b", included: false },
+  ];
+  const selected = new Set(["b", "missing", "c"]);
+  const excluded = editSelectedSegments(cuts, selected, "exclude");
+  expect(excluded).toEqual([{ ...cuts[0], included: false }, cuts[1], cuts[2]]);
+  expect(editSelectedSegments(excluded, selected, "exclude")).toBe(excluded);
+  expect(editSelectedSegments(excluded, selected, "include")).toEqual([
+    { ...cuts[0], included: true },
+    cuts[1],
+    { ...cuts[2], included: true },
+  ]);
+  expect(editSelectedSegments(cuts, selected, "delete")).toEqual([cuts[1]]);
+  expect(editSelectedSegments(cuts, new Set(["missing"]), "delete")).toBe(cuts);
+  expect(editSelectedSegments(cuts, new Set(), "exclude")).toBe(cuts);
+  expect(editSelectedSegments(cuts, new Set(["a", "c"]), "include")).toBe(cuts);
+});
 
 it("clamps trims to chronological neighbors without changing display order", () => {
   expect(segmentBoundaryLimits(segments, middle, "start", 1000)).toEqual([200, 399]);
