@@ -68,6 +68,10 @@ type MediaImportService interface {
 	CancelImport(context.Context, string) error
 }
 
+type SearchCatalog interface {
+	Search(context.Context, string, string, string, string, int) (MediaPage, error)
+}
+
 type MediaService interface {
 	List(context.Context, string, int) (MediaPage, error)
 	Browse(context.Context, string, string, int) (FolderPage, error)

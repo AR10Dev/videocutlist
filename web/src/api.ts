@@ -1,3 +1,4 @@
+import type { DesktopWorkspace } from "./desktop";
 import type * as EffectApiTypes from "./generated/effect-api";
 import { Effect, Layer } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -73,7 +74,7 @@ export type Authentication =
 
 export type ClientConfiguration = {
   serverBaseUrl: string;
-  desktop?: { id: string; server: string };
+  desktop?: DesktopWorkspace;
   authentication: Authentication;
 };
 

@@ -81,6 +81,8 @@ export const restoreProjectItem = (item: ProjectItem, media: Media): EditablePro
 export const serializeProjectItem = (item: EditableProjectItem): ProjectItem => ({
   id: item.id,
   mediaId: item.media.id,
+  sourceFingerprint: item.media.etag,
+  mediaName: item.media.name,
   segments: normalizeSegments(item.timeline.present.segments, item.id),
   editorState: {
     playheadMs: Number.isFinite(item.timeline.present.playheadMs)

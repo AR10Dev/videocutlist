@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 
+	"videocutlist/internal/httpapi/transport"
 	librarymedia "videocutlist/internal/library/media"
 	"videocutlist/internal/library/media/index"
 	"videocutlist/internal/preview"
@@ -111,6 +112,26 @@ func (s *Server) assetSpec(request *http.Request, item librarymedia.Media, wavef
 		spec.DurationMS = item.DurationMS - start
 	}
 	return spec, nil
+}
+
+func (s *Server) frames(w http.ResponseWriter, r *http.Request, media, id string) {
+	if s.config.Assets == nil {
+		internalError(w, id, nil)
+		return
+	}
+	query := r.URL.Query()
+	position, err := strconv.ParseInt(query.Get("positionMs"), 10, 64)
+	kind, fingerprint := query.Get("kind"), query.Get("sourceFingerprint")
+	if !queryKeys(r, "positionMs", "kind", "sourceFingerprint") || err != nil || position < 0 || fingerprint == "" || (kind != "frame" && kind != "keyframe") {
+		httpx.Error(w, 400, "invalid_asset", "Frame parameters are invalid.", id)
+		return
+	}
+	times, err := s.config.Assets.Frames(r.Context(), media, fingerprint, position, kind == "keyframe")
+	if err != nil {
+		assetError(w, id, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, transport.FrameWindow{Timestamps: times})
 }
 
 func (s *Server) thumbnails(w http.ResponseWriter, r *http.Request, media, id string) {

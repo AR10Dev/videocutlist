@@ -104,10 +104,29 @@ export type AppSettings = {
   appearance: Appearance;
 };
 
+export const shortcutActions = {
+  I: "Mark in",
+  O: "Mark out",
+  C: "New draft",
+  B: "Split cut",
+  P: "Play active cut",
+  L: "Loop active cut",
+  R: "Preview cuts",
+  E: "Create clips",
+};
+export type ShortcutKey = keyof typeof shortcutActions;
+export const shortcutDefaults = Object.keys(shortcutActions).join("");
+export const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
 export type BrowserPreferences = AppSettings & {
   waveformVisible: boolean;
   loopSelectedSegment: boolean;
   lastDestinationId?: string;
+  rememberDestination?: boolean;
+  playbackRate?: (typeof playbackRates)[number];
+  shortcuts?: string;
+  detectionPaddingMs?: number;
+  exportPresets?: ReadonlyArray<typeof exportPresetSchema.Type>;
 };
 
 export const browserPreferencesKey = "videocutlist.browser-preferences.v1";
@@ -156,6 +175,15 @@ const destinationIdSchema = Schema.String.check(
   ),
 );
 
+const exportPresetSchema = Schema.Struct({
+  name: Schema.String,
+  mode: Schema.Literals(["merge", "separate"]),
+  selection: Schema.Literals(["segments", "gaps"]),
+  container: Schema.Literals(["mkv", "mp4", "mov"]),
+  cutStrategy: cutStrategySchema,
+  filenameTemplate: filenameTemplateSchema,
+});
+
 export const browserPreferencesSchema = Schema.Struct({
   filenameTemplate: filenameTemplateSchema,
   cutStrategy: cutStrategySchema,
@@ -164,6 +192,27 @@ export const browserPreferencesSchema = Schema.Struct({
   waveformVisible: Schema.Boolean,
   loopSelectedSegment: Schema.Boolean,
   lastDestinationId: Schema.optionalKey(destinationIdSchema),
+  rememberDestination: Schema.optionalKey(Schema.Boolean),
+  playbackRate: Schema.optionalKey(Schema.Literals(playbackRates)),
+  shortcuts: Schema.optionalKey(
+    Schema.String.check(
+      Schema.makeFilter((keys) =>
+        keys.length === shortcutDefaults.length &&
+        /^[A-Z]+$/.test(keys) &&
+        new Set(keys).size === keys.length
+          ? undefined
+          : "Shortcut letters must be unique",
+      ),
+    ),
+  ),
+  detectionPaddingMs: Schema.optionalKey(
+    Schema.Number.check(
+      Schema.isInt(),
+      Schema.isGreaterThanOrEqualTo(0),
+      Schema.isLessThanOrEqualTo(5000),
+    ),
+  ),
+  exportPresets: Schema.optionalKey(Schema.Array(exportPresetSchema)),
 });
 
 function legacySettings(value: unknown): AppSettings {

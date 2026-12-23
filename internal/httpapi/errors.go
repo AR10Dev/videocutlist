@@ -26,6 +26,9 @@ func projectError(w http.ResponseWriter, id string, err error) {
 		message := "Project name, clips, or export settings are invalid."
 		if itemErr, ok := errors.AsType[*projects.ProjectItemError](err); ok {
 			switch itemErr.Code {
+			case "source_changed":
+				httpx.Error(w, http.StatusConflict, "source_changed", "A video has changed. Reload the project to review its link.", id)
+				return
 			case "media_unavailable":
 				message = "A project video is no longer available. Refresh the media library and try again."
 			case "invalid":

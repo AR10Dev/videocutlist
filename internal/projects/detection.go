@@ -74,14 +74,15 @@ func (e *DetectionUseCase) submit(ctx context.Context, projectID, commandKey, sc
 	if err != nil {
 		return replayOnFailure(err)
 	}
-	if !detectionProjectContains(project.Document, request.ProjectItemID, request.MediaID) || (!authorizeBeforeReplay && project.Revision != request.ProjectRevision) {
+	item, found := detectionProjectItem(project.Document, request.ProjectItemID, request.MediaID)
+	if !found || (!authorizeBeforeReplay && project.Revision != request.ProjectRevision) {
 		return replayOnFailure(store.ErrRevisionConflict)
 	}
 	media, err := e.Catalog.Get(ctx, request.MediaID)
 	if err != nil {
 		return replayOnFailure(err)
 	}
-	if request.SourceFingerprint != "" && request.SourceFingerprint != media.ETag {
+	if item.SourceChanged(media.ETag) || request.SourceFingerprint != "" && request.SourceFingerprint != media.ETag {
 		return replayOnFailure(jobs.ErrSourceChanged)
 	}
 	if authorizeBeforeReplay {
@@ -151,13 +152,13 @@ func detectionAdmission(key, scope, kind, projectID string, request detection.Re
 	return jobqueue.CommandAdmission{Key: key, Scope: scope, Kind: kind, Target: projectID, Digest: hex.EncodeToString(digest[:])}, nil
 }
 
-func detectionProjectContains(document model.Document, itemID, mediaID string) bool {
+func detectionProjectItem(document model.Document, itemID, mediaID string) (model.ProjectItem, bool) {
 	for _, item := range document.Items {
 		if item.ID == itemID && item.MediaID == mediaID {
-			return true
+			return item, true
 		}
 	}
-	return false
+	return model.ProjectItem{}, false
 }
 
 func (e *DetectionUseCase) Create(ctx context.Context, projectID string, request detection.Request) (detection.Job, error) {

@@ -528,7 +528,7 @@ func (s *ProposalService) resolveProject(ctx context.Context, project projects.P
 	all := make([]MediaResource, 0, len(project.Items))
 	for _, item := range project.Items {
 		media, err := s.Media.Get(ctx, item.MediaID)
-		if err != nil || media.RootID == "" {
+		if err != nil || media.RootID == "" || item.SourceChanged(media.ETag) {
 			return nil, nil, Resource{}, ErrProposalStale
 		}
 		all = append(all, MediaResource{ID: media.ID, RootID: media.RootID})

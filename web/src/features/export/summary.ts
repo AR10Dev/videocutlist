@@ -9,7 +9,7 @@ export type ExportSummary = {
   outputs: number;
   includedSegments: number;
   excludedSegments: number;
-  filename: string;
+  mediaId: string;
   filenamePreviews: string[];
 };
 
@@ -26,19 +26,24 @@ export function exportRanges(segments: Segment[], selection: string, duration: n
   return gaps;
 }
 
-const previewFilename = (
-  template: string,
-  source: string,
-  segment: string,
-  number: number,
-  mode: string,
-  container: string,
-) =>
-  (template || "{source}-{segment}.{ext}")
-    .replaceAll("{source}", source.replace(/\.[^.]+$/, ""))
-    .replaceAll("{segment}", segment || String(number))
-    .replaceAll("{mode}", mode)
-    .replaceAll("{ext}", container);
+function previewFilename(item: EditableProjectItem, number: number) {
+  const { filenameTemplate, container = "mkv", mode = "merge" } = item.exportOptions;
+  const values: Record<string, string> = {
+    source: item.media.name.replace(/\.[^.]+$/, ""),
+    segment: String(number),
+    mode,
+    ext: container,
+    date: "YYYYMMDD",
+    time: "HHMMSS",
+  };
+  const name = (filenameTemplate ?? "{source}-{segment}.{ext}")
+    .replace(/\{(\w+)\}/g, (token, key: string) => values[key] ?? token)
+    .replace(/[^\p{L}\p{Nd}._-]/gu, "_")
+    .replace(/^[._]+|[._]+$/g, "");
+  const extension = "." + container;
+  const base = name.endsWith(extension) ? name.slice(0, -extension.length) : name;
+  return (base || "cut") + "-…" + extension;
+}
 
 export function summarizeExports(items: EditableProjectItem[]): ExportSummary[] {
   return items.map((item) => {
@@ -50,26 +55,19 @@ export function summarizeExports(items: EditableProjectItem[]): ExportSummary[] 
       options.selection ?? "segments",
       item.media.durationMs,
     );
-    const mode = options.mode ?? "merge";
-    const container = options.container ?? "mkv";
-    const filenameTemplate = options.filenameTemplate || "{source}-{segment}.{ext}";
-    const filenamePreviews = ranges.slice(0, 5).map((range, index) => {
-      const sourceIndex = sourceSegments.indexOf(range);
-      const label =
-        sourceIndex >= 0
-          ? range.label?.trim() || `Segment ${String(sourceIndex + 1).padStart(3, "0")}`
-          : String(index + 1);
-      return previewFilename(filenameTemplate, item.media.name, label, index + 1, mode, container);
-    });
+    const outputs = ranges.length && options.mode !== "separate" ? 1 : ranges.length;
+    const filenamePreviews = Array.from({ length: Math.min(outputs, 5) }, (_, index) =>
+      previewFilename(item, index + 1),
+    );
     return {
       id: item.id,
       name: item.media.name,
       ranges,
       duration: ranges.reduce((total, range) => total + range.endMs - range.startMs, 0),
-      outputs: ranges.length ? (mode === "merge" ? 1 : ranges.length) : 0,
+      outputs,
       includedSegments: included.length,
       excludedSegments: sourceSegments.length - included.length,
-      filename: previewFilename(filenameTemplate, item.media.name, "1", 1, mode, container),
+      mediaId: item.media.id,
       filenamePreviews,
     };
   });

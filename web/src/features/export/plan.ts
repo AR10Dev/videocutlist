@@ -10,7 +10,6 @@ export function createExportPlan(workspace: WorkspaceController) {
   const exportFeature = workspace.export;
   const {
     exportItemIDs,
-    exportSelection,
     exportContainer,
     streamIndexes,
     exportJob,
@@ -24,8 +23,7 @@ export function createExportPlan(workspace: WorkspaceController) {
   const summary = createMemo(() =>
     summarizeExports(editableItems().filter((item) => exportItemIDs().includes(item.id))),
   );
-  const emptyItem = () =>
-    exportSelection() === "segments" ? summary().find((item) => item.outputs === 0) : undefined;
+
   const expectedOutputs = () => summary().reduce((total, item) => total + item.outputs, 0);
   const plannedContainerLabel = () => {
     const selectedIds = new Set(exportItemIDs());
@@ -38,7 +36,9 @@ export function createExportPlan(workspace: WorkspaceController) {
   };
   const availableDestinations = exportFeature.availableDestinations;
   const itemDestinationId = (id: string) =>
-    editableItems().find((item) => item.id === id)?.exportOptions.destinationId ?? "download";
+    editableItems().find((item) => item.id === id)?.exportOptions.destinationId ??
+    workspace.settings.settings().lastDestinationId ??
+    "download";
   const exportDestinationLabel = () => {
     const labels = [
       ...new Set(
@@ -72,7 +72,8 @@ export function createExportPlan(workspace: WorkspaceController) {
   const planBlocker = () => {
     if (!selected()) return "Choose a video before exporting.";
     if (!exportItemIDs().length) return "Select at least one project item.";
-    if (emptyItem()) return "Add or include a segment before creating clips.";
+    if (summary().some((item) => !item.outputs))
+      return "No ranges to export. Include a cut or check the selected gaps.";
     if (destinationsLoading()) return "Loading configured destinations…";
     if (destinationsError()) return "Destinations could not be loaded.";
     if (!availableDestinations().length) return "No export destination is configured.";

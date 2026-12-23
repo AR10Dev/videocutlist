@@ -87,6 +87,12 @@ func projectItemToTransport(item model.ProjectItem) (transport.ProjectItem, bool
 		Id: item.ID, MediaId: item.MediaID, Segments: segments,
 		ExportOptions: *projectExportOptionsToTransport(item.ExportOptions),
 	}
+	if item.SourceFingerprint != "" {
+		mapped.SourceFingerprint = &item.SourceFingerprint
+	}
+	if item.MediaName != "" {
+		mapped.MediaName = &item.MediaName
+	}
 	if item.EditorState != nil {
 		playhead, ok := projectRevisionToTransport(item.EditorState.PlayheadMS)
 		if !ok {

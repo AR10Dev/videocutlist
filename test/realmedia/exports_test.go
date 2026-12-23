@@ -107,23 +107,128 @@ func isTemporaryArtifact(info os.FileInfo) bool {
 
 func submitExport(t *testing.T, p *process, projectID, itemID string, project map[string]any) (batchID, jobID string) {
 	t.Helper()
+	batchID, jobs := submitExportBatch(t, p, projectID, project, itemID)
+	return batchID, jobs[0].ID
+}
+
+func submitExportBatch(t *testing.T, p *process, projectID string, project map[string]any, itemIDs ...string) (string, []realJob) {
+	t.Helper()
 	var saved realProject
 	p.json(t, http.MethodPut, "/api/v2/projects/"+projectID, project, http.StatusOK, &saved)
-	response := p.requestCommand(t, http.MethodPost, "/api/v2/projects/"+projectID+"/exports", map[string]any{"itemIds": []string{itemID}, "projectRevision": saved.Revision})
+	response := p.requestCommand(t, http.MethodPost, "/api/v2/projects/"+projectID+"/exports", map[string]any{"itemIds": itemIDs, "projectRevision": saved.Revision})
 	var submitted struct {
-		BatchID string `json:"batchId"`
-		Jobs    []struct {
-			ID string `json:"id"`
-		} `json:"jobs"`
+		BatchID string    `json:"batchId"`
+		Jobs    []realJob `json:"jobs"`
 	}
 	decodeErr := json.UnmarshalRead(response.Body, &submitted)
 	if err := response.Body.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != http.StatusAccepted || decodeErr != nil || len(submitted.Jobs) != 1 || submitted.BatchID == "" {
+	if response.StatusCode != http.StatusAccepted || decodeErr != nil || len(submitted.Jobs) != len(itemIDs) || submitted.BatchID == "" {
 		t.Fatalf("submit export: HTTP %d, %v", response.StatusCode, decodeErr)
 	}
-	return submitted.BatchID, submitted.Jobs[0].ID
+	return submitted.BatchID, submitted.Jobs
+}
+
+func TestProductionLibraryExportLocations(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "media")
+	clips := filepath.Join(library, "Trips", "Exports")
+	if err := os.MkdirAll(clips, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile(filepath.Join(repositoryRoot(t), fixturePath), filepath.Join(library, "Trips", "holiday.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	destinations, err := json.Marshal([]map[string]any{
+		{"id": "beside", "kind": "source_adjacent", "mediaRoot": library, "sameFolder": true},
+		{"id": "clips", "kind": "source_adjacent", "mediaRoot": library, "subfolder": "Exports"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"VIDEOCUTLIST_DESTINATIONS_JSON": string(destinations)}
+	p := startProcessWithEnv(t, root, env)
+	var page realMediaPage
+	getJSON(t, p, "/api/v2/media", &page)
+	var items []any
+	for _, media := range page.Items {
+		id, destination := "i_aaaaaaaaaaaaaaaaaaaaaaaa", "beside"
+		if media.Name == "holiday.mp4" {
+			id, destination = "i_bbbbbbbbbbbbbbbbbbbbbbbb", "clips"
+		}
+		items = append(items, map[string]any{
+			"id": id, "mediaId": media.ID,
+			"segments":      []map[string]int{{"startMs": 1000, "endMs": 3000}, {"startMs": 4000, "endMs": 6000}},
+			"exportOptions": map[string]any{"mode": "separate", "selection": "segments", "cutStrategy": "stream_copy_preferred", "container": "mkv", "destinationId": destination},
+		})
+	}
+	p.stop()
+	snapshot := filepath.Join(root, "before-export.db")
+	db := filepath.Join(root, "videocutlist.db")
+	if err := copyFile(db, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	p = startProcessWithEnv(t, root, env)
+	_, jobs := submitExportBatch(t, p, "p_library_export_locations", map[string]any{
+		"revision": 0, "schemaVersion": 2, "name": "locations", "items": items,
+	}, "i_aaaaaaaaaaaaaaaaaaaaaaaa", "i_bbbbbbbbbbbbbbbbbbbbbbbb")
+	for _, job := range jobs {
+		waitForJobState(t, p, job.ID, "succeeded")
+	}
+	outputs := func(dir string) []string {
+		t.Helper()
+		files, err := filepath.Glob(filepath.Join(dir, "*.mkv"))
+		if err != nil || len(files) != 2 {
+			t.Fatalf("expected two clips in %s: %v, %v", dir, files, err)
+		}
+		return files
+	}
+	rootClips := outputs(library)
+	files := outputs(clips)
+	rescan := func(want int) {
+		t.Helper()
+		refresh := p.requestCommand(t, http.MethodPost, "/api/v2/media/refresh", nil)
+		defer refresh.Body.Close()
+		var job realJob
+		if refresh.StatusCode != http.StatusAccepted || json.UnmarshalRead(refresh.Body, &job) != nil || job.ID == "" {
+			t.Fatalf("refresh: HTTP %d", refresh.StatusCode)
+		}
+		waitForJobState(t, p, job.ID, "succeeded")
+		var scanned realMediaPage
+		getJSON(t, p, "/api/v2/media", &scanned)
+		if len(scanned.Items) != want {
+			t.Fatalf("wanted %d originals, got %+v", want, scanned.Items)
+		}
+	}
+	rescan(2)
+	p.stop()
+	// Damage to one saved clip must not remove its siblings or break a library refresh.
+	if err := os.Truncate(rootClips[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	// Replace just one output; neither the directory nor the remaining clip is an original.
+	replacement := filepath.Join(clips, "replacement.mkv")
+	if err := copyFile(files[0], replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, files[0]); err != nil {
+		t.Fatal(err)
+	}
+	p = startProcessWithEnv(t, root, env)
+	rescan(3)
+	outputs(library)
+	outputs(clips)
+	p.stop()
+
+	// A database restored from before the batch has no corresponding jobs.
+	if err := os.Rename(snapshot, db); err != nil {
+		t.Fatal(err)
+	}
+	p = startProcessWithEnv(t, root, env)
+	outputs(library)
+	outputs(clips)
+	rescan(3)
 }
 
 func TestProductionPreciseMergePreservesOrderAndTracks(t *testing.T) {

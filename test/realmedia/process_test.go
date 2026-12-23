@@ -64,6 +64,7 @@ func TestProductionProcessMediaAndDerivedAssets(t *testing.T) {
 	importResponse.Body.Close()
 
 	var detail struct {
+		ETag       string         `json:"etag"`
 		ID         string         `json:"id"`
 		DurationMS int64          `json:"durationMs"`
 		SizeBytes  int64          `json:"sizeBytes"`
@@ -71,6 +72,21 @@ func TestProductionProcessMediaAndDerivedAssets(t *testing.T) {
 		Streams    map[string]any `json:"streams"`
 	}
 	getJSON(t, p, "/api/v2/media/"+mediaID, &detail)
+	frames := "/api/v2/frames/media/" + mediaID + "?positionMs=42&kind="
+	for kind, want := range map[string]int64{"frame": 42, "keyframe": 9333} {
+		var window struct {
+			Timestamps []int64 `json:"timestamps"`
+		}
+		getJSON(t, p, frames+kind+"&sourceFingerprint="+detail.ETag, &window)
+		if len(window.Timestamps) < 2 || window.Timestamps[0] != 0 || window.Timestamps[1] != want {
+			t.Fatalf("invalid %s timestamps: %v", kind, window.Timestamps)
+		}
+	}
+	stale := p.request(t, http.MethodGet, frames+"frame&sourceFingerprint=old")
+	stale.Body.Close()
+	if stale.StatusCode != http.StatusConflict {
+		t.Fatalf("stale frame status=%d", stale.StatusCode)
+	}
 	if detail.ID != mediaID || detail.DurationMS < 52000 || detail.DurationMS > 53000 || detail.SizeBytes != 4372373 || detail.Container == "" || detail.Streams["video"] == nil || detail.Streams["audio"] == nil {
 		t.Fatalf("unexpected media detail: %#v", detail)
 	}

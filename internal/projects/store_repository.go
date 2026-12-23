@@ -29,6 +29,14 @@ func (p StoreRepository) Get(ctx context.Context, id string) (ProjectRecord, err
 	}
 	return decodeProjectRecord(record)
 }
+func (p StoreRepository) Revision(ctx context.Context, id string, revision int64) (ProjectRecord, error) {
+	record, err := p.Store.Revision(ctx, id, revision)
+	if err != nil {
+		return ProjectRecord{}, err
+	}
+	return decodeProjectRecord(record)
+}
+
 func (p StoreRepository) Save(ctx context.Context, id string, revision int64, document model.Document) (ProjectRecord, error) {
 	documentJSON, err := encodeProjectDocument(document)
 	if err != nil {

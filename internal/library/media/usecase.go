@@ -20,6 +20,14 @@ func (m *MediaUseCase) List(ctx context.Context, cursor string, limit int) (Medi
 	return m.Catalog.List(ctx, cursor, limit)
 }
 
+func (m *MediaUseCase) Search(ctx context.Context, query, extension, sort, cursor string, limit int) (MediaPage, error) {
+	catalog, ok := m.Catalog.(SearchCatalog)
+	if !ok {
+		return MediaPage{}, errors.New("media search unavailable")
+	}
+	return catalog.Search(ctx, query, extension, sort, cursor, limit)
+}
+
 func (m *MediaUseCase) Browse(ctx context.Context, folderID, cursor string, limit int) (FolderPage, error) {
 	return m.Catalog.Browse(ctx, folderID, cursor, limit)
 }

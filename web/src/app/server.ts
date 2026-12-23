@@ -11,6 +11,7 @@ import { createMemo, type Accessor } from "solid-js";
 import {
   ApiFailure,
   apiErrorStatus,
+  apiErrorCode,
   createApiClient,
   createNativeHttpClientLayer,
   type ApiClient,
@@ -48,6 +49,11 @@ import {
 } from "./persistence";
 
 type Media = EffectApiTypes.Media;
+export type LibrarySearch = {
+  q: string;
+  extension: string;
+  sort: "name" | "newest" | "duration" | "size";
+};
 
 export interface ServerState extends Readonly<ReturnType<typeof createJobObservation>> {
   readonly desktop: ClientConfiguration["desktop"];
@@ -72,11 +78,15 @@ export interface ServerState extends Readonly<ReturnType<typeof createJobObserva
     folderId: string | undefined,
     cursor: string | undefined,
     revision: number,
+    search?: LibrarySearch,
   ) => Atom.Atom<AsyncResult.AsyncResult<GeneratedFolderPage, unknown>>;
   readonly mediaLibraryStatus: (
     revision: number,
   ) => Atom.Atom<AsyncResult.AsyncResult<GeneratedLibraryStatus, unknown>>;
-  readonly project: (id: string) => Atom.Atom<AsyncResult.AsyncResult<Project, unknown>>;
+  readonly project: (
+    id: string,
+    revision?: number,
+  ) => Atom.Atom<AsyncResult.AsyncResult<Project, unknown>>;
   readonly projectPage: (query: {
     limit?: number;
     cursor?: string;
@@ -105,7 +115,10 @@ export function createServerState(
   const persistence = createPersistencePolicy(runtime, registry, configuration.desktop?.id);
   const preferenceDefaults =
     configuration.desktop?.server === ""
-      ? { ...defaultBrowserPreferences, lastDestinationId: "server" }
+      ? {
+          ...defaultBrowserPreferences,
+          lastDestinationId: configuration.desktop.exports ? "server" : "subfolder",
+        }
       : defaultBrowserPreferences;
   const preferences = persistence.value({
     key: browserPreferencesKey,
@@ -132,15 +145,24 @@ export function createServerState(
   );
   const mediaRevision = Atom.keepAlive(Atom.make(0));
   const jobs = createJobObservation(api, registry, runtime);
-  const project = (id: string) =>
-    generatedApi.query("default", "getProject", { params: { projectId: id } });
+  const project = (id: string, revision?: number) =>
+    generatedApi.query("default", "getProject", {
+      params: { projectId: id },
+      query: revision ? { revision } : {},
+    });
   const projectPage = (query: { limit?: number; cursor?: string }) =>
     generatedApi.query("default", "listProjects", { query });
   const mediaTree = Atom.family((key: string) => {
-    const [folderId, cursor, revision] = JSON.parse(key) as [string | null, string | null, number];
+    const [folderId, cursor, revision, search] = JSON.parse(key) as [
+      string | null,
+      string | null,
+      number,
+      LibrarySearch | null,
+    ];
     return generatedApi
       .query("default", "browseMediaTree", {
         query: {
+          ...search,
           ...(folderId !== null ? { folderId } : {}),
           ...(cursor !== null ? { cursor } : {}),
         },
@@ -188,7 +210,11 @@ export function createServerState(
                 : new Error("Metadata request failed.", { cause: error }),
             );
           }),
-          Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
+          Effect.retry({
+            times: 3,
+            schedule: Schedule.exponential("1 second"),
+            while: (error) => apiErrorCode(error) !== "not_found" && apiErrorStatus(error) !== 404,
+          }),
           Effect.mapError((error) => {
             const status = error instanceof ApiFailure ? error.status : apiErrorStatus(error);
             return new Error(
@@ -218,7 +244,8 @@ export function createServerState(
     folderId: string | undefined,
     cursor: string | undefined,
     revision: number,
-  ) => mediaTree(JSON.stringify([folderId ?? null, cursor ?? null, revision]));
+    search?: LibrarySearch,
+  ) => mediaTree(JSON.stringify([folderId ?? null, cursor ?? null, revision, search]));
   return {
     api,
     registry,

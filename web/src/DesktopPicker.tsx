@@ -16,12 +16,14 @@ export function Desktop(props: { bridge: Bridge }) {
   const [remote, setRemote] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
+  const [notice, setNotice] = createSignal("");
   const confirmation = createConfirmation();
   let token: HTMLInputElement | undefined;
 
   function select(p: Profile, server: boolean) {
     if (token) token.value = "";
     setError("");
+    setNotice("");
     setRemote(server);
     setProfile(p);
   }
@@ -42,7 +44,12 @@ export function Desktop(props: { bridge: Bridge }) {
     window.VIDEOCUTLIST_CONFIG = {
       serverBaseUrl: session.address,
       authentication: { type: "bearer", token: session.token },
-      desktop: { id: session.id, server: p.server },
+      desktop: {
+        id: session.id,
+        server: p.server,
+        exports: session.exports,
+        locations: session.locations,
+      },
     };
     setActive(p.server || p.library);
   }
@@ -66,11 +73,34 @@ export function Desktop(props: { bridge: Bridge }) {
     picker(true);
   });
 
-  function choose(field: "library" | "exports") {
+  function chooseLibrary() {
     const current = profile();
     return run(async () => {
-      const folder = await bridge.ChooseDirectory(field === "exports");
-      if (folder) setProfile({ ...current, [field]: folder });
+      const folder = await bridge.ChooseDirectory(false);
+      if (folder && folder !== current.library)
+        setProfile({ ...blank, library: folder, auto: current.auto });
+    });
+  }
+  function verifyExports(restore: boolean) {
+    const id = profile().id;
+    setNotice("");
+    run(async () => {
+      if (
+        restore &&
+        !(await confirmation.confirm({
+          title: "Verify restored exports?",
+          message:
+            "Only continue after restoring your trusted backup. Matching checksums will reconnect clips to this workspace, including expiry for temporary downloads.",
+          action: "Verify exports",
+        }))
+      )
+        return;
+      await bridge.ExportOwnership(id, restore);
+      setNotice(
+        restore
+          ? "Verified exports reconnected. Files without backup checksums remain unmanaged."
+          : "Checksums prepared. Close the app and copy your workspace, media and export folders.",
+      );
     });
   }
   function forget(p: Profile) {
@@ -143,28 +173,24 @@ export function Desktop(props: { bridge: Bridge }) {
               fallback={
                 <>
                   <p class="m-0 text-sm">
-                    Edit offline. Each media folder has its own projects. Choose a separate folder
-                    for exports.
+                    Edit offline. Each media folder has its own projects. Choose where to save clips
+                    in Export.
                   </p>
-                  <For each={["library", "exports"] as const}>
-                    {(field) => (
-                      <button
-                        type="button"
-                        class="btn h-auto justify-start p-3 text-left"
-                        disabled={busy()}
-                        onClick={() => choose(field)}
-                      >
-                        <FolderOpen size={17} aria-hidden="true" />
-                        {field === "library" ? "Media folder" : "Export folder"}
-                        <span
-                          class="min-w-0 flex-1 truncate text-right font-normal"
-                          title={profile()[field]}
-                        >
-                          {profile()[field] || "Choose…"}
-                        </span>
-                      </button>
-                    )}
-                  </For>
+                  <button
+                    type="button"
+                    class="btn h-auto justify-start p-3 text-left"
+                    disabled={busy()}
+                    onClick={chooseLibrary}
+                  >
+                    <FolderOpen size={17} aria-hidden="true" />
+                    Media folder
+                    <span
+                      class="min-w-0 flex-1 truncate text-right font-normal"
+                      title={profile().library}
+                    >
+                      {profile().library || "Choose…"}
+                    </span>
+                  </button>
                 </>
               }
             >
@@ -241,12 +267,30 @@ export function Desktop(props: { bridge: Bridge }) {
               <button
                 type="submit"
                 class="btn btn-primary"
-                disabled={busy() || (!remote() && (!profile().library || !profile().exports))}
+                disabled={busy() || (!remote() && !profile().library)}
               >
                 {busy() ? "Please wait…" : remote() ? "Connect" : "Open workspace"}
               </button>
             </div>
           </form>
+          <Show when={!remote() && profile().id}>
+            <details>
+              <summary>Backup and restore</summary>
+              <p>
+                Prepare export checksums before copying your files. After restoring the files to
+                their original locations, verify them before opening the workspace.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <button class="btn btn-sm" disabled={busy()} onClick={() => verifyExports(false)}>
+                  Prepare checksums
+                </button>
+                <button class="btn btn-sm" disabled={busy()} onClick={() => verifyExports(true)}>
+                  Verify restored exports
+                </button>
+              </div>
+              <p role="status">{notice()}</p>
+            </details>
+          </Show>
           <Show when={recent().length > 0}>
             <h2>Recent workspaces</h2>
             <ul>

@@ -29,6 +29,7 @@ var routeDefinitions = []routeDefinition{
 	{"GET /api/v2/media/import/{jobId}", (*Server).getImport},
 	{"DELETE /api/v2/media/import/{jobId}", (*Server).cancelImport},
 	{"GET /api/v2/media/{mediaId}", (*Server).getMedia},
+	{"GET /api/v2/frames/media/{mediaId}", (*Server).frames},
 	{"GET /api/v2/export-capabilities/media/{mediaId}", (*Server).getExportCapabilities},
 	{previewPattern, (*Server).preview},
 	{"GET /media/v2/media/{mediaId}/thumbnails", (*Server).thumbnails},

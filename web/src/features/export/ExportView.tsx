@@ -1,14 +1,16 @@
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import {
   Archive,
   CircleAlert,
   Download,
+  FolderOpen,
   LoaderCircle,
   RefreshCw,
   SlidersHorizontal,
 } from "@lucide/solid";
 import { maxFilenameTemplateLength } from "../settings/model";
 import { useWorkspace } from "../../app/WorkspaceContext";
+import { desktopBridge } from "../../desktop";
 import { createExportPlan } from "./plan";
 import { Notice } from "../../components/Notice";
 import type { ExportContainer } from "../projects/model";
@@ -47,7 +49,6 @@ export function ExportView(props: ExportViewProps) {
     exportItemIDs,
     exportStatus,
     exportPending,
-    destinationStatus,
     exportMode,
     exportSelection,
     cutStrategy,
@@ -81,7 +82,54 @@ export function ExportView(props: ExportViewProps) {
     planBlocker,
     planReady,
   } = createExportPlan(workspace);
-  const submissionUnavailable = () => !planReady() || exportPending() || exportActive();
+  const local = workspace.server.desktop?.server === "";
+  const [presetName, setPresetName] = createSignal("");
+  const selectedContainer = () => {
+    if (exportScope() === "active") return exportContainer();
+    const types = new Set(
+      projectItems()
+        .filter((item) => exportItemIDs().includes(item.id))
+        .map((item) => item.exportOptions.container ?? "mkv"),
+    );
+    return types.size === 1 ? [...types][0] : "";
+  };
+  const [folderDraft, setFolderDraft] = createSignal<string>();
+  const [folderError, setFolderError] = createSignal("");
+  const [choosingFolder, setChoosingFolder] = createSignal(false);
+  const subfolder = () =>
+    destinationId() === "subfolder"
+      ? "Exports"
+      : exportFeature.locations().find((item) => item.id === destinationId())?.subfolder;
+  const folderChanged = () =>
+    !!subfolder() && folderDraft() !== undefined && folderDraft() !== subfolder();
+  createEffect(
+    () => [workspace.selected()?.id, destinationId()],
+    () => {
+      setFolderDraft(undefined);
+      setFolderError("");
+    },
+  );
+  function chooseLocation(name: string) {
+    if (choosingFolder()) return;
+    setFolderError("");
+    if (name === "Exports") {
+      exportFeature.setDestination("subfolder");
+      return;
+    }
+    setChoosingFolder(true);
+    exportFeature
+      .addLocation(name)
+      .finally(() => setChoosingFolder(false))
+      .catch((error: unknown) =>
+        setFolderError(
+          typeof error === "string"
+            ? error
+            : "Could not select that folder. Check the name and write access.",
+        ),
+      );
+  }
+  const submissionUnavailable = () =>
+    !planReady() || exportPending() || exportActive() || folderChanged() || choosingFolder();
   const viewableBatch = () => {
     const id = exportFeature.batchId();
     return id && exportFeature.batches().some((batch) => batch.batchId === id) ? id : undefined;
@@ -191,6 +239,17 @@ export function ExportView(props: ExportViewProps) {
                             exportFeature.setItemDestination(item.id, event.currentTarget.value)
                           }
                         >
+                          <Show
+                            when={
+                              !availableDestinations().some(
+                                (d) => d.id === itemDestinationId(item.id),
+                              )
+                            }
+                          >
+                            <option value={itemDestinationId(item.id)} disabled>
+                              Unavailable
+                            </option>
+                          </Show>
                           <For each={availableDestinations()}>
                             {(destination) => (
                               <option value={destination.id}>{destination.label}</option>
@@ -222,17 +281,29 @@ export function ExportView(props: ExportViewProps) {
           </fieldset>
         </Show>
 
+        <Show when={exportScope() === "selected"}>
+          <p class="export-muted-note">
+            Container applies to checked videos. Other settings and presets edit{" "}
+            {workspace.selected()?.name}.
+          </p>
+        </Show>
         <div class="option-fields">
           <label>
             Output container
             <select
               class="select select-sm w-full min-w-0"
               aria-label="Output container"
-              value={exportContainer()}
+              disabled={!exportItemIDs().length}
+              value={selectedContainer()}
               onChange={(event) =>
                 exportFeature.setContainer(event.currentTarget.value as ExportContainer)
               }
             >
+              <Show when={!selectedContainer()}>
+                <option value="" disabled>
+                  {exportItemIDs().length ? "Mixed" : "Select videos"}
+                </option>
+              </Show>
               <option value="mkv">MKV (default)</option>
               <option value="mp4">MP4</option>
               <option value="mov">MOV</option>
@@ -270,6 +341,169 @@ export function ExportView(props: ExportViewProps) {
             </select>
           </label>
         </div>
+        <div class="export-destination-field">
+          <label class="grid min-w-0 gap-1">
+            {exportScope() === "selected" && projectItems().length > 1
+              ? `Destination for ${workspace.selected()?.name}`
+              : "Destination"}
+            <Show when={availableDestinations().length > 0}>
+              <select
+                class="select select-sm w-full min-w-0"
+                aria-label="Destination"
+                disabled={destinationsLoading() || choosingFolder()}
+                value={destinationId()}
+                onChange={(event) => exportFeature.setDestination(event.currentTarget.value)}
+              >
+                <Show when={!availableDestinations().some((d) => d.id === destinationId())}>
+                  <option value={destinationId()} disabled>
+                    Unavailable — choose a destination
+                  </option>
+                </Show>
+                <For each={availableDestinations()}>
+                  {(destination) => <option value={destination.id}>{destination.label}</option>}
+                </For>
+              </select>
+            </Show>
+          </label>
+          <Show when={local}>
+            <Show when={subfolder()}>
+              <form
+                class="flex items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const draft = folderDraft();
+                  if (folderChanged() && draft?.trim()) chooseLocation(draft);
+                }}
+              >
+                <label class="grid min-w-0 flex-1 gap-1">
+                  Folder name
+                  <input
+                    class="input input-sm w-full"
+                    disabled={choosingFolder()}
+                    maxlength={128}
+                    value={folderDraft() ?? subfolder()}
+                    onInput={(event) => {
+                      setFolderDraft(event.currentTarget.value);
+                      setFolderError("");
+                    }}
+                  />
+                </label>
+                <button
+                  class="btn btn-sm"
+                  type="submit"
+                  disabled={!folderChanged() || !folderDraft()?.trim() || choosingFolder()}
+                >
+                  Apply
+                </button>
+              </form>
+              <Show when={folderChanged()}>
+                <p>Apply a single folder name to use it beside each source.</p>
+              </Show>
+            </Show>
+            <button
+              type="button"
+              class="btn btn-sm"
+              disabled={choosingFolder() || destinationsLoading()}
+              onClick={() => chooseLocation("")}
+            >
+              <FolderOpen size={16} aria-hidden="true" /> Browse for a custom folder
+            </button>
+            <Show when={folderError()}>
+              <Notice variant="error">{folderError()}</Notice>
+            </Show>
+            <label class="text-sm">
+              <input
+                class="checkbox checkbox-sm"
+                type="checkbox"
+                checked={exportFeature.rememberDestination()}
+                onChange={(event) =>
+                  exportFeature.setRememberDestination(event.currentTarget.checked)
+                }
+              />
+              Remember this choice for new videos
+            </label>
+            <Show when={summary().some((item) => item.outputs > 0)}>
+              <div class="grid min-w-0 gap-1 rounded-field bg-base-200 p-2 text-xs">
+                <strong>Output preview</strong>
+                <ul class="grid max-h-28 gap-1 overflow-auto" aria-label="Output preview">
+                  <For each={summary()} keyed={(item) => item.id}>
+                    {(item) => (
+                      <Show when={item().filenamePreviews[0]}>
+                        {(filename) => (
+                          <li>
+                            <OutputPreview
+                              mediaId={item().mediaId}
+                              destination={itemDestinationId(item().id)}
+                              filename={filename()}
+                            />
+                          </li>
+                        )}
+                      </Show>
+                    )}
+                  </For>
+                </ul>
+                <span class="export-muted-note">
+                  First clip per video. Each filename gets a unique suffix.
+                </span>
+              </div>
+            </Show>
+          </Show>
+        </div>
+
+        <details>
+          <summary class="cursor-pointer text-sm">Export presets</summary>
+          <p class="export-muted-note">
+            Save processing, container, arrangement, cut selection and naming for reuse. Tracks and
+            folders stay unchanged.
+          </p>
+          <For each={exportFeature.presets()}>
+            {(preset) => (
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="btn btn-sm grow truncate"
+                  onClick={() => exportFeature.applyPreset(preset.name)}
+                >
+                  Apply {preset.name}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost"
+                  aria-label={`Remove preset ${preset.name}`}
+                  onClick={() => exportFeature.removePreset(preset.name)}
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+          </For>
+          <form
+            class="flex gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              exportFeature.savePreset(presetName().trim());
+              setPresetName("");
+            }}
+          >
+            <input
+              aria-label="Preset name"
+              placeholder="Preset name"
+              class="input input-sm min-w-0"
+              maxlength={50}
+              value={presetName()}
+              onInput={(e) => setPresetName(e.currentTarget.value)}
+            />
+            <button
+              class="btn btn-sm"
+              disabled={
+                !presetName().trim() ||
+                exportFeature.presets().some((p) => p.name === presetName().trim())
+              }
+            >
+              Save preset
+            </button>
+          </form>
+        </details>
         <details class="export-options">
           <summary>
             <SlidersHorizontal size={15} aria-hidden="true" /> Export options
@@ -366,26 +600,6 @@ export function ExportView(props: ExportViewProps) {
                 </Notice>
               </Show>
             </details>
-
-            <div class="export-destination-field">
-              <label>
-                {exportScope() === "selected" && exportItemIDs().length > 1
-                  ? "Active item destination"
-                  : "Destination"}
-                <Show when={!destinationsLoading() && availableDestinations().length > 0}>
-                  <select
-                    class="select select-sm w-full min-w-0"
-                    aria-label="Destination"
-                    value={destinationId()}
-                    onChange={(event) => exportFeature.setDestination(event.currentTarget.value)}
-                  >
-                    <For each={availableDestinations()}>
-                      {(destination) => <option value={destination.id}>{destination.label}</option>}
-                    </For>
-                  </select>
-                </Show>
-              </label>
-            </div>
 
             <details class="export-naming-details">
               <summary>Advanced naming</summary>
@@ -499,16 +713,47 @@ export function ExportView(props: ExportViewProps) {
             </button>
           </Show>
         </div>
-        <Show when={destinationStatus()}>
-          {(message) => (
-            <p class="export-muted-note" role="status">
-              {message()}
-            </p>
-          )}
-        </Show>
       </Show>
     </section>
   );
+}
+
+function OutputPreview(props: { mediaId: string; destination: string; filename: string }) {
+  const workspace = useWorkspace();
+  const desktop = workspace.server.desktop;
+  const [source, setSource] = createSignal("");
+  createEffect(
+    () => props.mediaId,
+    (id) => {
+      let current = true;
+      setSource("");
+      if (desktop?.server === "") {
+        void desktopBridge()
+          ?.SourceFolder(desktop.id, id)
+          .then(
+            (folder) => {
+              if (current) setSource(folder);
+            },
+            () => {},
+          );
+      }
+      return () => {
+        current = false;
+      };
+    },
+  );
+  const preview = () => {
+    const id = props.destination;
+    if (id === "download") return "Download · " + props.filename;
+    const location = workspace.export.locations().find((item) => item.id === id);
+    const folder = id === "server" ? desktop?.exports : location?.folder || source();
+    const child = id === "subfolder" ? "Exports" : location?.subfolder;
+    const separator = folder?.includes("\\") ? "\\" : "/";
+    return [folder?.replace(/[\\/]$/, "") ?? "", child, props.filename]
+      .filter(Boolean)
+      .join(separator);
+  };
+  return <code class="wrap-anywhere">{preview()}</code>;
 }
 
 function EmptyExportState() {

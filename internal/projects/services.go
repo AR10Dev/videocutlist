@@ -130,9 +130,31 @@ func (p ProjectUseCase) Get(ctx context.Context, id string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
+	return projectValue(id, record), nil
+}
+
+type ProjectHistory interface {
+	Revision(context.Context, string, int64) (Project, error)
+}
+
+func (p ProjectUseCase) Revision(ctx context.Context, id string, revision int64) (Project, error) {
+	repo, ok := p.Repository.(interface {
+		Revision(context.Context, string, int64) (ProjectRecord, error)
+	})
+	if !ok {
+		return Project{}, errors.New("project history is not configured")
+	}
+	record, err := repo.Revision(ctx, id, revision)
+	if err != nil {
+		return Project{}, err
+	}
+	return projectValue(id, record), nil
+}
+
+func projectValue(id string, record ProjectRecord) Project {
 	document := record.Document
 	model.EnsureSegmentIDs(&document)
-	return Project{ID: id, Document: document, Revision: record.Revision, UpdatedAt: record.UpdatedAt}, nil
+	return Project{ID: id, Document: document, Revision: record.Revision, UpdatedAt: record.UpdatedAt}
 }
 
 func (p ProjectUseCase) PrepareCreate(ctx context.Context, id string, input ProjectInput, resolved []librarymedia.Media) (PreparedProject, error) {
@@ -215,7 +237,7 @@ func prepareProjectDocument(ctx context.Context, input ProjectInput, media proje
 	if err := model.ValidateProject(input.Document); err != nil {
 		return model.Document{}, fmt.Errorf("%w: %w", ErrInvalidProject, err)
 	}
-	for _, item := range input.Items {
+	for i, item := range input.Items {
 		resolved, err := media.Get(ctx, item.MediaID)
 		if errors.Is(err, index.ErrNotFound) {
 			return model.Document{}, &ProjectItemError{ItemID: item.ID, Code: "media_unavailable"}
@@ -223,6 +245,11 @@ func prepareProjectDocument(ctx context.Context, input ProjectInput, media proje
 		if err != nil {
 			return model.Document{}, fmt.Errorf("get project media: %w", err)
 		}
+		if item.SourceChanged(resolved.ETag) {
+			return model.Document{}, &ProjectItemError{ItemID: item.ID, Code: "source_changed"}
+		}
+		input.Items[i].SourceFingerprint = resolved.ETag
+		input.Items[i].MediaName = resolved.Name
 		if err := model.ValidateProjectItem(item, resolved.DurationMS); err != nil {
 			return model.Document{}, &ProjectItemError{ItemID: item.ID, Code: "invalid"}
 		}

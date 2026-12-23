@@ -85,17 +85,23 @@ func (b BatchExportUseCase) Submit(ctx context.Context, request BatchExportReque
 	if err != nil {
 		return "", nil, err
 	}
-	jobs := make([]jobqueue.Job, 0, len(items))
+	queued := make([]jobqueue.Job, 0, len(items))
 	for _, item := range items {
 		media, err := b.Media.Get(ctx, item.MediaID)
 		if err != nil {
 			return replayOnFailure(&ProjectItemError{ItemID: item.ID, Code: "media_unavailable"})
+		}
+		if item.SourceChanged(media.ETag) {
+			return replayOnFailure(jobs.ErrSourceChanged)
 		}
 		if strings.ContainsAny(item.ExportOptions.FilenameTemplate, `/\\`) {
 			return replayOnFailure(&ProjectItemError{ItemID: item.ID, Code: "invalid_filename"})
 		}
 		resolved := cloneProjectItem(item)
 		resolved.ExportOptions = resolved.ExportOptions.WithExportDefaults()
+		if _, blocked := exporter.PlanRanges(item.Segments, resolved.ExportOptions.Selection, resolved.ExportOptions.Mode, media.DurationMS); blocked != nil {
+			return replayOnFailure(&ProjectItemError{ItemID: item.ID, Code: blocked.Code})
+		}
 		snapshot := exporter.ExportSnapshot{ProjectRevision: project.Revision, MediaLabel: media.Name, Item: resolved, Source: exporter.SourceSnapshot{MediaID: media.ID, RootID: media.RootID, ETag: media.ETag, SizeBytes: media.SizeBytes, DurationMS: media.DurationMS}, RuntimeSettings: runtimeSettings(b.Settings)}
 		payload, err := json.Marshal(snapshot)
 		if err != nil {
@@ -105,12 +111,12 @@ func (b BatchExportUseCase) Submit(ctx context.Context, request BatchExportReque
 		if err != nil {
 			return "", nil, err
 		}
-		jobs = append(jobs, jobqueue.Job{ID: id, BatchID: batchID, Kind: jobqueue.JobExport, ProjectID: request.ProjectID, ProjectItemID: item.ID, RequestJSON: string(payload)})
+		queued = append(queued, jobqueue.Job{ID: id, BatchID: batchID, Kind: jobqueue.JobExport, ProjectID: request.ProjectID, ProjectItemID: item.ID, RequestJSON: string(payload)})
 	}
-	if len(jobs) == 0 {
+	if len(queued) == 0 {
 		return replayOnFailure(errors.New("no project items selected"))
 	}
-	created, err := b.Scheduler.SubmitCommand(ctx, admission, jobs)
+	created, err := b.Scheduler.SubmitCommand(ctx, admission, queued)
 	if err != nil {
 		if replay, found, lookupErr := b.Scheduler.LookupCommand(ctx, admission); lookupErr == nil && found {
 			return exportAdmissionResult(replay.Jobs)

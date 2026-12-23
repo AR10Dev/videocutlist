@@ -344,9 +344,10 @@ func (e ExportStrategyCapabilityStrategy) Valid() bool {
 }
 
 const (
-	ImportJobRootResultsErrorCodeCancelled  ImportJobRootResultsErrorCode = "cancelled"
-	ImportJobRootResultsErrorCodeScanFailed ImportJobRootResultsErrorCode = "scan_failed"
-	ImportJobRootResultsErrorCodeScanLimit  ImportJobRootResultsErrorCode = "scan_limit"
+	ImportJobRootResultsErrorCodeCancelled   ImportJobRootResultsErrorCode = "cancelled"
+	ImportJobRootResultsErrorCodeScanFailed  ImportJobRootResultsErrorCode = "scan_failed"
+	ImportJobRootResultsErrorCodeScanLimit   ImportJobRootResultsErrorCode = "scan_limit"
+	ImportJobRootResultsErrorCodeScanPartial ImportJobRootResultsErrorCode = "scan_partial"
 )
 
 func (e ImportJobRootResultsErrorCode) Valid() bool {
@@ -356,6 +357,8 @@ func (e ImportJobRootResultsErrorCode) Valid() bool {
 	case ImportJobRootResultsErrorCodeScanFailed:
 		return true
 	case ImportJobRootResultsErrorCodeScanLimit:
+		return true
+	case ImportJobRootResultsErrorCodeScanPartial:
 		return true
 	default:
 		return false
@@ -753,9 +756,10 @@ func (e ProjectInputSchemaVersion) Valid() bool {
 }
 
 const (
-	RootLibraryStatusErrorCodeCancelled  RootLibraryStatusErrorCode = "cancelled"
-	RootLibraryStatusErrorCodeScanFailed RootLibraryStatusErrorCode = "scan_failed"
-	RootLibraryStatusErrorCodeScanLimit  RootLibraryStatusErrorCode = "scan_limit"
+	RootLibraryStatusErrorCodeCancelled   RootLibraryStatusErrorCode = "cancelled"
+	RootLibraryStatusErrorCodeScanFailed  RootLibraryStatusErrorCode = "scan_failed"
+	RootLibraryStatusErrorCodeScanLimit   RootLibraryStatusErrorCode = "scan_limit"
+	RootLibraryStatusErrorCodeScanPartial RootLibraryStatusErrorCode = "scan_partial"
 )
 
 func (e RootLibraryStatusErrorCode) Valid() bool {
@@ -765,6 +769,8 @@ func (e RootLibraryStatusErrorCode) Valid() bool {
 	case RootLibraryStatusErrorCodeScanFailed:
 		return true
 	case RootLibraryStatusErrorCodeScanLimit:
+		return true
+	case RootLibraryStatusErrorCodeScanPartial:
 		return true
 	default:
 		return false
@@ -831,13 +837,52 @@ func (e SettingsRootStatusState) Valid() bool {
 	}
 }
 
+const (
+	Frame    GetFrameWindowParamsKind = "frame"
+	Keyframe GetFrameWindowParamsKind = "keyframe"
+)
+
+func (e GetFrameWindowParamsKind) Valid() bool {
+	switch e {
+	case Frame:
+		return true
+	case Keyframe:
+		return true
+	default:
+		return false
+	}
+}
+
+const (
+	Duration BrowseMediaTreeParamsSort = "duration"
+	Name     BrowseMediaTreeParamsSort = "name"
+	Newest   BrowseMediaTreeParamsSort = "newest"
+	Size     BrowseMediaTreeParamsSort = "size"
+)
+
+func (e BrowseMediaTreeParamsSort) Valid() bool {
+	switch e {
+	case Duration:
+		return true
+	case Name:
+		return true
+	case Newest:
+		return true
+	case Size:
+		return true
+	default:
+		return false
+	}
+}
+
 type AutomationCommand struct {
-	Action        AutomationCommandAction  `json:"action"`
-	Format        *AutomationCommandFormat `json:"format,omitzero"`
-	Input         *string                  `json:"input,omitzero"`
-	JobId         *string                  `json:"jobId,omitzero"`
-	ProjectId     *string                  `json:"projectId,omitzero"`
-	ProjectItemId *string                  `json:"projectItemId,omitzero"`
+	Action          AutomationCommandAction  `json:"action"`
+	Format          *AutomationCommandFormat `json:"format,omitzero"`
+	Input           *string                  `json:"input,omitzero"`
+	JobId           *string                  `json:"jobId,omitzero"`
+	ProjectId       *string                  `json:"projectId,omitzero"`
+	ProjectItemId   *string                  `json:"projectItemId,omitzero"`
+	ProjectRevision *int                     `json:"projectRevision,omitzero"`
 }
 
 type AutomationCommandAction string
@@ -1042,6 +1087,10 @@ type FolderPage struct {
 	Folders    []FolderNode     `json:"folders"`
 	Items      []Media          `json:"items"`
 	NextCursor Nullable[string] `json:"nextCursor,omitzero"`
+}
+
+type FrameWindow struct {
+	Timestamps []int64 `json:"timestamps"`
 }
 
 type ImportJob struct {
@@ -1295,11 +1344,13 @@ type ProjectInput struct {
 type ProjectInputSchemaVersion int
 
 type ProjectItem struct {
-	EditorState   *UIState             `json:"editorState,omitzero"`
-	ExportOptions ProjectExportOptions `json:"exportOptions"`
-	Id            string               `json:"id"`
-	MediaId       string               `json:"mediaId"`
-	Segments      []Segment            `json:"segments"`
+	EditorState       *UIState             `json:"editorState,omitzero"`
+	ExportOptions     ProjectExportOptions `json:"exportOptions"`
+	Id                string               `json:"id"`
+	MediaId           string               `json:"mediaId"`
+	MediaName         *string              `json:"mediaName,omitzero"`
+	Segments          []Segment            `json:"segments"`
+	SourceFingerprint *string              `json:"sourceFingerprint,omitzero"`
 }
 
 type ProjectPage struct {
@@ -1458,6 +1509,14 @@ type ObserveBatchParams struct {
 	LastEventID *string `json:"Last-Event-ID,omitzero"`
 }
 
+type GetFrameWindowParams struct {
+	PositionMs        int64                    `form:"positionMs" json:"positionMs"`
+	Kind              GetFrameWindowParamsKind `form:"kind" json:"kind"`
+	SourceFingerprint string                   `form:"sourceFingerprint" json:"sourceFingerprint"`
+}
+
+type GetFrameWindowParamsKind string
+
 type ObserveJobParams struct {
 	LastEventID *string `json:"Last-Event-ID,omitzero"`
 }
@@ -1480,9 +1539,14 @@ type RefreshMediaParams struct {
 }
 
 type BrowseMediaTreeParams struct {
-	FolderId *string `form:"folderId,omitzero" json:"folderId,omitzero"`
-	Cursor   *string `form:"cursor,omitzero" json:"cursor,omitzero"`
+	Q         *string                    `form:"q,omitzero" json:"q,omitzero"`
+	Extension *string                    `form:"extension,omitzero" json:"extension,omitzero"`
+	Sort      *BrowseMediaTreeParamsSort `form:"sort,omitzero" json:"sort,omitzero"`
+	FolderId  *string                    `form:"folderId,omitzero" json:"folderId,omitzero"`
+	Cursor    *string                    `form:"cursor,omitzero" json:"cursor,omitzero"`
 }
+
+type BrowseMediaTreeParamsSort string
 
 type StreamPreviewParams struct {
 	CenterMs int `form:"centerMs" json:"centerMs"`
@@ -1522,6 +1586,10 @@ type ListProjectsParams struct {
 	Cursor *string `form:"cursor,omitzero" json:"cursor,omitzero"`
 }
 
+type GetProjectParams struct {
+	Revision *int64 `form:"revision,omitzero" json:"revision,omitzero"`
+}
+
 type CreateDetectionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
@@ -1537,6 +1605,8 @@ type ExportInterchangeParams struct {
 type ImportInterchangeTextBody = string
 
 type ImportInterchangeParams struct {
+	Revision int `form:"revision" json:"revision"`
+
 	ItemId *string `form:"itemId,omitzero" json:"itemId,omitzero"`
 }
 

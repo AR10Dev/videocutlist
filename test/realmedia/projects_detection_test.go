@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -79,7 +80,7 @@ func TestProductionDetectionAndImportSafety(t *testing.T) {
 
 	var beforeBadCSV realProject
 	getJSON(t, p, "/api/v2/projects/"+projectID, &beforeBadCSV)
-	badCSV := p.requestHeaders(t, http.MethodPost, "/api/v2/projects/"+projectID+"/interchange/csv?itemId="+itemID, strings.NewReader("start,end,label\n999:00,999:01,bad\n"), nil)
+	badCSV := p.requestHeaders(t, http.MethodPost, "/api/v2/projects/"+projectID+"/interchange/csv?revision=1&itemId="+itemID, strings.NewReader("start,end,label\n999:00,999:01,bad\n"), nil)
 	if badCSV.StatusCode != http.StatusBadRequest {
 		data, _ := io.ReadAll(badCSV.Body)
 		badCSV.Body.Close()
@@ -176,8 +177,8 @@ func assertInterchangeRoundTrip(t *testing.T, p *process, project realProject) {
 	var saved struct {
 		ProjectID string `json:"projectId"`
 	}
-	p.json(t, http.MethodPost, automation, map[string]string{
-		"action": "project.import", "projectId": projectID, "format": "csv", "input": csv,
+	p.json(t, http.MethodPost, automation, map[string]any{
+		"action": "project.import", "projectRevision": project.Revision, "projectId": projectID, "format": "csv", "input": csv,
 	}, http.StatusOK, &saved)
 	if saved.ProjectID != projectID {
 		t.Fatalf("automation saved project %q", saved.ProjectID)
@@ -188,7 +189,13 @@ func assertInterchangeRoundTrip(t *testing.T, p *process, project realProject) {
 	if err != nil || file.StatusCode != http.StatusOK || string(data) != csv || file.Header.Get("Content-Type") != "text/csv; charset=utf-8" {
 		t.Fatalf("download status=%d headers=%v data=%q: %v", file.StatusCode, file.Header, data, err)
 	}
-	imported := p.requestHeaders(t, http.MethodPost, "/api/v2/projects/"+projectID+"/interchange/chapters", strings.NewReader(chapters), nil)
+	path := "/api/v2/projects/" + projectID + "/interchange/chapters?revision="
+	stale := p.requestHeaders(t, http.MethodPost, path+strconv.FormatInt(project.Revision, 10), strings.NewReader(chapters), nil)
+	stale.Body.Close()
+	if stale.StatusCode != http.StatusConflict {
+		t.Fatalf("stale import status=%d", stale.StatusCode)
+	}
+	imported := p.requestHeaders(t, http.MethodPost, path+strconv.FormatInt(project.Revision+1, 10), strings.NewReader(chapters), nil)
 	defer imported.Body.Close()
 	var updated realProject
 	if imported.StatusCode != http.StatusOK || json.UnmarshalRead(imported.Body, &updated) != nil || updated.Revision != project.Revision+2 {

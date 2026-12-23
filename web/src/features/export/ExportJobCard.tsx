@@ -1,6 +1,6 @@
 import { isActiveState } from "../queue/jobState";
 import type * as EffectApiTypes from "../../generated/effect-api";
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,7 +10,8 @@ import {
   RotateCcw,
   X,
 } from "@lucide/solid";
-import { BatchDownload } from "./BatchDownload";
+import { desktopBridge } from "../../desktop";
+import { useWorkspace } from "../../app/WorkspaceContext";
 import { containerLabel } from "./labels";
 import { OutputDownload } from "./OutputDownload";
 
@@ -66,15 +67,30 @@ export function ExportJobCard(props: {
   ordinal: number;
   batchId?: string;
   destinations: () => Destination[];
-  canDownloadBatch?: boolean;
+  now: number;
   childJobPending?: (id: string) => boolean;
   onCancel?: (id: string, batchId?: string) => void;
   onRetry?: (id: string, batchId?: string) => void;
 }) {
+  const desktop = useWorkspace().server.desktop;
+  const [folderError, setFolderError] = createSignal(false);
+  const openFolder = async () => {
+    const bridge = desktopBridge();
+    if (!bridge || desktop?.server !== "") return;
+    setFolderError(false);
+    try {
+      await bridge.OpenOutputFolder(desktop.id, props.job.id);
+    } catch {
+      setFolderError(true);
+    }
+  };
   const outputs = () => jobOutputNames(props.job);
   const running = () => isActiveState(props.job.state);
   const destinationKind = () => props.job.result?.destinationKind;
-  const downloadable = () => props.job.state === "succeeded" && destinationKind() === "download";
+  const downloadable = () =>
+    props.job.state === "succeeded" &&
+    destinationKind() === "download" &&
+    Date.parse(props.job.result!.retainUntil) > props.now;
   const warningDetails = () => props.job.warningDetails ?? [];
   const warnings = () => [
     ...new Set(
@@ -178,10 +194,16 @@ export function ExportJobCard(props: {
             </Show>
             <Show
               when={
-                downloadable() && props.canDownloadBatch && props.batchId && outputs().length > 1
+                desktop?.server === "" &&
+                (destinationKind() === "archive" || destinationKind() === "source_adjacent")
               }
             >
-              <BatchDownload batchId={props.batchId!} outputCount={outputs().length} />
+              <button type="button" class="btn btn-sm" onClick={() => void openFolder()}>
+                Open output folder
+              </button>
+              <Show when={folderError()}>
+                <p role="alert">Cannot open the folder. Check that the clips still exist.</p>
+              </Show>
             </Show>
             <Show when={outputFailures().length > 0}>
               <div class="alert alert-warning alert-soft" role="alert">

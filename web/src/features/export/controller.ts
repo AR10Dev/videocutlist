@@ -1,5 +1,5 @@
 import type * as EffectApiTypes from "../../generated/effect-api";
-import { onCleanup, type Accessor, type Setter } from "solid-js";
+import { createSignal, onCleanup, type Accessor, type Setter } from "solid-js";
 import { useAtomValue } from "@effect/atom-solid";
 import { Cause, Effect, Exit } from "effect";
 import * as Option from "effect/Option";
@@ -8,7 +8,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { ApiFailure, apiErrorEnvelope, uncertainCommandFailure } from "../../api";
 import { createExportPreflight } from "./preflight";
-import { runServerMutation, useServerAtom, type ServerState } from "../../app/server";
+import { desktopBridge } from "../../desktop";
+import {
+  readServerAtom,
+  runServerMutation,
+  useServerAtom,
+  type ServerState,
+} from "../../app/server";
 import { createExportQueue } from "./queue";
 import { requestErrorMessage, resourceErrorMessage } from "./errors";
 import { syncCommand } from "../../app/syncCommand";
@@ -19,6 +25,7 @@ import {
   type AppSettings,
   type BrowserPreferences,
 } from "../settings/model";
+import { exportRanges } from "./summary";
 import { isJobActive, idempotencyKeyForAttempt, selectBatchJob } from "./queueResponse";
 import { destinationIsConfigured } from "./destination";
 
@@ -29,7 +36,11 @@ export type ExportScope = "active" | "selected";
 export function createExportController(deps: {
   server: ServerState;
   itemsAtom: Atom.Writable<EditableProjectItem[]>;
-  optionsContext: Atom.Atom<{ activeItemId?: string; selectedMediaId?: string }>;
+  optionsContext: Atom.Atom<{
+    activeItemId?: string;
+    selectedMediaId?: string;
+    generation: number;
+  }>;
   preflightContext: Atom.Atom<{
     projectId: string;
     revision: number;
@@ -145,9 +156,7 @@ export function createExportController(deps: {
     "filenameTemplate",
     () => preferences().filenameTemplate,
   );
-  const noticeAtom = Atom.keepAlive(Atom.make(""));
-  const destinationStatus = useAtomValue(() => noticeAtom);
-  const setDestinationStatus = (value: string) => registry.set(noticeAtom, value);
+  const presets = () => preferences().exportPresets ?? [];
   const setSelectedExportItems: Setter<string[]> = (
     input: string[] | ((value: string[]) => string[]),
   ) => {
@@ -310,31 +319,30 @@ export function createExportController(deps: {
     ),
   );
   const availableDestinations = useAtomValue(() => availableDestinationsAtom);
-  const fallbackCommand = () => {
-    const configured = registry.get(availableDestinationsAtom);
-    const options = registry.get(optionsAtom);
-    const current =
-      options.destinationId ??
-      registry.get(deps.server.preferences.value).lastDestinationId ??
-      "download";
-    const [fallback] = configured;
-    if (fallback && !destinationIsConfigured(current, configured)) {
-      const activeItemId = registry.get(deps.optionsContext).activeItemId;
-      const editsItem = registry.get(deps.itemsAtom).some((item) => item.id === activeItemId);
-      registry.set(optionsAtom, { ...options, destinationId: fallback.id });
-      if (editsItem) {
-        deps.markDirty();
-      }
-      setDestinationStatus("Remembered destination is unavailable. Using " + fallback.label + ".");
-    }
+  const desktop = deps.server.desktop;
+  const [locations, setLocations] = createSignal(desktop?.locations ?? []);
+  const rememberDestination = () => preferences().rememberDestination !== false;
+  const setDestination = (value: string) => {
+    if (!destinationIsConfigured(value, registry.get(availableDestinationsAtom))) return;
+    setDestinationId(value);
+    if (rememberDestination()) deps.saveSettings({ lastDestinationId: value });
+    deps.markDirty();
   };
-  const fallbackInputs = Atom.make((get) => [
-    get(availableDestinationsAtom),
-    get(optionsAtom),
-    get(deps.server.preferences.value),
-  ]);
-  const stopFallback = registry.subscribe(fallbackInputs, fallbackCommand, { immediate: true });
-  onCleanup(stopFallback);
+  const addLocation = async (name: string) => {
+    const bridge = desktopBridge();
+    if (!bridge || desktop?.server !== "") return;
+    const { generation } = registry.get(deps.optionsContext);
+    const current = destinationId();
+    const location = await bridge.AddExportLocation(desktop.id, name);
+    if (!location.id) return;
+    setLocations((previous) =>
+      previous.some((item) => item.id === location.id) ? previous : [...previous, location],
+    );
+    registry.refresh(destinationAtom);
+    await Effect.runPromise(readServerAtom(deps.server, destinationAtom));
+    if (generation === registry.get(deps.optionsContext).generation && current === destinationId())
+      setDestination(location.id);
+  };
   const uncertainExportAtom = Atom.keepAlive(
     Atom.make<
       | {
@@ -385,19 +393,19 @@ export function createExportController(deps: {
         const items = deps.editableItems();
         if (!itemIDs.length) return void setExportStatus("Select at least one project item.");
         const selectedItems = items.filter((item) => itemIDs.includes(item.id));
-        const selection = exportSelection();
         if (
           selectedItems.length !== itemIDs.length ||
-          (selection === "segments" &&
-            selectedItems.some(
-              (item) =>
-                !item.timeline.present.segments.some((segment) => segment.included !== false),
-            ))
+          selectedItems.some(
+            (item) =>
+              !exportRanges(
+                item.timeline.present.segments,
+                item.exportOptions.selection ?? "segments",
+                item.media.durationMs,
+              ).length,
+          )
         )
           return void setExportStatus(
-            selection === "gaps"
-              ? "Select a project item before creating gap exports."
-              : "Add or include a segment in each selected project item before creating clips.",
+            "No ranges to export. Include a cut or check the selected gaps.",
           );
 
         const context = {
@@ -593,13 +601,7 @@ export function createExportController(deps: {
     if (!registry.get(exportCommand).waiting) registry.set(exportCommand, undefined);
   };
   const updateItemDestination = ({ id, value }: { id: string; value: string }) => {
-    if (
-      destinations().some(
-        (destination) => destination.id === value && destination.kind === "source_adjacent",
-      ) &&
-      !destinationCapabilities().saveBesideSource
-    )
-      return;
+    if (!destinationIsConfigured(value, availableDestinations())) return;
     registry.update(deps.itemsAtom, (items) =>
       items.map((item) =>
         item.id === id
@@ -667,7 +669,40 @@ export function createExportController(deps: {
     destinationsError: () =>
       resourceErrorMessage(destinationResult.result(), "Request could not be completed."),
     retryDestinations: () => registry.refresh(destinationAtom),
-    destinationStatus,
+    presets,
+    savePreset: (name: string) => {
+      if (!name.trim() || name.length > 50 || presets().some((p) => p.name === name)) return;
+      deps.saveSettings({
+        exportPresets: [
+          ...presets(),
+          {
+            name,
+            mode: exportMode(),
+            selection: exportSelection(),
+            container: exportContainer(),
+            cutStrategy: cutStrategy(),
+            filenameTemplate: filenameTemplate(),
+          },
+        ],
+      });
+    },
+    removePreset: (name: string) =>
+      deps.saveSettings({ exportPresets: presets().filter((p) => p.name !== name) }),
+    applyPreset: (name: string) => {
+      const preset = presets().find((p) => p.name === name);
+      if (!preset) return;
+      const { mode, selection, container, cutStrategy, filenameTemplate } = preset;
+      resetContainerChoice();
+      registry.set(optionsAtom, {
+        ...registry.get(optionsAtom),
+        mode,
+        selection,
+        container,
+        cutStrategy,
+        filenameTemplate,
+      });
+      deps.markDirty();
+    },
     exportProject,
     setMode: (value: "merge" | "separate") => {
       setExportMode(value);
@@ -684,26 +719,23 @@ export function createExportController(deps: {
     },
     setContainer: (value: ExportContainer) => {
       registry.update(selectionAtom, (state) => ({ ...state, explicitContainer: value }));
-      writeContainer(value);
-      if (!applyChosenContainer(exportItemIDs(), value)) {
+      if (exportScope() === "selected") applyChosenContainer(exportItemIDs(), value);
+      else {
+        writeContainer(value);
         deps.markDirty();
       }
     },
-    setDestination: (value: string) => {
-      if (
-        destinations().some(
-          (destination) => destination.id === value && destination.kind === "source_adjacent",
-        ) &&
-        !destinationCapabilities().saveBesideSource
-      )
-        return;
-      setDestinationId(value);
-      if (destinationIsConfigured(value, availableDestinations())) {
-        deps.saveSettings({ lastDestinationId: value });
-        setDestinationStatus("");
-      }
-      deps.markDirty();
-    },
+    setDestination,
+    locations,
+    addLocation,
+    rememberDestination,
+    setRememberDestination: (remember: boolean) =>
+      deps.saveSettings({
+        rememberDestination: remember,
+        lastDestinationId: remember
+          ? destinationId()
+          : (deps.server.preferenceDefaults.lastDestinationId ?? "download"),
+      }),
     setItemDestination: (id: string, value: string) => updateItemDestination({ id, value }),
     setTemplate: (value: string) => {
       if (!validFilenameTemplateLength(value)) return false;

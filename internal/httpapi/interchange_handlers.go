@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"videocutlist/internal/httpapi/transport"
@@ -15,6 +16,7 @@ import (
 
 type interchangeTarget struct {
 	projectID, itemID, format string
+	revision                  int64
 }
 
 func optionalText[T ~string](value *T) string {
@@ -57,6 +59,9 @@ func (s *Server) automation(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		}
 		if command.Action == "project.import" {
+			if command.ProjectRevision != nil {
+				target.revision = int64(*command.ProjectRevision)
+			}
 			saved, ok := s.importCutList(w, r, id, target, strings.NewReader(input))
 			if !ok {
 				return
@@ -107,14 +112,24 @@ func routeTarget(r *http.Request, projectID string) interchangeTarget {
 }
 
 func (s *Server) importInterchange(w http.ResponseWriter, r *http.Request, projectID, id string) {
-	if saved, ok := s.importCutList(w, r, id, routeTarget(r, projectID), r.Body); ok {
+	target := routeTarget(r, projectID)
+	target.revision, _ = strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+	if saved, ok := s.importCutList(w, r, id, target, r.Body); ok {
 		writeProjectJSON(w, http.StatusOK, id, saved)
 	}
 }
 
 func (s *Server) importCutList(w http.ResponseWriter, r *http.Request, id string, target interchangeTarget, input io.Reader) (projects.Project, bool) {
+	if target.revision < 1 {
+		httpx.Error(w, http.StatusBadRequest, "invalid_revision", "Provide the project revision before importing.", id)
+		return projects.Project{}, false
+	}
 	project, item := s.interchangeItem(w, r, id, target)
 	if item == nil {
+		return projects.Project{}, false
+	}
+	if target.revision != project.Revision {
+		httpx.Error(w, http.StatusConflict, "revision_conflict", "Project changed. Reload before importing.", id)
 		return projects.Project{}, false
 	}
 	media, err := s.config.Media.Get(r.Context(), item.MediaID)

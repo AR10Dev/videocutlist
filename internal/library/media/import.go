@@ -87,7 +87,8 @@ func safeRootResults(raw string) map[string]RootLibraryStatus {
 		if !safeRootAlias.MatchString(alias) || !validRootState(status.State) {
 			continue
 		}
-		if status.ErrorCode != "" && !validRootError(status.ErrorCode) {
+		partial := status.State == LibraryReadyWithMedia && status.ErrorCode == "scan_partial"
+		if status.ErrorCode != "" && !partial && !validRootError(status.ErrorCode) {
 			continue
 		}
 		result[alias] = status

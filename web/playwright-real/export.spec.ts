@@ -283,6 +283,70 @@ test("downloads with path prefixes while the batch moves into History", async ({
   }
 });
 
+test("pages older exports and disables expired downloads", async ({ page }) => {
+  await page.route("**/api/v2/batches?*", (route) => {
+    const older = new URL(route.request().url()).searchParams.get("cursor") === "previous";
+    const id = older ? "oldhistory123456" : "newhistory123456";
+    const now = new Date().toISOString();
+    const job = {
+      id: "j_" + id,
+      type: "export",
+      state: "succeeded",
+      revision: 2,
+      createdAt: now,
+      updatedAt: now,
+      result: {
+        outputName: "sample.mkv",
+        sizeBytes: 100,
+        destinationKind: "download",
+        retainUntil: new Date(Date.now() + (older ? -5000 : 60000)).toISOString(),
+      },
+    };
+    return route.fulfill({
+      json: {
+        items: [{ batchId: "b_" + id, state: "succeeded", progress: 1, jobs: [job] }],
+        nextCursor: older ? null : "previous",
+      },
+    });
+  });
+  await page.goto("/");
+  await page.locator(".queue-footer > summary").click();
+  await expect(page.getByText(/Download expires/)).toBeVisible();
+  const more = page.getByRole("button", { name: "Load older exports" });
+  await more.click();
+  await expect(more).toHaveCount(0);
+  const expired = page.getByRole("article", { name: "Export batch 2", exact: true });
+  await expect(expired).toContainText("Download expired");
+  await expired.locator(":scope > details > summary").click();
+  await expect(expired.getByRole("button", { name: /Download output/ })).toHaveCount(0);
+});
+
+test("export presets persist and keep the destination separate", async ({ page }) => {
+  await page.goto("/");
+  await addMediaWithSegments(page, "sintel-trailer.mp4");
+  await openExport(page);
+  const presets = page.getByText("Export presets", { exact: true });
+  await presets.click();
+  await page.getByLabel("Output container").selectOption("mp4");
+  await page.getByLabel("Output arrangement").selectOption("merge");
+  await page.getByLabel("Preset name").fill("Screen");
+  await page.getByRole("button", { name: "Save preset" }).click();
+  const apply = page.getByRole("button", { name: "Apply Screen" });
+  await expect(apply).toBeVisible();
+  await page.reload();
+  await addMediaWithSegments(page, "sintel-trailer.mp4");
+  await openExport(page);
+  await presets.click();
+  await page.getByLabel("Output container").selectOption("mov");
+  const folder = await page.getByLabel("Destination", { exact: true }).inputValue();
+  await apply.click();
+  await expect(page.getByLabel("Output container")).toHaveValue("mp4");
+  await expect(page.getByLabel("Output arrangement")).toHaveValue("merge");
+  await expect(page.getByLabel("Destination", { exact: true })).toHaveValue(folder);
+  await page.getByRole("button", { name: "Remove preset Screen" }).click();
+  await expect(apply).toHaveCount(0);
+});
+
 for (const target of ["batch", "job"] as const) {
   test(`interrupted ${target} cancellation restores running exports`, async ({ page }) => {
     const now = new Date().toISOString();

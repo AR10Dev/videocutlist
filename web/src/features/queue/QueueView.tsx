@@ -15,6 +15,7 @@ function BatchCard(props: {
   batch: Batch;
   ordinal: number;
   hidden: boolean;
+  now: number;
   destinations: () => Destination[];
   cancelBatch: (id: string) => void;
   cancelChildJob: (id: string, batchId?: string) => void;
@@ -27,7 +28,10 @@ function BatchCard(props: {
   const allDownloadable = () =>
     props.batch.jobs.length > 0 &&
     props.batch.jobs.every(
-      (job) => job.state === "succeeded" && job.result?.destinationKind === "download",
+      (job) =>
+        job.state === "succeeded" &&
+        job.result?.destinationKind === "download" &&
+        Date.parse(job.result.retainUntil) > props.now,
     );
   const serverDestinations = () => [
     ...new Set(
@@ -94,6 +98,22 @@ function BatchCard(props: {
           </button>
         </div>
       </Show>
+      <For
+        each={[
+          ...new Set(
+            completedJobs()
+              .filter((job) => job.result?.destinationKind === "download")
+              .map((job) => job.result!.retainUntil),
+          ),
+        ]}
+      >
+        {(until) => (
+          <p class="export-muted-note">
+            {Date.parse(until) > props.now ? "Download expires" : "Download expired"} ·{" "}
+            {new Date(until).toLocaleString()}
+          </p>
+        )}
+      </For>
       <Show when={allDownloadable() && outputs().length > 1}>
         <BatchDownload batchId={props.batch.batchId} outputCount={outputs().length} />
       </Show>
@@ -124,6 +144,7 @@ function BatchCard(props: {
           <For each={props.batch.jobs.map((job) => job.id)}>
             {(id, index) => (
               <ExportJobCard
+                now={props.now}
                 job={jobsById().get(id)!}
                 ordinal={index() + 1}
                 batchId={props.batch.batchId}
@@ -148,6 +169,28 @@ export function QueueView(props: { target?: { batchId: string } }) {
   const { batches, destinations, cancelBatch, cancelChildJob, retryChildJob, childJobPending } =
     workspace.export;
   const batchById = createMemo(() => new Map(batches().map((batch) => [batch.batchId, batch])));
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(
+    () => {
+      const time = now();
+      let deadline = Infinity;
+      for (const batch of batches())
+        for (const { result } of batch.jobs) {
+          if (result?.destinationKind !== "download") continue;
+          const expiry = Date.parse(result.retainUntil);
+          if (expiry > time) deadline = Math.min(expiry, deadline);
+        }
+      return deadline;
+    },
+    (deadline) => {
+      if (!Number.isFinite(deadline)) return;
+      const timer = setTimeout(
+        () => setNow(Date.now()),
+        Math.max(1, Math.min(deadline - Date.now(), 2147483647)),
+      );
+      return () => clearTimeout(timer);
+    },
+  );
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const recent = createMemo(() => batches().find((batch) => !isBatchActive(batch))?.batchId);
   const isHistory = (batch: Batch) => !isBatchActive(batch) && batch.batchId !== recent();
@@ -248,6 +291,7 @@ export function QueueView(props: { target?: { batchId: string } }) {
                 </button>
               ) : (
                 <BatchCard
+                  now={now()}
                   batch={batchById().get(id)!}
                   hidden={isHistory(batchById().get(id)!) && !historyOpen()}
                   ordinal={index() + 1 - Number(isHistory(batchById().get(id)!))}
@@ -260,6 +304,22 @@ export function QueueView(props: { target?: { batchId: string } }) {
               )
             }
           </For>
+          <Show when={workspace.export.olderError()}>
+            {(error) => <p role="alert">{error()}</p>}
+          </Show>
+          <Show when={workspace.export.nextCursor()}>
+            <button
+              class="btn btn-sm btn-ghost"
+              type="button"
+              disabled={workspace.export.olderPending()}
+              onClick={() => {
+                setHistoryOpen(true);
+                workspace.export.loadOlder();
+              }}
+            >
+              {workspace.export.olderPending() ? "Loading…" : "Load older exports"}
+            </button>
+          </Show>
         </div>
       </Show>
     </section>

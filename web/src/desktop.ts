@@ -7,11 +7,24 @@ export type Profile = {
   auto: boolean;
 };
 
+export type ExportLocation = { id: string; folder: string; subfolder: string };
+
+export type DesktopWorkspace = Pick<Profile, "id" | "server" | "exports"> & {
+  locations: ExportLocation[];
+};
+
 export interface Bridge {
   Profiles(): Promise<Profile[]>;
   ChooseDirectory(exports: boolean): Promise<string>;
-  Connect(profile: Profile, token: string): Promise<{ id: string; address: string; token: string }>;
+  Connect(
+    profile: Profile,
+    token: string,
+  ): Promise<Omit<DesktopWorkspace, "server"> & { address: string; token: string }>;
+  AddExportLocation(workspace: string, name: string): Promise<ExportLocation>;
+  OpenOutputFolder(workspace: string, jobId: string): Promise<void>;
+  SourceFolder(workspace: string, mediaId: string): Promise<string>;
   Disconnect(): Promise<void>;
+  ExportOwnership(id: string, restore: boolean): Promise<void>;
   Forget(id: string): Promise<void>;
   Download(id: string, path: string, name: string): Promise<void>;
   CancelDownload(id: string): Promise<void>;

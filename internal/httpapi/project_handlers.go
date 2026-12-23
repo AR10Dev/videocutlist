@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	store "videocutlist/internal/db"
 	"videocutlist/internal/detection"
@@ -37,7 +38,23 @@ func (s *Server) listProjects(writer http.ResponseWriter, request *http.Request,
 }
 
 func (s *Server) getProject(writer http.ResponseWriter, request *http.Request, project string, id string) {
-	value, err := s.config.Projects.Get(request.Context(), project)
+	var value projects.Project
+	var err error
+	if query := request.URL.Query(); query.Has("revision") {
+		revision, parseErr := strconv.ParseInt(query.Get("revision"), 10, 64)
+		if parseErr != nil || revision < 1 || !queryKeys(request, "revision") {
+			httpx.Error(writer, 400, "invalid_revision", "Invalid project revision.", id)
+			return
+		}
+		history, ok := s.config.Projects.(projects.ProjectHistory)
+		if !ok {
+			internalError(writer, id, nil)
+			return
+		}
+		value, err = history.Revision(request.Context(), project, revision)
+	} else {
+		value, err = s.config.Projects.Get(request.Context(), project)
+	}
 	if err != nil {
 		resourceError(writer, id, err)
 		return
@@ -203,6 +220,8 @@ func (s *Server) createExport(writer http.ResponseWriter, request *http.Request,
 			httpx.Error(writer, http.StatusBadRequest, "invalid_export", "Export is invalid.", id)
 		case errors.Is(err, jobqueue.ErrAdmissionConflict):
 			httpx.Error(writer, http.StatusConflict, "idempotency_conflict", "Idempotency-Key was already used for a different command.", id)
+		case errors.Is(err, jobs.ErrSourceChanged):
+			httpx.Error(writer, http.StatusConflict, "source_changed", "A video has changed. Reload the project to review its link.", id)
 		case errors.Is(err, store.ErrRevisionConflict):
 			httpx.Error(writer, http.StatusConflict, "stale_project", "Export request is stale.", id)
 		default:

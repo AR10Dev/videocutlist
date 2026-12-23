@@ -87,7 +87,11 @@ func parseV2ProjectImport(fields map[string]jsontext.Value) (model.Document, err
 		if !idOK || !mediaIDOK || segmentsErr != nil {
 			return model.Document{}, ErrInvalidProjectImport
 		}
-		item := model.ProjectItem{ID: id, MediaID: mediaID, Segments: segments}
+		fingerprint, ok := parseProjectImportOptionalString(itemFields, "sourceFingerprint")
+		if !ok {
+			return model.Document{}, ErrInvalidProjectImport
+		}
+		item := model.ProjectItem{ID: id, MediaID: mediaID, SourceFingerprint: fingerprint, Segments: segments}
 		if editorState, exists := itemFields["editorState"]; exists {
 			parsed, ok := parseProjectImportEditorState(editorState)
 			if !ok {

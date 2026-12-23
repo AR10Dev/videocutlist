@@ -110,6 +110,20 @@ paths:
       summary: Browse indexed media folders and items
       operationId: browseMediaTree
       parameters:
+        - name: q
+          description: Search file names across all indexed folders.
+          in: query
+          schema:
+            type: string
+        - name: extension
+          in: query
+          schema:
+            type: string
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [name, newest, duration, size]
         - name: folderId
           in: query
           schema:
@@ -197,6 +211,53 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "500":
+          $ref: "#/components/responses/Error"
+  /frames/media/{mediaId}:
+    parameters:
+      - $ref: "#/components/parameters/MediaId"
+    get:
+      summary: Read a bounded window of source presentation timestamps
+      operationId: getFrameWindow
+      parameters:
+        - name: positionMs
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [frame, keyframe]
+        - name: sourceFingerprint
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Sorted source-relative timestamps in milliseconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrameWindow"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "504":
           $ref: "#/components/responses/Error"
   /export-capabilities/media/{mediaId}:
     parameters:
@@ -411,6 +472,14 @@ paths:
     get:
       summary: Read a project
       operationId: getProject
+      parameters:
+        - name: revision
+          description: Read a retained revision instead of the latest save.
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
       responses:
         "200":
           description: Project
@@ -1316,6 +1385,11 @@ paths:
     post:
       summary: Replace a project item's segments from a cut list
       operationId: importInterchange
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          schema: {type: integer, minimum: 1}
       description: >-
         Maximum input is 1048576 bytes and 10000 segments. CSV requires the
         header
@@ -1325,8 +1399,8 @@ paths:
         digits.
         Labels may not contain slash or backslash and are limited to 200
         characters.
-        Ranges must be valid for the media. Saving uses the revision read by the
-        server; a concurrent edit returns 409. Missing/ambiguous item selection
+        Ranges must fit the media. Submit the client's last known
+        revision; stale edits return 409. Missing/ambiguous item selection
         also returns 409 project_item_required. Invalid and oversized input
         returns 400 invalid_interchange; this route does not return 413.
       requestBody:
@@ -1368,8 +1442,8 @@ paths:
         Unknown/trailing JSON and invalid commands use the existing 400 status.
         project.import/project.export require projectId and format;
         projectItemId
-        may be omitted only for a sole-item project. project.import also
-        requires
+        may be omitted only for a sole-item project. project.import requires
+        projectRevision and
         nonempty input and applies the interchange validation rules. job.status
         requires jobId. Filesystem paths are never accepted or returned.
       requestBody:
@@ -1505,11 +1579,20 @@ components:
                 enum: [scanning, ready_empty, ready_with_media, failed]
               errorCode:
                 type: string
-                enum: [scan_limit, cancelled, scan_failed]
+                enum: [scan_limit, cancelled, scan_failed, scan_partial]
         errorCode: {type: string}
         validationErrors:
           type: array
           items: {type: string}
+    FrameWindow:
+      type: object
+      required: [timestamps]
+      properties:
+        timestamps:
+          type: array
+          items:
+            type: integer
+            format: int64
     Waveform:
       type: object
       required: [startMs, durationMs, peaks]
@@ -1533,6 +1616,7 @@ components:
         projectItemId: {type: string, pattern: '^i_[A-Za-z0-9_-]{24}$'}
         jobId: {type: string, pattern: '^j_[A-Za-z0-9_-]{12,64}$'}
         format: {type: string, enum: [csv, chapters]}
+        projectRevision: {type: integer, minimum: 1}
         input: {type: string}
     SettingsUpdated:
       type: object
@@ -1915,7 +1999,7 @@ components:
           enum: [unconfigured, scanning, ready_empty, ready_with_media, failed]
         errorCode:
           type: string
-          enum: [scan_limit, cancelled, scan_failed]
+          enum: [scan_limit, cancelled, scan_failed, scan_partial]
     LibraryStatus:
       type: object
       required:
@@ -2050,6 +2134,8 @@ components:
         mediaId:
           type: string
           pattern: ^m_[A-Za-z0-9_-]{43}$
+        sourceFingerprint: {type: string}
+        mediaName: {type: string}
         segments:
           type: array
           items:

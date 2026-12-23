@@ -80,7 +80,7 @@ func mapProjectItemsFromTransport(items []transport.ProjectItem) []model.Project
 	}
 	mapped := make([]model.ProjectItem, len(items))
 	for i, item := range items {
-		mapped[i] = model.ProjectItem{ID: item.Id, MediaID: item.MediaId, Segments: mapProjectSegmentsFromTransport(item.Segments)}
+		mapped[i] = model.ProjectItem{ID: item.Id, MediaID: item.MediaId, SourceFingerprint: optionalText(item.SourceFingerprint), MediaName: optionalText(item.MediaName), Segments: mapProjectSegmentsFromTransport(item.Segments)}
 		if item.EditorState != nil {
 			mapped[i].EditorState = &model.UIState{PlayheadMS: int64(item.EditorState.PlayheadMs), Zoom: item.EditorState.Zoom, Muted: item.EditorState.Muted}
 		}

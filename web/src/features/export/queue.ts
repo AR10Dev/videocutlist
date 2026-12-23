@@ -1,4 +1,4 @@
-import { onCleanup, type Accessor } from "solid-js";
+import { createSignal, onCleanup, type Accessor } from "solid-js";
 import { useAtomValue } from "@effect/atom-solid";
 import { Cause, Effect, Exit } from "effect";
 import * as Schema from "effect/Schema";
@@ -277,6 +277,29 @@ export function createExportQueue(deps: {
       return next;
     });
   };
+  const [olderCursor, setOlderCursor] = createSignal<string | null>();
+  const older = Atom.keepAlive(
+    runtime.fn((cursor: string) =>
+      runGeneratedRequest(
+        deps.server,
+        generatedApi.use((client) => client.listBatches({ query: { limit: 50, cursor } })),
+      ).pipe(
+        Effect.tap((page) =>
+          Effect.sync(() => {
+            const snapshots = decodeBatchSeeds(page.items);
+            for (const snapshot of snapshots) observeBatchSnapshot(snapshot.batchId, snapshot);
+            setOlderCursor(page.nextCursor ?? null);
+            setBatchIDs((ids) => [
+              ...new Set([...ids, ...snapshots.map((batch) => batch.batchId)]),
+            ]);
+          }),
+        ),
+      ),
+    ),
+  );
+  const olderResult = useAtomValue(() => older);
+  const nextCursor = () =>
+    olderCursor() === undefined ? batchList.value()?.nextCursor : olderCursor();
   const ingestBatchList = () => {
     const result = registry.get(batchListAtom);
     if (!AsyncResult.isSuccess(result)) return;
@@ -287,7 +310,12 @@ export function createExportQueue(deps: {
     const listed = new Set(ids);
     const unlisted = [...unfocusedSubmissions].filter((id) => !listed.has(id));
     setBatchIDs([
-      ...new Set([...(current && !listed.has(current) ? [current] : []), ...unlisted, ...ids]),
+      ...new Set([
+        ...(current && !listed.has(current) ? [current] : []),
+        ...unlisted,
+        ...ids,
+        ...registry.get(batchIDsAtom),
+      ]),
     ]);
     if (!current) {
       const active = snapshots.find((snapshot) => {
@@ -441,6 +469,7 @@ export function createExportQueue(deps: {
     refreshBatches();
   };
   onCleanup(() => {
+    registry.set(older, Atom.Interrupt);
     stopBatchList();
     stopTerminalJobs();
     clearContext();
@@ -461,6 +490,13 @@ export function createExportQueue(deps: {
       retryCommands,
       childJobPending: (id: string) =>
         pendingRetries().has(id) || pendingChildCancellations().has(id),
+      nextCursor,
+      olderPending: () => olderResult().waiting,
+      olderError: () => resourceErrorMessage(olderResult(), "Cannot load older exports."),
+      loadOlder: () => {
+        const cursor = nextCursor();
+        if (cursor && !registry.get(older).waiting) registry.set(older, cursor);
+      },
       batchesLoading: () => batchList.waiting() && !batchList.value(),
       batchesRefreshing: () => batchList.waiting(),
       batchesError: () =>

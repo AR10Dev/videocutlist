@@ -34,6 +34,21 @@ func (m MediaCatalog) List(ctx context.Context, cursor string, limit int) (libra
 	return result, nil
 }
 
+func (m MediaCatalog) Search(ctx context.Context, query, extension, sort, cursor string, limit int) (librarymedia.MediaPage, error) {
+	records, next, err := m.Store.Search(ctx, query, extension, sort, cursor, limit)
+	if err != nil {
+		return librarymedia.MediaPage{}, err
+	}
+	page := librarymedia.MediaPage{Items: make([]librarymedia.Media, 0, len(records))}
+	for _, record := range records {
+		page.Items = append(page.Items, media(record.Media, record.RootAlias))
+	}
+	if next != "" {
+		page.NextCursor = &next
+	}
+	return page, nil
+}
+
 func (m MediaCatalog) Browse(ctx context.Context, folderID, cursor string, limit int) (librarymedia.FolderPage, error) {
 	folders, items, next, err := m.Store.Browse(ctx, folderID, cursor, limit)
 	if err != nil {

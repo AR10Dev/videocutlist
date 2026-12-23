@@ -124,7 +124,7 @@ export const FolderPage = Schema.StructWithRest(
 
 export type RootLibraryStatus = {
   readonly state: "unconfigured" | "scanning" | "ready_empty" | "ready_with_media" | "failed";
-  readonly errorCode?: "scan_limit" | "cancelled" | "scan_failed";
+  readonly errorCode?: "scan_limit" | "cancelled" | "scan_failed" | "scan_partial";
 } & { readonly [x: string]: Schema.Json };
 
 export const RootLibraryStatus = Schema.StructWithRest(
@@ -136,7 +136,9 @@ export const RootLibraryStatus = Schema.StructWithRest(
       "ready_with_media",
       "failed",
     ]),
-    errorCode: Schema.optionalKey(Schema.Literals(["scan_limit", "cancelled", "scan_failed"])),
+    errorCode: Schema.optionalKey(
+      Schema.Literals(["scan_limit", "cancelled", "scan_failed", "scan_partial"]),
+    ),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "RootLibraryStatus" });
@@ -170,7 +172,7 @@ export type ImportJob = {
   readonly rootResults?: {
     readonly [x: string]: {
       readonly state: "scanning" | "ready_empty" | "ready_with_media" | "failed";
-      readonly errorCode?: "scan_limit" | "cancelled" | "scan_failed";
+      readonly errorCode?: "scan_limit" | "cancelled" | "scan_failed" | "scan_partial";
     } & { readonly [x: string]: Schema.Json };
   };
   readonly errorCode?: string;
@@ -200,7 +202,7 @@ export const ImportJob = Schema.StructWithRest(
           Schema.Struct({
             state: Schema.Literals(["scanning", "ready_empty", "ready_with_media", "failed"]),
             errorCode: Schema.optionalKey(
-              Schema.Literals(["scan_limit", "cancelled", "scan_failed"]),
+              Schema.Literals(["scan_limit", "cancelled", "scan_failed", "scan_partial"]),
             ),
           }),
           [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
@@ -212,6 +214,21 @@ export const ImportJob = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "ImportJob" });
+
+export type FrameWindow = { readonly timestamps: globalThis.ReadonlyArray<number> } & {
+  readonly [x: string]: Schema.Json;
+};
+
+export const FrameWindow = Schema.StructWithRest(
+  Schema.Struct({
+    timestamps: Schema.Array(
+      Schema.Number.annotate({ format: "int64" }).check(
+        Schema.isInt().annotate({ expected: "an integer" }),
+      ),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "FrameWindow" });
 
 export type ExportStrategyCapability = {
   readonly strategy: "stream_copy_preferred" | "precise_reencode" | "hybrid_smart_cut";
@@ -382,6 +399,8 @@ export const ProjectExportOptions = Schema.Struct({
 export type ProjectItem = {
   readonly id: string;
   readonly mediaId: string;
+  readonly sourceFingerprint?: string;
+  readonly mediaName?: string;
   readonly segments: globalThis.ReadonlyArray<Segment>;
   readonly editorState?: UIState;
   readonly exportOptions: ProjectExportOptions;
@@ -398,6 +417,8 @@ export const ProjectItem = Schema.Struct({
       expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
     }),
   ),
+  sourceFingerprint: Schema.optionalKey(Schema.String),
+  mediaName: Schema.optionalKey(Schema.String),
   segments: Schema.Array(Segment),
   editorState: Schema.optionalKey(UIState),
   exportOptions: ProjectExportOptions,
@@ -1440,6 +1461,7 @@ export type AutomationCommand = {
   readonly projectItemId?: string;
   readonly jobId?: string;
   readonly format?: "csv" | "chapters";
+  readonly projectRevision?: number;
   readonly input?: string;
 };
 
@@ -1467,6 +1489,11 @@ export const AutomationCommand = Schema.Struct({
     ),
   ),
   format: Schema.optionalKey(Schema.Literals(["csv", "chapters"])),
+  projectRevision: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
+    ),
+  ),
   input: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "AutomationCommand" });
 
@@ -1508,9 +1535,18 @@ export type ListMedia500 = Error;
 
 export const ListMedia500 = Error;
 
-export type BrowseMediaTreeQuery = { readonly folderId?: string; readonly cursor?: string };
+export type BrowseMediaTreeQuery = {
+  readonly q?: string;
+  readonly extension?: string;
+  readonly sort?: "name" | "newest" | "duration" | "size";
+  readonly folderId?: string;
+  readonly cursor?: string;
+};
 
 export const BrowseMediaTreeQuery = Schema.Struct({
+  q: Schema.optionalKey(Schema.String),
+  extension: Schema.optionalKey(Schema.String),
+  sort: Schema.optionalKey(Schema.Literals(["name", "newest", "duration", "size"])),
   folderId: Schema.optionalKey(Schema.String),
   cursor: Schema.optionalKey(Schema.String),
 });
@@ -1629,6 +1665,66 @@ export type GetMedia500 = Error;
 
 export const GetMedia500 = Error;
 
+export type GetFrameWindowPathParams = { readonly mediaId: string };
+
+export const GetFrameWindowPathParams = Schema.Struct({
+  mediaId: Schema.String.check(
+    Schema.isPattern(new globalThis.RegExp("^m_[A-Za-z0-9_-]{43}$", "u")).annotate({
+      expected: "a string matching the RegExp ^m_[A-Za-z0-9_-]{43}$",
+    }),
+  ),
+});
+
+export type GetFrameWindowQuery = {
+  readonly positionMs: number;
+  readonly kind: "frame" | "keyframe";
+  readonly sourceFingerprint: string;
+};
+
+export const GetFrameWindowQuery = Schema.Struct({
+  positionMs: Schema.Number.annotate({ format: "int64" })
+    .check(Schema.isInt().annotate({ expected: "an integer" }))
+    .check(
+      Schema.isGreaterThanOrEqualTo(0).annotate({ expected: "a value greater than or equal to 0" }),
+    ),
+  kind: Schema.Literals(["frame", "keyframe"]),
+  sourceFingerprint: Schema.String.check(
+    Schema.isMinLength(1).annotate({ expected: "a value with a length of at least 1" }),
+  ),
+});
+
+export type GetFrameWindow200 = FrameWindow;
+
+export const GetFrameWindow200 = FrameWindow;
+
+export type GetFrameWindow400 = Error;
+
+export const GetFrameWindow400 = Error;
+
+export type GetFrameWindow401 = Error;
+
+export const GetFrameWindow401 = Error;
+
+export type GetFrameWindow403 = Error;
+
+export const GetFrameWindow403 = Error;
+
+export type GetFrameWindow404 = Error;
+
+export const GetFrameWindow404 = Error;
+
+export type GetFrameWindow409 = Error;
+
+export const GetFrameWindow409 = Error;
+
+export type GetFrameWindow500 = Error;
+
+export const GetFrameWindow500 = Error;
+
+export type GetFrameWindow504 = Error;
+
+export const GetFrameWindow504 = Error;
+
 export type GetExportCapabilitiesPathParams = { readonly mediaId: string };
 
 export const GetExportCapabilitiesPathParams = Schema.Struct({
@@ -1732,6 +1828,20 @@ export const GetProjectPathParams = Schema.Struct({
     Schema.isPattern(new globalThis.RegExp("^p_[A-Za-z0-9_-]{12,64}$", "u")).annotate({
       expected: "a string matching the RegExp ^p_[A-Za-z0-9_-]{12,64}$",
     }),
+  ),
+});
+
+export type GetProjectQuery = { readonly revision?: number };
+
+export const GetProjectQuery = Schema.Struct({
+  revision: Schema.optionalKey(
+    Schema.Number.annotate({ format: "int64" })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(1).annotate({
+          expected: "a value greater than or equal to 1",
+        }),
+      ),
   ),
 });
 
@@ -2553,7 +2663,7 @@ export const ImportInterchangePathParams = Schema.Struct({
   format: Schema.Literals(["csv", "chapters"]),
 });
 
-export type ImportInterchangeQuery = { readonly itemId?: string };
+export type ImportInterchangeQuery = { readonly itemId?: string; readonly revision: number };
 
 export const ImportInterchangeQuery = Schema.Struct({
   itemId: Schema.optionalKey(
@@ -2562,6 +2672,9 @@ export const ImportInterchangeQuery = Schema.Struct({
         expected: "a string matching the RegExp ^i_[A-Za-z0-9_-]{24}$",
       }),
     ),
+  ),
+  revision: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(1).annotate({ expected: "a value greater than or equal to 1" }),
   ),
 });
 
@@ -2731,6 +2844,22 @@ class DefaultGroup extends HttpApiGroup.make("default", { topLevel: true }).add(
   })
     .annotate(OpenApi.Identifier, "getMedia")
     .annotate(OpenApi.Summary, "Read media metadata"),
+  HttpApiEndpoint.get("getFrameWindow", "/frames/media/:mediaId", {
+    params: GetFrameWindowPathParams,
+    query: GetFrameWindowQuery,
+    success: GetFrameWindow200,
+    error: [
+      GetFrameWindow400.pipe(HttpApiSchema.status(400)),
+      GetFrameWindow401.pipe(HttpApiSchema.status(401)),
+      GetFrameWindow403.pipe(HttpApiSchema.status(403)),
+      GetFrameWindow404.pipe(HttpApiSchema.status(404)),
+      GetFrameWindow409.pipe(HttpApiSchema.status(409)),
+      GetFrameWindow500,
+      GetFrameWindow504.pipe(HttpApiSchema.status(504)),
+    ],
+  })
+    .annotate(OpenApi.Identifier, "getFrameWindow")
+    .annotate(OpenApi.Summary, "Read a bounded window of source presentation timestamps"),
   HttpApiEndpoint.get("getExportCapabilities", "/export-capabilities/media/:mediaId", {
     params: GetExportCapabilitiesPathParams,
     success: GetExportCapabilities200,
@@ -2774,6 +2903,7 @@ class DefaultGroup extends HttpApiGroup.make("default", { topLevel: true }).add(
     ),
   HttpApiEndpoint.get("getProject", "/projects/:projectId", {
     params: GetProjectPathParams,
+    query: GetProjectQuery,
     success: GetProject200,
     error: [
       GetProject401.pipe(HttpApiSchema.status(401)),
@@ -3110,7 +3240,7 @@ class DefaultGroup extends HttpApiGroup.make("default", { topLevel: true }).add(
     .annotate(OpenApi.Summary, "Replace a project item's segments from a cut list")
     .annotate(
       OpenApi.Description,
-      "Maximum input is 1048576 bytes and 10000 segments. CSV requires the header start,end,label. Chapters accept start title or start --> end title lines. Timestamps are seconds, MM:SS, or HH:MM:SS with up to three fractional digits. Labels may not contain slash or backslash and are limited to 200 characters. Ranges must be valid for the media. Saving uses the revision read by the server; a concurrent edit returns 409. Missing/ambiguous item selection also returns 409 project_item_required. Invalid and oversized input returns 400 invalid_interchange; this route does not return 413.",
+      "Maximum input is 1048576 bytes and 10000 segments. CSV requires the header start,end,label. Chapters accept start title or start --> end title lines. Timestamps are seconds, MM:SS, or HH:MM:SS with up to three fractional digits. Labels may not contain slash or backslash and are limited to 200 characters. Ranges must fit the media. Submit the client's last known revision; stale edits return 409. Missing/ambiguous item selection also returns 409 project_item_required. Invalid and oversized input returns 400 invalid_interchange; this route does not return 413.",
     ),
   HttpApiEndpoint.post("automation", "/automation", {
     payload: AutomationRequestJson,
@@ -3130,7 +3260,7 @@ class DefaultGroup extends HttpApiGroup.make("default", { topLevel: true }).add(
     .annotate(OpenApi.Summary, "Execute an authenticated local automation command")
     .annotate(
       OpenApi.Description,
-      "Requires a loopback listener, configured deployment authentication (bearer or trusted proxy), and no Origin header. This is REST, not MCP JSON-RPC. The entire JSON body is limited to 1048576 bytes (413 on overflow). Unknown/trailing JSON and invalid commands use the existing 400 status. project.import/project.export require projectId and format; projectItemId may be omitted only for a sole-item project. project.import also requires nonempty input and applies the interchange validation rules. job.status requires jobId. Filesystem paths are never accepted or returned.",
+      "Requires a loopback listener, configured deployment authentication (bearer or trusted proxy), and no Origin header. This is REST, not MCP JSON-RPC. The entire JSON body is limited to 1048576 bytes (413 on overflow). Unknown/trailing JSON and invalid commands use the existing 400 status. project.import/project.export require projectId and format; projectItemId may be omitted only for a sole-item project. project.import requires projectRevision and nonempty input and applies the interchange validation rules. job.status requires jobId. Filesystem paths are never accepted or returned.",
     ),
 ) {}
 
