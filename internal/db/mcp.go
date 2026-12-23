@@ -136,7 +136,7 @@ func (s *MCPStorage) RevokeCredential(ctx context.Context, id, now string) (reco
 	if err != nil {
 		return MCPCredentialRecord{}, fmt.Errorf("begin mcp credential revocation: %w", err)
 	}
-	defer rollbackMCP(tx, "rollback mcp credential revocation", &err)
+	defer rollbackTransaction(tx, "rollback mcp credential revocation", &err)
 	result, err := tx.ExecContext(ctx, `UPDATE mcp_credentials
 SET revoked_at = COALESCE(revoked_at, ?), updated_at = ? WHERE id = ?`, now, now, id)
 	if err != nil {
@@ -164,7 +164,7 @@ func (s *MCPStorage) TouchCredential(ctx context.Context, id, now string) (recor
 	if err != nil {
 		return MCPCredentialRecord{}, false, fmt.Errorf("begin mcp credential usage update: %w", err)
 	}
-	defer rollbackMCP(tx, "rollback mcp credential usage update", &err)
+	defer rollbackTransaction(tx, "rollback mcp credential usage update", &err)
 	result, err := tx.ExecContext(ctx, `UPDATE mcp_credentials
 SET last_used_at = ?, updated_at = ?
 WHERE id = ? AND revoked_at IS NULL`, now, now, id)
@@ -190,7 +190,7 @@ func (s *MCPStorage) UpdateCredentialProjectScope(ctx context.Context, id, now s
 	if err != nil {
 		return MCPCredentialRecord{}, fmt.Errorf("begin mcp project grant: %w", err)
 	}
-	defer rollbackMCP(tx, "rollback mcp project grant", &err)
+	defer rollbackTransaction(tx, "rollback mcp project grant", &err)
 	record, err = updateProjectScopeTx(ctx, tx, id, now, decide)
 	if err != nil {
 		return MCPCredentialRecord{}, err
@@ -209,7 +209,7 @@ func (s *MCPStorage) CreateProjectAndGrant(ctx context.Context, project ProjectR
 	if err != nil {
 		return ProjectRecord{}, MCPCredentialRecord{}, fmt.Errorf("begin mcp project creation: %w", err)
 	}
-	defer rollbackMCP(tx, "rollback mcp project creation", &err)
+	defer rollbackTransaction(tx, "rollback mcp project creation", &err)
 	created, err = s.projects.SaveTx(ctx, tx, project.ID, 0, project.DocumentJSON)
 	if err != nil {
 		return ProjectRecord{}, MCPCredentialRecord{}, err
@@ -235,7 +235,7 @@ func (s *MCPStorage) CreateProjectAndGrantCommand(ctx context.Context, project P
 	if err != nil {
 		return ProjectRecord{}, MCPCredentialRecord{}, false, fmt.Errorf("begin mcp project command: %w", err)
 	}
-	defer rollbackMCP(tx, "rollback mcp project command", &err)
+	defer rollbackTransaction(tx, "rollback mcp project command", &err)
 	receipt, found, err := lookupCommandReceipt(ctx, tx, command)
 	if err != nil {
 		return ProjectRecord{}, MCPCredentialRecord{}, false, err
@@ -291,7 +291,7 @@ func (s *MCPStorage) AppendAudit(ctx context.Context, entry MCPAuditRecord, maxi
 	if err != nil {
 		return MCPAuditRecord{}, fmt.Errorf("begin mcp audit: %w", err)
 	}
-	defer rollbackMCP(tx, "rollback mcp audit", &err)
+	defer rollbackTransaction(tx, "rollback mcp audit", &err)
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM mcp_credentials WHERE id = ?`, entry.CredentialID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 		return MCPAuditRecord{}, ErrMCPCredentialNotFound
@@ -414,7 +414,7 @@ func (s *MCPStorage) ApproveProposal(ctx context.Context, id, now string) (propo
 	if err != nil {
 		return MCPProposalRecord{}, false, fmt.Errorf("begin export proposal approval: %w", err)
 	}
-	defer rollbackMCP(tx, "rollback export proposal approval", &err)
+	defer rollbackTransaction(tx, "rollback export proposal approval", &err)
 	result, err := tx.ExecContext(ctx, `UPDATE export_proposals
 SET approved_at = COALESCE(approved_at, ?)
 WHERE id = ? AND expires_at > ?`, now, id, now)
@@ -447,11 +447,7 @@ expires_at, revoked_at, unattended_exports, created_at, last_used_at, updated_at
 const mcpProposalSelect = `SELECT id, credential_id, project_id, project_revision, payload_json, findings_json, requires_reencoding,
 accuracy, destination_id, expires_at, approved_at, created_at FROM export_proposals`
 
-type mcpScanner interface {
-	Scan(...any) error
-}
-
-func scanMCPCredential(row mcpScanner) (MCPCredentialRecord, error) {
+func scanMCPCredential(row rowScanner) (MCPCredentialRecord, error) {
 	var record MCPCredentialRecord
 	var expires, revoked, lastUsed sql.NullString
 	if err := row.Scan(&record.ID, &record.TokenIdentifier, &record.TokenVerifier, &record.Name,
@@ -465,7 +461,7 @@ func scanMCPCredential(row mcpScanner) (MCPCredentialRecord, error) {
 	return record, nil
 }
 
-func scanMCPAudit(row mcpScanner) (MCPAuditRecord, error) {
+func scanMCPAudit(row rowScanner) (MCPAuditRecord, error) {
 	var entry MCPAuditRecord
 	var jobID sql.NullString
 	if err := row.Scan(&entry.ID, &entry.CredentialID, &entry.Operation, &entry.Outcome, &entry.ResourceIDsJSON, &jobID, &entry.OccurredAt); err != nil {
@@ -475,7 +471,7 @@ func scanMCPAudit(row mcpScanner) (MCPAuditRecord, error) {
 	return entry, nil
 }
 
-func scanMCPProposal(row mcpScanner) (MCPProposalRecord, error) {
+func scanMCPProposal(row rowScanner) (MCPProposalRecord, error) {
 	var proposal MCPProposalRecord
 	var projectID, approved sql.NullString
 	if err := row.Scan(&proposal.ID, &proposal.CredentialID, &projectID, &proposal.ProjectRevision,
@@ -550,10 +546,4 @@ func getMCPProposalTx(ctx context.Context, tx *sql.Tx, id string) (MCPProposalRe
 		return MCPProposalRecord{}, ErrMCPProposalNotFound
 	}
 	return proposal, err
-}
-
-func rollbackMCP(tx *sql.Tx, operation string, err *error) {
-	if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-		*err = errors.Join(*err, fmt.Errorf("%s: %w", operation, rollbackErr))
-	}
 }

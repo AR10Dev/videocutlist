@@ -101,7 +101,7 @@ func (s *JobStorage) ListJobsByBatch(ctx context.Context, batchID string) ([]mod
 	if err != nil {
 		return nil, err
 	}
-	return scanJobRows(rows, "close batch job rows")
+	return scanJobRows(rows, "close batch job rows", model.ErrJobNotFound)
 }
 
 func (s *JobStorage) BatchCursorSnapshot(ctx context.Context, batchID string) (result []model.BatchCursorEntry, err error) {
@@ -109,11 +109,7 @@ func (s *JobStorage) BatchCursorSnapshot(ctx context.Context, batchID string) (r
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close batch cursor rows: %w", closeErr))
-		}
-	}()
+	defer closeRows(rows, "close batch cursor rows", &err)
 	for rows.Next() {
 		var entry model.BatchCursorEntry
 		if err := rows.Scan(&entry.ID, &entry.Revision, &entry.State); err != nil {
@@ -136,15 +132,11 @@ func listJobsByProposal(ctx context.Context, queryer jobQueryer, proposalID stri
 	if err != nil {
 		return nil, err
 	}
-	return scanJobRows(rows, "close proposal job rows")
+	return scanJobRows(rows, "close proposal job rows", model.ErrJobNotFound)
 }
 
-func scanJobRows(rows *sql.Rows, closeOperation string) (result []model.Job, err error) {
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("%s: %w", closeOperation, closeErr))
-		}
-	}()
+func scanJobRows(rows *sql.Rows, closeOperation string, emptyErr error) (result []model.Job, err error) {
+	defer closeRows(rows, closeOperation, &err)
 	for rows.Next() {
 		job, scanErr := scanJob(rows)
 		if scanErr != nil {
@@ -156,7 +148,7 @@ func scanJobRows(rows *sql.Rows, closeOperation string) (result []model.Job, err
 		return nil, err
 	}
 	if len(result) == 0 {
-		return nil, model.ErrJobNotFound
+		return nil, emptyErr
 	}
 	return result, nil
 }
@@ -174,11 +166,7 @@ func (s *JobStorage) ListBatchIDs(ctx context.Context, kind model.JobKind, after
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close batch ID rows: %w", closeErr))
-		}
-	}()
+	defer closeRows(rows, "close batch ID rows", &err)
 	for rows.Next() {
 		var position model.BatchPosition
 		if err := rows.Scan(&position.ID, &position.CreatedAt); err != nil {
@@ -200,7 +188,7 @@ func (s *JobStorage) AdmitBatch(ctx context.Context, jobs []model.Job, capacity 
 	if err != nil {
 		return nil, err
 	}
-	defer rollbackJobTransaction(tx, "rollback job admission", &err)
+	defer rollbackTransaction(tx, "rollback job admission", &err)
 	if err := ensureJobCapacity(ctx, tx, len(jobs), capacity); err != nil {
 		return nil, err
 	}
@@ -235,7 +223,7 @@ func (s *JobStorage) AdmitCommand(ctx context.Context, command model.CommandAdmi
 	if err != nil {
 		return out, err
 	}
-	defer rollbackJobTransaction(tx, "rollback command admission", &err)
+	defer rollbackTransaction(tx, "rollback command admission", &err)
 
 	references := make([]string, len(jobs))
 	for index := range jobs {
@@ -289,7 +277,7 @@ func (s *JobStorage) AdmitProposal(ctx context.Context, proposalID, credentialID
 	if err != nil {
 		return nil, false, err
 	}
-	defer rollbackJobTransaction(tx, "rollback proposal admission", &err)
+	defer rollbackTransaction(tx, "rollback proposal admission", &err)
 	var existing int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE proposal_id=?`, proposalID).Scan(&existing); err != nil {
 		return nil, false, err
@@ -330,7 +318,7 @@ func (s *JobStorage) ClaimOldestQueued(ctx context.Context) (job model.Job, err 
 	if err != nil {
 		return model.Job{}, err
 	}
-	defer rollbackJobTransaction(tx, "rollback job claim", &err)
+	defer rollbackTransaction(tx, "rollback job claim", &err)
 	var id string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM jobs WHERE state=? ORDER BY created_at,id LIMIT 1`, model.JobQueued).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -365,11 +353,7 @@ func (s *JobStorage) ActiveBatchMembers(ctx context.Context, batchID string) (id
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close scheduler batch rows: %w", closeErr))
-		}
-	}()
+	defer closeRows(rows, "close scheduler batch rows", &err)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
@@ -394,10 +378,6 @@ type jobQueryer interface {
 
 type jobQueryRower interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-type jobScanner interface {
-	Scan(...any) error
 }
 
 func insertJob(ctx context.Context, execer jobExecer, job model.Job, stamp string) error {
@@ -439,7 +419,7 @@ func readCommandAdmission(ctx context.Context, queryer jobQueryRower, command mo
 	return result, nil
 }
 
-func scanJob(row jobScanner) (model.Job, error) {
+func scanJob(row rowScanner) (model.Job, error) {
 	var job model.Job
 	var createdAt, updatedAt string
 	err := row.Scan(&job.ID, &job.BatchID, &job.Kind, &job.ProjectID, &job.ProjectItemID, &job.ProposalID, &job.CredentialID, &job.State, &job.RequestJSON, &job.ResultJSON, &job.ErrorCode, &createdAt, &updatedAt, &job.Revision)
@@ -473,10 +453,4 @@ func nullableString(value string) any {
 		return nil
 	}
 	return value
-}
-
-func rollbackJobTransaction(tx *sql.Tx, operation string, err *error) {
-	if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-		*err = errors.Join(*err, fmt.Errorf("%s: %w", operation, rollbackErr))
-	}
 }

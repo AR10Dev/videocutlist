@@ -11,7 +11,7 @@ import (
 
 const mcpRecoveryPageMaximum = 101
 
-func (s *MCPStorage) ListCredentialRecoveryJobs(ctx context.Context, credentialID, cursorCreatedAt, cursorID string, limit int) (result []model.Job, err error) {
+func (s *MCPStorage) ListCredentialRecoveryJobs(ctx context.Context, credentialID, cursorCreatedAt, cursorID string, limit int) ([]model.Job, error) {
 	if credentialID == "" || limit < 1 || limit > mcpRecoveryPageMaximum || (cursorCreatedAt == "") != (cursorID == "") {
 		return nil, errors.New("invalid mcp recovery job page")
 	}
@@ -33,22 +33,7 @@ WHERE credential_id = ? AND kind IN ('export','detection')`
 	if err != nil {
 		return nil, fmt.Errorf("list mcp recovery jobs: %w", err)
 	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close mcp recovery job rows: %w", closeErr))
-		}
-	}()
-	for rows.Next() {
-		job, scanErr := scanJob(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		result = append(result, job)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return scanJobRows(rows, "close mcp recovery job rows", nil)
 }
 
 func (s *MCPStorage) ListPendingProposalsForCredential(ctx context.Context, credentialID, now, cursorCreatedAt, cursorID string, limit int) ([]MCPProposalPageEntry, error) {

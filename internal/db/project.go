@@ -44,26 +44,12 @@ func (s *ProjectStore) List(ctx context.Context, cursor string, limit int) (proj
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 100 {
-		limit = 100
-	}
+	limit = min(limit, 100)
 	rows, err := s.db.QueryContext(ctx, `SELECT id, revision, document_json, updated_at FROM projects WHERE id > ? ORDER BY id LIMIT ?`, cursor, limit+1)
 	if err != nil {
 		return nil, nil, err
 	}
-	rowsClosed := false
-	closeRows := func() error {
-		if rowsClosed {
-			return nil
-		}
-		rowsClosed = true
-		return rows.Close()
-	}
-	defer func() {
-		if closeErr := closeRows(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close project list rows: %w", closeErr))
-		}
-	}()
+	defer closeRows(rows, "close project list rows", &err)
 	projects = []ProjectSummary{}
 	for rows.Next() {
 		var summary ProjectSummary
@@ -82,19 +68,12 @@ func (s *ProjectStore) List(ctx context.Context, cursor string, limit int) (proj
 			return nil, nil, err
 		}
 		if len(projects) == limit {
-			nextID := projects[len(projects)-1].ID
-			if closeErr := closeRows(); closeErr != nil {
-				return nil, nil, fmt.Errorf("close project list rows: %w", closeErr)
-			}
-			return projects, &nextID, nil
+			return projects, new(projects[limit-1].ID), nil
 		}
 		projects = append(projects, summary)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
-	}
-	if closeErr := closeRows(); closeErr != nil {
-		return nil, nil, fmt.Errorf("close project list rows: %w", closeErr)
 	}
 	return projects, nil, nil
 }
@@ -123,11 +102,7 @@ func (s *ProjectStore) Save(ctx context.Context, id string, expectedRevision int
 	if err != nil {
 		return ProjectRecord{}, err
 	}
-	defer func() {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			err = errors.Join(err, fmt.Errorf("rollback project save: %w", rollbackErr))
-		}
-	}()
+	defer rollbackTransaction(tx, "rollback project save", &err)
 	record, err = s.SaveTx(ctx, tx, id, expectedRevision, documentJSON)
 	if err != nil {
 		return ProjectRecord{}, err
@@ -195,11 +170,7 @@ func (s *ProjectStore) SaveCommand(ctx context.Context, id string, expectedRevis
 	if err != nil {
 		return ProjectRecord{}, false, err
 	}
-	defer func() {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			err = errors.Join(err, fmt.Errorf("rollback project command: %w", rollbackErr))
-		}
-	}()
+	defer rollbackTransaction(tx, "rollback project command", &err)
 	receipt, found, err := lookupCommandReceipt(ctx, tx, command)
 	if err != nil {
 		return ProjectRecord{}, false, err

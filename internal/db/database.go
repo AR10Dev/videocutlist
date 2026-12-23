@@ -21,6 +21,20 @@ func DatabaseURL(absolutePath string) url.URL {
 	return url.URL{Scheme: "file", Path: path}
 }
 
+type rowScanner interface{ Scan(...any) error }
+
+func rollbackTransaction(tx *sql.Tx, operation string, err *error) {
+	if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+		*err = errors.Join(*err, fmt.Errorf("%s: %w", operation, rollbackErr))
+	}
+}
+
+func closeRows(rows *sql.Rows, operation string, err *error) {
+	if closeErr := rows.Close(); closeErr != nil {
+		*err = errors.Join(*err, fmt.Errorf("%s: %w", operation, closeErr))
+	}
+}
+
 const busyTimeoutMS = "5000"
 
 func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {

@@ -28,11 +28,7 @@ func (s *MediaStore) Sync(ctx context.Context, alias string, records []index.Rec
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			err = errors.Join(err, fmt.Errorf("rollback media sync: %w", rollbackErr))
-		}
-	}()
+	defer rollbackTransaction(tx, "rollback media sync", &err)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `UPDATE media SET available = 0, updated_at = ? WHERE root_alias = ?`, now, alias); err != nil {
 		return err
@@ -93,11 +89,7 @@ func (s *MediaStore) RemoveRoots(ctx context.Context, aliases []string) (err err
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			err = errors.Join(err, fmt.Errorf("rollback media root removal: %w", rollbackErr))
-		}
-	}()
+	defer rollbackTransaction(tx, "rollback media root removal", &err)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, alias := range aliases {
 		if _, err := tx.ExecContext(ctx, `UPDATE media SET available = 0, updated_at = ? WHERE root_alias = ?`, now, alias); err != nil {
@@ -156,11 +148,7 @@ func (s *MediaStore) Browse(ctx context.Context, folderID, cursor string, limit 
 	if err != nil {
 		return nil, nil, "", err
 	}
-	defer func() {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			err = errors.Join(err, fmt.Errorf("rollback media browse: %w", rollbackErr))
-		}
-	}()
+	defer rollbackTransaction(tx, "rollback media browse", &err)
 
 	folderRows, err := tx.QueryContext(ctx, `
 SELECT id, label FROM media_folders
@@ -279,8 +267,6 @@ FROM media WHERE available = 1 AND id > ? ORDER BY id LIMIT ?`, cursor, limit+1)
 	}
 	return page, nil
 }
-
-type rowScanner interface{ Scan(...any) error }
 
 func scanMedia(row rowScanner) (index.Record, error) {
 	var record index.Record
