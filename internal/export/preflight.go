@@ -123,7 +123,28 @@ func Preflight(request Request, metadata probe.Metadata) PreflightResult {
 	return result
 }
 
-func (s Service) preflightDestination(ctx context.Context, request Request, source *os.File) error {
+var errInsufficientSpace = errors.New("insufficient destination space for estimated output and temporary files")
+
+func (p preparedDestination) checkCapacity(request Request, duration int64) error {
+	if request.outputMS <= 0 || duration <= 0 || request.SourceSizeBytes <= 0 {
+		return nil
+	}
+	available, err := availableBytes(p.path)
+	if err != nil {
+		return err
+	}
+	// Estimate from the input bitrate. Merging also writes a complete second copy.
+	estimate := float64(request.SourceSizeBytes) * float64(request.outputMS) / float64(duration)
+	if request.Mode == "merge" || request.CutStrategy == "hybrid_smart_cut" {
+		estimate *= 2
+	}
+	if float64(available) < estimate+1<<20 {
+		return errInsufficientSpace
+	}
+	return nil
+}
+
+func (s Service) preflightDestination(ctx context.Context, request Request, source *os.File, duration int64) error {
 	if !atomicNoReplacePublicationSupported() {
 		return errAtomicNoReplaceUnsupported
 	}
@@ -131,7 +152,7 @@ func (s Service) preflightDestination(ctx context.Context, request Request, sour
 	if err != nil {
 		return err
 	}
-	prepared, err := prepareDestination(destination, source, requestSourceName(source, request), SourceLocation{RootPath: request.SourceRoot, RelativePath: request.SourceRelative})
+	prepared, err := prepareDestination(destination, source, SourceLocation{RootPath: request.SourceRoot, RelativePath: request.SourceRelative}, true)
 	if err != nil {
 		return err
 	}
@@ -139,11 +160,31 @@ func (s Service) preflightDestination(ctx context.Context, request Request, sour
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	temporary, temporaryName, err := prepared.createTemp(".videocutlist-preflight-", ".tmp")
+	if err := prepared.checkCapacity(request, duration); err != nil {
+		return err
+	}
+	return prepared.probeWrite()
+}
+
+func CheckFolder(path string) error {
+	root, err := os.OpenRoot(path)
 	if err != nil {
 		return err
 	}
-	defer prepared.remove(temporaryName)
+	defer func() { _ = root.Close() }()
+	prepared := preparedDestination{root: root}
+	if err := prepared.writable(); err != nil {
+		return err
+	}
+	return prepared.probeWrite()
+}
+
+func (p preparedDestination) probeWrite() error {
+	temporary, temporaryName, err := p.createTemp(".videocutlist-preflight-", ".tmp")
+	if err != nil {
+		return err
+	}
+	defer p.remove(temporaryName)
 	if err := temporary.Sync(); err != nil {
 		_ = temporary.Close()
 		return err
@@ -182,9 +223,11 @@ func (s Service) Preflight(ctx context.Context, source *os.File, request Request
 			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "capability_unavailable", Message: fmt.Sprintf("Required FFmpeg support for %s %s output is unavailable.", policy.Name, request.CutStrategy)})
 		}
 	}
-	if err := s.preflightDestination(ctx, request, source); err != nil {
+	if err := s.preflightDestination(ctx, request, source, metadata.DurationMS); err != nil {
 		result.Allowed = false
-		if errors.Is(err, errAtomicNoReplaceUnsupported) {
+		if errors.Is(err, errInsufficientSpace) {
+			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "insufficient_disk_space", Message: "Not enough free space for the estimated output and temporary files."})
+		} else if errors.Is(err, errAtomicNoReplaceUnsupported) {
 			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "unsupported_publication_platform", Message: unsupportedPublicationMessage})
 		} else {
 			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "invalid_destination", Message: "The selected destination is unavailable or not writable."})

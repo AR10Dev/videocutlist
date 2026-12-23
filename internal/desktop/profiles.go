@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 type Profile struct {
@@ -31,10 +30,13 @@ func (p *Profile) identify() error {
 		p.Library, p.Exports = "", ""
 		key = p.Server
 	} else {
-		if !filepath.IsAbs(p.Library) || !filepath.IsAbs(p.Exports) {
-			return errors.New("choose your media and export folders")
+		if !filepath.IsAbs(p.Library) || p.Exports != "" && !filepath.IsAbs(p.Exports) {
+			return errors.New("choose a media folder and an optional export folder")
 		}
-		p.Library, p.Exports = filepath.Clean(p.Library), filepath.Clean(p.Exports)
+		p.Library = filepath.Clean(p.Library)
+		if p.Exports != "" {
+			p.Exports = filepath.Clean(p.Exports)
+		}
 		p.Saved = false
 		key = p.Library
 	}
@@ -64,12 +66,28 @@ func loadProfiles(dir string) ([]Profile, error) {
 	return records, nil
 }
 
+func legacyDestination(data string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(data, "legacy-destination.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	var folder string
+	if err != nil || json.Unmarshal(raw, &folder) != nil || !filepath.IsAbs(folder) {
+		return "", errors.New("cannot read previous export folder")
+	}
+	return folder, nil
+}
+
 func saveProfiles(dir string, profiles []Profile) error {
-	data, err := json.Marshal(profiles)
+	return saveMetadata(dir, "workspaces", profiles)
+}
+
+func saveMetadata(dir, name string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "workspaces-*.tmp")
+	tmp, err := os.CreateTemp(dir, name+"-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -78,22 +96,9 @@ func saveProfiles(dir string, profiles []Profile) error {
 	if err = errors.Join(err, tmp.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, "workspaces.json"))
+	return os.Rename(tmp.Name(), filepath.Join(dir, name+".json"))
 }
 
 func without(profiles []Profile, id string) []Profile {
 	return slices.DeleteFunc(slices.Clone(profiles), func(other Profile) bool { return other.ID == id })
-}
-
-func checkDirectories(p Profile) error {
-	for _, folder := range []string{p.Library, p.Exports} {
-		info, err := os.Stat(folder)
-		if err != nil || !info.IsDir() {
-			return errors.New("a workspace folder is unavailable. Reconnect the drive or choose a different folder")
-		}
-	}
-	if rel, err := filepath.Rel(p.Library, p.Exports); err == nil && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".." {
-		return errors.New("choose an export folder outside the media library")
-	}
-	return nil
 }

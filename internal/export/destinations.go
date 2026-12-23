@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	settingsmodel "videocutlist/internal/settings/model"
 )
 
 const (
@@ -25,12 +27,13 @@ type Destination struct {
 	Description   string        `json:"description,omitempty"`
 	Kind          string        `json:"kind"`
 	Root          string        `json:"root,omitempty"`
+	PinnedRoot    bool          `json:"-"`
 	Retention     time.Duration `json:"-"`
 	RetentionText string        `json:"retention,omitempty"`
 	MediaRoot     string        `json:"mediaRoot,omitempty"`
+	SameFolder    bool          `json:"sameFolder,omitempty"`
+	Subfolder     string        `json:"subfolder,omitempty"`
 }
-
-type PublicDestination struct{ ID, Label, Description, Kind, Retention string }
 
 type SourceLocation struct {
 	RootPath     string `json:"-"`
@@ -135,10 +138,6 @@ func (s Service) destinationForResult(result Result) (Destination, bool) {
 	return destination, destination.Root != "" && destination.Kind == result.DestinationKind && result.DestinationKind == KindDownload
 }
 
-func (d Destination) Public() PublicDestination {
-	return PublicDestination{d.ID, d.Label, d.Description, d.Kind, d.RetentionText}
-}
-
 var templatePattern = regexp.MustCompile(`\{([a-z]+)\}`)
 var templateVariables = map[string]bool{"source": true, "date": true, "time": true, "segment": true, "mode": true, "ext": true}
 
@@ -209,7 +208,17 @@ func destinationRootAt(d Destination, source string, location SourceLocation) (s
 		if err != nil {
 			return "", err
 		}
-		return filepath.Join(filepath.Dir(sourcePath), ".videocutlist-exports"), nil
+		if !settingsmodel.ValidPlacement(d.Kind, d.SameFolder, d.Subfolder) {
+			return "", errors.New("invalid source-relative destination")
+		}
+		if d.SameFolder {
+			return filepath.Dir(sourcePath), nil
+		}
+		folder := d.Subfolder
+		if folder == "" {
+			folder = ".videocutlist-exports"
+		}
+		return filepath.Join(filepath.Dir(sourcePath), folder), nil
 	default:
 		return "", errors.New("unsupported destination kind")
 	}
@@ -239,9 +248,9 @@ func (s Service) destinationForRequest(request Request) (Destination, error) {
 	return Destination{}, fmt.Errorf("unknown destination %q", request.DestinationID)
 }
 
-func prepareDestination(d Destination, source *os.File, sourceName string, location SourceLocation) (preparedDestination, error) {
-	fallback := sourceName
-	if source != nil && location.RootPath == "" && location.RelativePath == "" {
+func prepareDestination(d Destination, source *os.File, location SourceLocation, preflight bool) (preparedDestination, error) {
+	var fallback string
+	if source != nil {
 		fallback = source.Name()
 	}
 	path, err := destinationRootAt(d, fallback, location)
@@ -249,7 +258,7 @@ func prepareDestination(d Destination, source *os.File, sourceName string, locat
 		return preparedDestination{}, err
 	}
 	if d.Kind == KindSourceAdjacent {
-		prepared, err := prepareDestinationWithin(path, d.MediaRoot)
+		prepared, err := prepareDestinationWithin(path, d.MediaRoot, preflight)
 		if err != nil {
 			return preparedDestination{}, err
 		}
@@ -278,7 +287,7 @@ func prepareDestination(d Destination, source *os.File, sourceName string, locat
 		}
 		return prepared, nil
 	}
-	resolved, err := prepareDestinationRoot(path)
+	resolved, err := d.prepareRoot(path)
 	if err != nil {
 		return preparedDestination{}, err
 	}
@@ -375,7 +384,7 @@ func underRoot(path, root string) bool {
 	return relative == "." || safeRelativePath(relative)
 }
 
-func prepareDestinationWithin(path, allowedRoot string) (preparedDestination, error) {
+func prepareDestinationWithin(path, allowedRoot string, preflight bool) (preparedDestination, error) {
 	rootPath, err := canonicalDirectory(allowedRoot)
 	if err != nil {
 		return preparedDestination{}, errors.New("destination root is unavailable")
@@ -384,35 +393,33 @@ func prepareDestinationWithin(path, allowedRoot string) (preparedDestination, er
 	if err != nil {
 		return preparedDestination{}, err
 	}
+	defer func() { _ = root.Close() }()
 	relative, err := filepath.Rel(rootPath, path)
-	if err != nil || !safeRelativePath(relative) {
-		_ = root.Close()
+	if err != nil || relative != "." && !safeRelativePath(relative) {
 		return preparedDestination{}, errors.New("destination escapes configured root")
 	}
-	if _, statErr := root.Stat(relative); errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := root.Lstat(relative); errors.Is(statErr, os.ErrNotExist) {
 		parent := filepath.Dir(relative)
 		parentInfo, parentErr := root.Stat(parent)
 		if parentErr != nil || parentInfo.Mode().Perm()&0o222 == 0 {
-			_ = root.Close()
 			return preparedDestination{}, errors.New("destination is not writable")
 		}
+		if preflight {
+			// Probe the parent without leaving empty folders as the user changes destinations.
+			relative, path = parent, filepath.Dir(path)
+		} else if err := root.Mkdir(relative, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
+			return preparedDestination{}, err
+		}
 	}
-	if err := root.MkdirAll(relative, 0o750); err != nil {
-		_ = root.Close()
-		return preparedDestination{}, err
-	}
-	info, err := root.Stat(relative)
+	info, err := root.Lstat(relative)
 	if err != nil || !info.IsDir() {
-		_ = root.Close()
 		return preparedDestination{}, errors.New("destination is unavailable")
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Join(rootPath, relative))
-	if err != nil || !underRoot(resolved, rootPath) {
-		_ = root.Close()
+	if err != nil || !underRoot(resolved, rootPath) || resolved != filepath.Clean(path) {
 		return preparedDestination{}, errors.New("destination escapes configured root")
 	}
 	destinationRoot, err := root.OpenRoot(relative)
-	_ = root.Close()
 	if err != nil {
 		return preparedDestination{}, err
 	}
@@ -424,17 +431,16 @@ func prepareDestinationWithin(path, allowedRoot string) (preparedDestination, er
 	return preparedDestination{path: filepath.Clean(resolved), root: destinationRoot, directory: directory}, nil
 }
 
-func prepareDestinationRoot(path string) (string, error) {
+func (d Destination) prepareRoot(path string) (string, error) {
+	if d.PinnedRoot {
+		resolved, err := canonicalDirectory(path)
+		if err != nil || resolved != path {
+			return "", errors.New("chosen folder is missing or has moved")
+		}
+		return resolved, nil
+	}
 	if err := os.MkdirAll(path, 0o750); err != nil {
 		return "", err
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.IsDir() {
-		return "", errors.New("destination is unavailable")
-	}
-	return filepath.Clean(resolved), nil
+	return canonicalDirectory(path)
 }

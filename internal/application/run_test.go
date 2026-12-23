@@ -26,7 +26,7 @@ func TestPrivateSession(t *testing.T) {
 	}
 	for range 2 {
 		called := false
-		err = Run(t.Context(), cfg, func(api http.Handler) error {
+		err = Run(t.Context(), cfg, func(api DesktopAPI) error {
 			called = true
 			for _, tc := range []struct {
 				token string
@@ -49,7 +49,7 @@ func TestPrivateSession(t *testing.T) {
 		}
 	}
 	cfg.AuthMode = "none"
-	if err := Run(t.Context(), cfg, func(http.Handler) error { t.Fatal("unauthenticated session opened"); return nil }); err == nil {
+	if err := Run(t.Context(), cfg, func(DesktopAPI) error { t.Fatal("unauthenticated session opened"); return nil }); err == nil {
 		t.Fatal("accepted anonymous access")
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"videocutlist/internal/httpapi/transport"
 	librarymedia "videocutlist/internal/library/media"
+	settingsmodel "videocutlist/internal/settings/model"
 )
 
 var errMediaIntegerRange = errors.New("media value exceeds transport integer range")
@@ -103,7 +104,7 @@ func importJobToTransport(job librarymedia.ImportJob) transport.ImportJob {
 	return mapped
 }
 
-func destinationsToTransport(destinations []DestinationMetadata, capabilities DestinationCapabilities) transport.DestinationsResponse {
+func destinationsToTransport(destinations []settingsmodel.RuntimeDestination, capabilities DestinationCapabilities) transport.DestinationsResponse {
 	mapped := transport.DestinationsResponse{
 		Capabilities: transport.DestinationCapabilities{SaveBesideSource: capabilities.SaveBesideSource},
 	}

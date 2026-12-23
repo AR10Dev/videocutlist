@@ -81,6 +81,7 @@ type RootStatus struct {
 }
 
 type Scanner struct {
+	Exclude  func(string, fs.DirEntry) bool
 	roots    map[string]Root
 	prober   probe.Runner
 	limits   ScanLimits
@@ -128,6 +129,8 @@ func MediaID(rootAlias, relativePath string) string {
 	return "m_" + base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
+// Scan returns usable records alongside the first invalid-media error only
+// after a complete walk. Hard failures never return records for synchronization.
 func (s *Scanner) Scan(ctx context.Context, alias string) ([]Record, error) {
 	s.mu.Lock()
 	limits := s.limits
@@ -136,7 +139,17 @@ func (s *Scanner) Scan(ctx context.Context, alias string) ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	base, err := filepath.Abs(root.Path)
+	if err != nil {
+		return nil, err
+	}
+	base, err = filepath.EvalSymlinks(base)
+	if err != nil {
+		return nil, err
+	}
 	var records []Record
+	var firstInvalid error
+	var attempted int
 	err = fs.WalkDir(root.handle.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -148,20 +161,18 @@ func (s *Scanner) Scan(ctx context.Context, alias string) ([]Record, error) {
 			if strings.Count(filepath.ToSlash(path), "/") > limits.MaxDepth {
 				return fs.SkipDir
 			}
-			if filepath.Base(path) == ".videocutlist-exports" {
+			if filepath.Base(path) == ".videocutlist-exports" || s.Exclude != nil && s.Exclude(filepath.Join(base, path), entry) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if !isMediaPath(path) {
+		if !isMediaPath(path) || entry.Type() != 0 || s.Exclude != nil && s.Exclude(filepath.Join(base, path), entry) {
 			return nil
 		}
-		if len(records) >= limits.MaxFiles {
+		if attempted >= limits.MaxFiles {
 			return ErrScanLimit
 		}
-		if entry.Type() != 0 {
-			return nil
-		}
+		attempted++
 		file, info, err := openMedia(root, path)
 		if err != nil {
 			return err
@@ -172,11 +183,18 @@ func (s *Scanner) Scan(ctx context.Context, alias string) ([]Record, error) {
 		}
 		metadata, err := s.prober.ProbeFile(ctx, file)
 		closeErr := file.Close()
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+		if errors.Is(err, probe.ErrInvalidMedia) {
+			firstInvalid = cmp.Or(firstInvalid, err)
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 		records = append(records, Record{
 			Media:     Media{ID: MediaID(root.Alias, path), Name: filepath.Base(path), SizeBytes: info.Size(), MtimeNS: info.ModTime().UnixNano(), Metadata: metadata},
@@ -188,6 +206,9 @@ func (s *Scanner) Scan(ctx context.Context, alias string) ([]Record, error) {
 		return nil, fmt.Errorf("scan media root %q: %w", alias, err)
 	}
 	slices.SortFunc(records, func(a, b Record) int { return cmp.Compare(a.ID, b.ID) })
+	if firstInvalid != nil {
+		return records, fmt.Errorf("scan media root %q: %w", alias, firstInvalid)
+	}
 	return records, nil
 }
 
@@ -271,6 +292,16 @@ func (s *Scanner) Refresh(ctx context.Context, catalog Catalog) error {
 	for _, alias := range aliases {
 		s.setRootStatus(alias, RootStatus{State: "scanning"})
 		records, err := s.Scan(ctx, alias)
+		status := RootStatus{State: "ready_with_media"}
+		if len(records) == 0 {
+			status.State = "ready_empty"
+		} else if errors.Is(err, probe.ErrInvalidMedia) {
+			status.ErrorCode = "scan_partial"
+			err = nil
+		}
+		if err == nil {
+			err = catalog.Sync(ctx, alias, records)
+		}
 		if err != nil {
 			s.setRootStatus(alias, RootStatus{State: "failed", ErrorCode: rootErrorCode(err)})
 			if firstErr == nil {
@@ -281,21 +312,7 @@ func (s *Scanner) Refresh(ctx context.Context, catalog Catalog) error {
 			}
 			continue
 		}
-		if err := catalog.Sync(ctx, alias, records); err != nil {
-			s.setRootStatus(alias, RootStatus{State: "failed", ErrorCode: rootErrorCode(err)})
-			if firstErr == nil {
-				firstErr = err
-			}
-			if ctx.Err() != nil {
-				break
-			}
-			continue
-		}
-		state := "ready_with_media"
-		if len(records) == 0 {
-			state = "ready_empty"
-		}
-		s.setRootStatus(alias, RootStatus{State: state})
+		s.setRootStatus(alias, status)
 	}
 	return firstErr
 }

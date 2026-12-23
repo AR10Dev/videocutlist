@@ -34,10 +34,17 @@ type ArtifactStore struct {
 	values         map[string][]Artifact
 	active         map[string]int
 	manifests      map[string]string
+	outputs        map[string]manifestOutput
+	registered     map[string][]manifestOutput
 }
 
 func NewArtifactStore(installationID string) *ArtifactStore {
-	return &ArtifactStore{installationID: installationID, values: map[string][]Artifact{}, active: map[string]int{}, manifests: map[string]string{}}
+	return &ArtifactStore{
+		installationID: installationID,
+		values:         make(map[string][]Artifact), active: make(map[string]int),
+		manifests: make(map[string]string), registered: make(map[string][]manifestOutput),
+		outputs: make(map[string]manifestOutput),
+	}
 }
 
 const (
@@ -331,7 +338,14 @@ func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffp
 			if manifest.InstallationID == "" {
 				return nil
 			}
-			return cleanupManifest(path, manifest)
+			// A restored database can predate permanent files. Missing jobs do not authorize deletion.
+			if manifest.Kind == KindDownload {
+				return cleanupManifest(path, manifest)
+			}
+			if manifest.Kind == KindArchive || manifest.Kind == KindSourceAdjacent {
+				return s.adoptManifestOutputs(ctx, path, manifest, ffprobePath)
+			}
+			return nil
 		}
 		if isBatchManifest(manifest) {
 			return s.adoptManifestOutputs(ctx, path, manifest, ffprobePath)
@@ -353,7 +367,7 @@ func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffp
 			return nil
 		}
 		expires, err := time.Parse(time.RFC3339Nano, manifest.Expires)
-		if err != nil || expires.IsZero() && manifest.Kind != KindArchive {
+		if err != nil || expires.IsZero() && manifest.Kind == KindDownload {
 			if cleanupErr := cleanupManifest(path, manifest); cleanupErr != nil {
 				return fmt.Errorf("remove invalid export artifacts: %w", cleanupErr)
 			}
@@ -394,7 +408,7 @@ func (s *ArtifactStore) Reconcile(ctx context.Context, jobs *jobs.JobsStore, ffp
 			values[i] = Artifact{Path: output, Name: entry.Name, Kind: manifest.Kind, Expires: expires}
 		}
 		s.Put(manifest.JobID, values)
-		s.RegisterManifest(manifest.JobID, path)
+		s.RegisterManifest(manifest.JobID, path, manifest.OutputOwners...)
 		result := Result{
 			Container:       container,
 			RetainUntil:     expires,
@@ -479,7 +493,7 @@ func walkArtifactDirectories(ctx context.Context, destinations []Destination, re
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		directory, err := filepath.EvalSymlinks(configured)
+		directory, err := canonicalDirectory(configured)
 		if err != nil {
 			if err := handleUnavailable(err); err != nil {
 				return err
@@ -523,6 +537,10 @@ func manifestDirectories(destinations []Destination) []string {
 		root := d.Root
 		if d.Kind == KindSourceAdjacent {
 			root = d.MediaRoot
+		} else if d.PinnedRoot {
+			if _, err := d.prepareRoot(root); err != nil {
+				continue
+			}
 		}
 		if root == "" {
 			continue
@@ -552,11 +570,20 @@ func validateManifestMediaShape(path string) error {
 }
 
 func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, manifest artifactManifest, ffprobePath string) error {
-	expires, err := time.Parse(time.RFC3339Nano, manifest.Expires)
-	if err != nil || expires.IsZero() && manifest.Kind != KindArchive {
-		return cleanupManifest(path, manifest)
+	entries := manifestEntries(manifest)
+	if manifest.Kind == KindArchive || manifest.Kind == KindSourceAdjacent {
+		// Completed local clips belong to the user. Recover scan exclusions, not download cleanup.
+		dir := filepath.Dir(path)
+		owned := slices.DeleteFunc(entries, func(entry manifestOutput) bool {
+			return !validManifestName(entry.Name) || !manifestOutputOwned(filepath.Join(dir, entry.Name), entry)
+		})
+		if len(owned) > 0 {
+			s.RegisterManifest(manifest.JobID, path, owned...)
+		}
+		return nil
 	}
-	if !expires.IsZero() && manifest.Kind != KindArchive && !expires.After(time.Now().UTC()) {
+	expires, err := time.Parse(time.RFC3339Nano, manifest.Expires)
+	if err != nil || !expires.After(time.Now().UTC()) {
 		return cleanupManifest(path, manifest)
 	}
 	names := manifestNames(manifest)
@@ -564,7 +591,6 @@ func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, m
 	if err != nil {
 		return cleanupManifest(path, manifest)
 	}
-	entries := manifestEntries(manifest)
 	values := make([]Artifact, 0, len(entries))
 	for _, entry := range entries {
 		output := filepath.Join(filepath.Dir(path), entry.Name)
@@ -593,7 +619,7 @@ func (s *ArtifactStore) adoptManifestOutputs(ctx context.Context, path string, m
 		values = append(values, Artifact{Path: output, Name: entry.Name, Kind: manifest.Kind, Expires: expires})
 	}
 	s.Put(manifest.JobID, values)
-	s.RegisterManifest(manifest.JobID, path)
+	s.RegisterManifest(manifest.JobID, path, entries...)
 	return nil
 }
 
@@ -649,10 +675,71 @@ func VerifyArtifact(ctx context.Context, ffprobePath, path string, containers ..
 	}
 	return nil
 }
-func (s *ArtifactStore) RegisterManifest(job, path string) {
+
+// Exclude only known outputs, never the whole folder or a replacement with the same name.
+func (s *ArtifactStore) ExcludeFromLibrary(path string, entry fs.DirEntry) bool {
+	if entry.IsDir() {
+		if !strings.HasPrefix(entry.Name(), scratchPrefix) {
+			return false
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return false
+		}
+		marker, ok := s.scratchMarker(info, path)
+		if !ok {
+			return false
+		}
+		stat, err := os.Lstat(filepath.Join(path, marker))
+		return err == nil && stat.Mode().IsRegular()
+	}
+	s.mu.Lock()
+	owner, ok := s.outputs[path]
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	info, err := entry.Info()
+	return err == nil && owner.matches(info, path)
+}
+
+func (s *ArtifactStore) forgetManifest(job string) {
+	dir := filepath.Dir(s.manifests[job])
+	for _, owner := range s.registered[job] {
+		path := filepath.Join(dir, owner.Name)
+		if s.outputs[path] == owner {
+			delete(s.outputs, path)
+		}
+	}
+	delete(s.registered, job)
+	delete(s.manifests, job)
+}
+
+func (s *ArtifactStore) RegisterManifest(job, path string, owners ...manifestOutput) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.forgetManifest(job)
 	s.manifests[job] = path
+	s.registered[job] = owners
+	for _, owner := range owners {
+		s.outputs[filepath.Join(filepath.Dir(path), owner.Name)] = owner
+	}
+}
+
+// OutputFolder resolves only a registered output whose original file still exists.
+func (s *ArtifactStore) OutputFolder(job string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := filepath.Dir(s.manifests[job])
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	for _, entry := range s.registered[job] {
+		if validManifestName(entry.Name) && manifestOutputOwned(filepath.Join(dir, entry.Name), entry) {
+			return dir
+		}
+	}
+	return ""
 }
 
 func (s *ArtifactStore) ClearManifest(job string) {
@@ -661,7 +748,7 @@ func (s *ArtifactStore) ClearManifest(job string) {
 	if path := s.manifests[job]; path != "" {
 		_ = os.Remove(path)
 	}
-	delete(s.manifests, job)
+	s.forgetManifest(job)
 }
 
 func (s *ArtifactStore) Put(job string, values []Artifact) {
@@ -690,7 +777,7 @@ func (s *ArtifactStore) Remove(job string) error {
 		}
 	}
 	delete(s.values, job)
-	delete(s.manifests, job)
+	s.forgetManifest(job)
 	return nil
 }
 
@@ -777,7 +864,7 @@ func (s *ArtifactStore) Cleanup(now time.Time) {
 		}
 		kept := values[:0]
 		for _, v := range values {
-			if v.Kind == KindArchive || v.Expires.After(now) {
+			if v.Kind == KindArchive || v.Kind == KindSourceAdjacent || v.Expires.After(now) {
 				kept = append(kept, v)
 				continue
 			}
@@ -798,7 +885,7 @@ func (s *ArtifactStore) Cleanup(now time.Time) {
 				_ = removeArtifactPath(path)
 			}
 			delete(s.values, job)
-			delete(s.manifests, job)
+			s.forgetManifest(job)
 		} else {
 			s.values[job] = kept
 		}

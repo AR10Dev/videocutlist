@@ -105,6 +105,9 @@ func TestServerProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := bridge.AddExportLocation(s.ID, "Clips"); err == nil {
+		t.Error("server workspace registered a local folder")
+	}
 	if s.Token == token || !strings.HasPrefix(s.Address, "http://127.0.0.1:") {
 		t.Fatal("webview received upstream credentials or address")
 	}
@@ -164,6 +167,80 @@ func TestServerProfile(t *testing.T) {
 	}
 }
 
+func TestLocalLocations(t *testing.T) {
+	for _, command := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(command); err != nil {
+			t.Skip(err)
+		}
+	}
+	root, library := t.TempDir(), t.TempDir()
+	chosen := library
+	b := New(root, func(string) (string, error) { return chosen, nil }, nil)
+	media, err := b.ChooseDirectory(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Profile{Library: media}
+	s, err := b.Connect(p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Disconnect() })
+	if _, err := b.AddExportLocation("stale", "Clips"); err == nil {
+		t.Fatal("stale workspace")
+	}
+	if _, err := b.AddExportLocation(s.ID, library); err == nil {
+		t.Fatal("accepted webview path")
+	}
+	custom, err := b.AddExportLocation(s.ID, "")
+	if err != nil || custom.Folder != media {
+		t.Fatal(custom, err)
+	}
+	chosen = t.TempDir()
+	other, err := b.AddExportLocation(s.ID, "")
+	if err != nil || other.ID == custom.ID {
+		t.Fatal(other, err)
+	}
+	sub, err := b.AddExportLocation(s.ID, "Final clips")
+	if err != nil || sub.ID == custom.ID {
+		t.Fatal(sub, err)
+	}
+	check := func(s Session) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), "GET", s.Address+"/api/v2/destinations", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+s.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || strings.Contains(string(data), filepath.Base(filepath.Dir(media))) {
+			t.Fatal("destinations", string(data), err)
+		}
+		for _, id := range []string{"subfolder", "beside", "download", custom.ID, other.ID, sub.ID} {
+			if !strings.Contains(string(data), `"id":"`+id+`"`) {
+				t.Fatalf("missing %q in %s", id, data)
+			}
+		}
+	}
+	check(s)
+	if err := b.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := b.Connect(p, "")
+	if err != nil || again.ID != s.ID || len(again.Locations) != 3 {
+		t.Fatal("reopen", err)
+	}
+	check(again)
+	if repeated, err := b.AddExportLocation(again.ID, "Final clips"); err != nil || repeated != sub {
+		t.Fatal("unstable ID", err)
+	}
+}
+
 func TestLocalProfile(t *testing.T) {
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(name); err != nil {
@@ -171,7 +248,7 @@ func TestLocalProfile(t *testing.T) {
 		}
 	}
 	root := t.TempDir()
-	p := Profile{Library: t.TempDir(), Exports: t.TempDir()}
+	p := Profile{Library: t.TempDir(), Exports: t.TempDir(), Default: true}
 	b := New(root, func(title string) (string, error) {
 		if strings.Contains(title, "media") {
 			return p.Library, nil
@@ -190,8 +267,8 @@ func TestLocalProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Connect(Profile{Library: p.Library, Exports: p.Library}, ""); err == nil {
-		t.Error("accepted library as export folder")
+	if _, err := b.Connect(Profile{Library: p.Library, Exports: root}, ""); err == nil {
+		t.Fatal("accepted an export folder without native approval")
 	}
 	s, err := b.Connect(p, "")
 	if err != nil {
@@ -200,15 +277,61 @@ func TestLocalProfile(t *testing.T) {
 	if err := b.Disconnect(); err != nil {
 		t.Fatal(err)
 	}
+	args := os.Args
+	os.Args = []string{args[0], "--maintenance"}
+	profiles, err := b.Profiles()
+	os.Args = args
+	if err != nil || len(profiles) != 1 || profiles[0].Default {
+		t.Errorf("automatic startup enabled during maintenance: %v", err)
+	}
+	if profiles, err = b.Profiles(); err != nil || len(profiles) != 1 || !profiles[0].Default {
+		t.Fatal("maintenance changed the saved startup preference", err)
+	}
+	for _, restore := range []bool{false, true} {
+		if err := b.ExportOwnership(s.ID, restore); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.ExportOwnership("../", false); err == nil {
+		t.Fatal("unknown workspace accepted")
+	}
 	if _, err := os.Stat(filepath.Join(root, s.ID, "library.db")); err != nil {
 		t.Fatal(err)
 	}
 	b = New(root, nil, nil)
-	next, err := b.Connect(p, "")
-	if err != nil || next.ID != s.ID || next.Token == s.Token {
+	if err := os.Remove(p.Exports); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Exports, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ExportOwnership(s.ID, false); err == nil {
+		t.Error("regular file accepted as export folder")
+	}
+	if err := os.Remove(p.Exports); err != nil {
+		t.Fatal(err)
+	}
+	next, err := b.Connect(Profile{Library: p.Library}, "")
+	if err != nil || next.ID != s.ID || next.Token == s.Token || next.Exports != p.Exports {
 		t.Fatal("reopen", err)
 	}
 	if err := b.Disconnect(); err != nil {
 		t.Fatal(err)
+	}
+	if err := b.Forget(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	b = New(root, func(string) (string, error) { return p.Library, nil }, nil)
+	library, err := b.ChooseDirectory(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := b.Connect(Profile{Library: library}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Disconnect() }()
+	if reopened.Exports != p.Exports {
+		t.Fatalf("forgetting a recent library lost its saved destination: %q", reopened.Exports)
 	}
 }

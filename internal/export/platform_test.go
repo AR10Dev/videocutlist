@@ -5,6 +5,7 @@ package export
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 
 func TestPlatformExportStorage(t *testing.T) {
 	store := NewArtifactStore("test-install")
-	dest, err := prepareDestination(Destination{Kind: KindDownload, Root: t.TempDir()}, nil, "", SourceLocation{})
+	dest, err := prepareDestination(Destination{Kind: KindDownload, Root: t.TempDir()}, nil, SourceLocation{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +40,10 @@ func TestPlatformExportStorage(t *testing.T) {
 	if !ok {
 		t.Fatal("missing file identity")
 	}
+	scratchInfo, err := os.Stat(root.Name())
+	if err != nil || !store.ExcludeFromLibrary(root.Name(), fs.FileInfoToDirEntry(scratchInfo)) {
+		t.Fatal("scratch folder visible during export")
+	}
 	if err := dest.publishFrom(dir, name, name); err != nil {
 		t.Fatal(err)
 	}
@@ -55,10 +60,101 @@ func TestPlatformExportStorage(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != "original" {
 		t.Fatalf("overwritten: %s, %v", data, err)
 	}
+	store.RegisterManifest("saved", filepath.Join(dest.path, "manifest.json"), manifestOutput{Name: name, Device: device, Inode: inode})
+	if store.OutputFolder("saved") != dest.path || store.OutputFolder("unknown") != "" {
+		t.Fatal("unexpected output folder")
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("not ours"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if store.OutputFolder("saved") != "" {
+		t.Fatal("opened replaced output")
+	}
 	_ = dir.Close()
 	_ = root.Close()
 	if removed, err := store.removeRecoveredScratch(dest.root, scratch); !removed || err != nil {
 		t.Fatalf("scratch cleanup: %v %v", removed, err)
+	}
+}
+
+func TestSourceRelativeFolders(t *testing.T) {
+	library := t.TempDir()
+	source := filepath.Join(library, "movie.mp4")
+	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loc := SourceLocation{RootPath: library, RelativePath: "movie.mp4"}
+	for _, tc := range []struct {
+		name string
+		same bool
+		want string
+	}{
+		{"", false, ".videocutlist-exports"},
+		{"", true, ""},
+		{"Montage été", false, "Montage été"},
+	} {
+		d := Destination{Kind: KindSourceAdjacent, MediaRoot: library, Subfolder: tc.name, SameFolder: tc.same}
+		prepared, err := prepareDestination(d, nil, loc, false)
+		if err != nil {
+			t.Fatal(tc, err)
+		}
+		prepared.close()
+		want, err := filepath.EvalSymlinks(filepath.Join(library, tc.want))
+		if err != nil || want != prepared.path {
+			t.Fatalf("placement %+v: %s, want %s", tc, prepared.path, want)
+		}
+	}
+	for _, name := range []string{".", "..", "../outside", "a/b", "a\\b", "C:escape", "NUL.txt", "CON", "bad.", " ", ".hidden", strings.Repeat("x", 129)} {
+		if _, err := destinationRootAt(Destination{Kind: KindSourceAdjacent, MediaRoot: library, Subfolder: name}, "", loc); err == nil {
+			t.Errorf("accepted folder %q", name)
+		}
+	}
+	if _, err := destinationRootAt(Destination{Kind: KindSourceAdjacent, MediaRoot: library, SameFolder: true, Subfolder: "Clips"}, "", loc); err == nil {
+		t.Fatal("accepted conflicting placements")
+	}
+}
+
+func TestPreflightDoesNotCreateExportFolder(t *testing.T) {
+	library := t.TempDir()
+	source, err := os.Create(filepath.Join(library, "movie.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	service := Service{Destinations: []Destination{{ID: "clips", Kind: KindSourceAdjacent, MediaRoot: library, Subfolder: "Exports"}}}
+	request := Request{DestinationID: "clips"}
+	if err := service.preflightDestination(t.Context(), request, source, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(library); err != nil || len(entries) != 1 || entries[0].Name() != "movie.mp4" {
+		t.Fatalf("preflight changed the library: %v, %v", entries, err)
+	}
+	if err := os.WriteFile(filepath.Join(library, "Exports"), []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.preflightDestination(t.Context(), request, source, 1000); err == nil {
+		t.Fatal("accepted an occupied folder name")
+	}
+}
+
+func TestPickedFolderCannotBeRedirected(t *testing.T) {
+	library, outside := t.TempDir(), t.TempDir()
+	chosen := filepath.Join(library, "Clips")
+	d := Destination{Kind: KindArchive, Root: chosen, PinnedRoot: true}
+	if _, err := prepareDestination(d, nil, SourceLocation{}, false); err == nil {
+		t.Fatal("recreated a missing picked folder")
+	}
+	if err := os.Symlink(outside, chosen); err != nil {
+		t.Skip(err)
+	}
+	if _, err := prepareDestination(d, nil, SourceLocation{}, false); err == nil {
+		t.Fatal("followed a replaced folder")
+	}
+	if _, err := prepareDestinationWithin(chosen, library, false); err == nil {
+		t.Fatal("followed a source subfolder outside the library")
 	}
 }
 

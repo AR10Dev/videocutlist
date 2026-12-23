@@ -122,12 +122,13 @@ func destinationsMatch(raw jsontext.Value, previous []settingsmodel.RuntimeDesti
 		if err != nil || json.Unmarshal(encoded, &supplied) != nil {
 			return false
 		}
-		for name, value := range map[string]string{"root": destination.Root, "mediaRoot": destination.MediaRoot} {
+		for name, value := range map[string]any{"root": destination.Root, "pinnedRoot": destination.PinnedRoot, "mediaRoot": destination.MediaRoot, "sameFolder": destination.SameFolder, "subfolder": destination.Subfolder} {
 			if field, ok := got[i][name]; ok && !jsonEqual(field, value) {
 				return false
 			}
 		}
-		supplied.Root, supplied.MediaRoot = destination.Root, destination.MediaRoot
+		supplied.SameFolder, supplied.Subfolder = destination.SameFolder, destination.Subfolder
+		supplied.Root, supplied.PinnedRoot, supplied.MediaRoot = destination.Root, destination.PinnedRoot, destination.MediaRoot
 		if supplied != destination {
 			return false
 		}

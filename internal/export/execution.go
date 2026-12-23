@@ -97,6 +97,12 @@ func (e Executor) PreflightItems(ctx context.Context, items []model.ProjectItem,
 		if err != nil {
 			return PreflightResult{}, err
 		}
+		if item.SourceChanged(index.SourceFingerprint(media)) {
+			_ = file.Close()
+			result.Allowed = false
+			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "source_changed", Message: "A video has changed. Reload the project to review its link."})
+			continue
+		}
 		options := item.ExportOptions.WithExportDefaults()
 		if override != nil {
 			options = *override
@@ -108,13 +114,15 @@ func (e Executor) PreflightItems(ctx context.Context, items []model.ProjectItem,
 		request.SourceName = media.Name
 		request.SourceSizeBytes = media.SizeBytes
 		request.SourceMtimeNS = media.MtimeNS
-		request.segmentCount = len(ResolveRanges(item.Segments, request.Selection, media.Metadata.DurationMS))
-		if request.Mode == "separate" && request.segmentCount > MaxExportOutputs {
+		ranges, blocked := PlanRanges(item.Segments, request.Selection, request.Mode, media.Metadata.DurationMS)
+		if blocked != nil {
 			result.Allowed = false
-			result.Findings = append(result.Findings, Finding{Severity: "blocked", Code: "too_many_outputs", Message: fmt.Sprintf("Separate exports support at most %d outputs.", MaxExportOutputs)})
+			result.Findings = append(result.Findings, *blocked)
 			_ = file.Close()
 			continue
 		}
+		request.segmentCount = len(ranges)
+		request.outputMS = rangeDuration(ranges)
 		preflight, preflightErr := service.Preflight(ctx, file, request)
 		closeErr := file.Close()
 		if preflightErr != nil {
@@ -152,7 +160,7 @@ func requestForOptions(options model.ExportOptions) Request {
 func (e Executor) service() Service {
 	service := e.Service
 	if e.Settings != nil {
-		applyRuntimeSettings(&service, e.Settings.Snapshot())
+		service.Destinations = RuntimeDestinations(e.Settings.Snapshot().Destinations)
 	}
 	return service
 }
@@ -215,7 +223,7 @@ func (e Executor) RunSnapshot(ctx context.Context, id string, snapshot ExportSna
 	}
 	service := e.Service
 	if snapshot.RuntimeSettings != nil {
-		applyRuntimeSettings(&service, *snapshot.RuntimeSettings)
+		service.Destinations = RuntimeDestinations(snapshot.RuntimeSettings.Destinations)
 	}
 	item := snapshot.Item
 	item.ExportOptions = item.ExportOptions.WithExportDefaults()
@@ -240,12 +248,18 @@ func closeBatchSource(primary error, source io.Closer) error {
 	return primary
 }
 
-func applyRuntimeSettings(service *Service, settings settingsmodel.RuntimeSettings) {
-	service.Destinations = make([]Destination, len(settings.Destinations))
-	for i, destination := range settings.Destinations {
-		retention, _ := time.ParseDuration(destination.Retention)
-		service.Destinations[i] = Destination{ID: destination.ID, Label: destination.Label, Description: destination.Description, Kind: destination.Kind, Root: destination.Root, Retention: retention, RetentionText: destination.Retention, MediaRoot: destination.MediaRoot}
+// RuntimeDestinations converts validated settings for both live and queued exports.
+func RuntimeDestinations(settings []settingsmodel.RuntimeDestination) []Destination {
+	result := make([]Destination, len(settings))
+	for i, d := range settings {
+		retention, _ := time.ParseDuration(d.Retention)
+		result[i] = Destination{
+			ID: d.ID, Label: d.Label, Description: d.Description, Kind: d.Kind,
+			Root: d.Root, PinnedRoot: d.PinnedRoot, Retention: retention, RetentionText: d.Retention,
+			MediaRoot: d.MediaRoot, SameFolder: d.SameFolder, Subfolder: d.Subfolder,
+		}
 	}
+	return result
 }
 
 var _ ExportDownloadService = Executor{}

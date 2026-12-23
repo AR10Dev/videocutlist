@@ -62,6 +62,9 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 		}
 		args = append(outputArgs, fdinput.Path(uintptr(outputDescriptor)))
 	}
+	if source != nil && s.reportTime != nil {
+		args = append([]string{"-progress", "pipe:2"}, args...)
+	}
 	cmd := s.ffmpegCommand(ctx, args...)
 	if source != nil {
 		if err := fdinput.Attach(cmd, source); err != nil {
@@ -91,6 +94,9 @@ func (s Service) runWithOutput(ctx context.Context, source, output, directory *o
 	}
 	stderr := processio.NewLimitedBuffer(maxStderrBytes, errors.New("stderr exceeds limit"))
 	cmd.Stderr = stderr
+	if source != nil && s.reportTime != nil {
+		cmd.Stderr = &progressWriter{stderr: stderr, report: s.reportTime}
+	}
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())

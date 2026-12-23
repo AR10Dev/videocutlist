@@ -6,6 +6,23 @@ import (
 	"videocutlist/internal/projects/model"
 )
 
+func TestPlanRanges(t *testing.T) {
+	whole := []model.Segment{{EndMS: 1000}}
+	if _, blocked := PlanRanges(whole, "gaps", "merge", 1000); blocked == nil || blocked.Code != "empty_selection" {
+		t.Fatalf("no gaps: %+v", blocked)
+	}
+	segments := make([]model.Segment, MaxExportOutputs+1)
+	for i := range segments {
+		segments[i] = model.Segment{StartMS: int64(i), EndMS: int64(i + 1)}
+	}
+	if _, blocked := PlanRanges(segments, "segments", "separate", 2000); blocked == nil || blocked.Code != "too_many_outputs" {
+		t.Fatalf("too many separate files: %+v", blocked)
+	}
+	if _, blocked := PlanRanges(segments, "segments", "merge", 2000); blocked != nil {
+		t.Fatal(blocked)
+	}
+}
+
 func TestResolveRanges(t *testing.T) {
 	segments := []model.Segment{
 		{StartMS: 400, EndMS: 700},

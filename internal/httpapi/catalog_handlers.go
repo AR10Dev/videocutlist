@@ -8,13 +8,18 @@ import (
 
 func (s *Server) listDestinations(w http.ResponseWriter, _ *http.Request, id string) {
 	capabilities := DestinationCapabilities{}
-	for _, destination := range s.config.Destinations {
+	if s.config.RuntimeSettings == nil {
+		httpx.WriteJSON(w, http.StatusOK, destinationsToTransport(nil, capabilities))
+		return
+	}
+	destinations := s.config.RuntimeSettings.Snapshot().Destinations
+	for _, destination := range destinations {
 		if destination.Kind == "source_adjacent" {
 			capabilities.SaveBesideSource = true
 			break
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, destinationsToTransport(s.config.Destinations, capabilities))
+	httpx.WriteJSON(w, http.StatusOK, destinationsToTransport(destinations, capabilities))
 }
 
 func (s *Server) mediaStatus(w http.ResponseWriter, _ *http.Request, _ string) {

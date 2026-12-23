@@ -76,7 +76,7 @@ func suggestedName(name string) string {
 		return "export"
 	}
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".zip", ".mp4", ".mkv", ".webm", ".mov", ".csv", ".txt":
+	case ".zip", ".mp4", ".mkv", ".webm", ".mov", ".csv", ".txt", ".json":
 		return name
 	}
 	return "export"

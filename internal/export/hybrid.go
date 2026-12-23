@@ -174,6 +174,9 @@ func (s Service) hybridSegment(ctx context.Context, source *os.File, segment mod
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
+	if report := s.reportTime; report != nil {
+		s.reportTime = func(ms int64) { report(boundary - segment.StartMS + ms) }
+	}
 	suffixArgs := hybridArgs(sourceArgument(), boundary, segment.EndMS-boundary, streamIndexes, "copy", "aac", "suffix.mkv")
 	if err := s.runWithOutput(ctx, source, suffix, workDirectory, suffixArgs, policy); err != nil {
 		return err

@@ -3,9 +3,12 @@ package model
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type RuntimeDestination struct {
@@ -14,8 +17,11 @@ type RuntimeDestination struct {
 	Description string `json:"description,omitempty"`
 	Kind        string `json:"kind"`
 	Root        string `json:"root,omitempty"`
+	PinnedRoot  bool   `json:"pinnedRoot,omitempty"`
 	Retention   string `json:"retention,omitempty"`
 	MediaRoot   string `json:"mediaRoot,omitempty"`
+	SameFolder  bool   `json:"sameFolder,omitempty"`
+	Subfolder   string `json:"subfolder,omitempty"`
 }
 
 type RuntimeSettings struct {
@@ -48,18 +54,23 @@ const (
 var ErrRuntimeSettingsRevisionConflict = errors.New("runtime settings revision conflict")
 
 type RuntimeSettingsState struct {
-	mu       sync.RWMutex
-	settings RuntimeSettings
+	mu               sync.RWMutex
+	settings         RuntimeSettings
+	desktopLocations func() []RuntimeDestination
 }
 
-func NewRuntimeSettingsState(settings RuntimeSettings) *RuntimeSettingsState {
-	return &RuntimeSettingsState{settings: cloneRuntimeSettings(settings)}
+func NewRuntimeSettingsState(settings RuntimeSettings, desktopLocations func() []RuntimeDestination) *RuntimeSettingsState {
+	return &RuntimeSettingsState{settings: cloneRuntimeSettings(settings), desktopLocations: desktopLocations}
 }
 
 func (s *RuntimeSettingsState) Snapshot() RuntimeSettings {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return cloneRuntimeSettings(s.settings)
+	settings := cloneRuntimeSettings(s.settings)
+	s.mu.RUnlock()
+	if s.desktopLocations != nil {
+		settings.Destinations = append(settings.Destinations, s.desktopLocations()...)
+	}
+	return settings
 }
 
 func (s *RuntimeSettingsState) Replace(settings RuntimeSettings) {
@@ -69,13 +80,30 @@ func (s *RuntimeSettingsState) Replace(settings RuntimeSettings) {
 }
 
 func cloneRuntimeSettings(settings RuntimeSettings) RuntimeSettings {
-	roots := make(map[string]string, len(settings.MediaRoots))
-	for alias, path := range settings.MediaRoots {
-		roots[alias] = path
-	}
-	settings.MediaRoots = roots
+	settings.MediaRoots = maps.Clone(settings.MediaRoots)
 	settings.Destinations = append([]RuntimeDestination(nil), settings.Destinations...)
 	return settings
+}
+
+var reservedFolder = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)`)
+
+func ValidSubfolder(name string) bool {
+	if name == "" || len(name) > 128 || name != strings.TrimSpace(name) || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") || reservedFolder.MatchString(name) {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && !strings.ContainsRune(" ._-", r) {
+			return false
+		}
+	}
+	return true
+}
+
+func ValidPlacement(kind string, same bool, folder string) bool {
+	if same || folder != "" {
+		return kind == "source_adjacent" && (same && folder == "" || !same && ValidSubfolder(folder))
+	}
+	return true
 }
 
 func ValidDestinationID(value string) bool {
@@ -124,6 +152,9 @@ func ValidateRuntimeSettings(settings RuntimeSettings) error {
 		}
 		if destination.Kind != "download" && destination.Kind != "archive" && destination.Kind != "source_adjacent" {
 			return errors.New("destination has an invalid kind")
+		}
+		if !ValidPlacement(destination.Kind, destination.SameFolder, destination.Subfolder) {
+			return errors.New("invalid source-relative destination")
 		}
 		if destination.Kind == "source_adjacent" {
 			if strings.TrimSpace(destination.MediaRoot) == "" {

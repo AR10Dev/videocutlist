@@ -113,11 +113,17 @@ func (options ExportOptions) WithExportDefaults() ExportOptions {
 }
 
 type ProjectItem struct {
-	ID            string        `json:"id"`
-	MediaID       string        `json:"mediaId"`
-	Segments      []Segment     `json:"segments"`
-	EditorState   *UIState      `json:"editorState,omitzero"`
-	ExportOptions ExportOptions `json:"exportOptions,omitzero"`
+	ID                string        `json:"id"`
+	MediaID           string        `json:"mediaId"`
+	SourceFingerprint string        `json:"sourceFingerprint,omitempty"`
+	MediaName         string        `json:"mediaName,omitempty"`
+	Segments          []Segment     `json:"segments"`
+	EditorState       *UIState      `json:"editorState,omitzero"`
+	ExportOptions     ExportOptions `json:"exportOptions,omitzero"`
+}
+
+func (item ProjectItem) SourceChanged(fingerprint string) bool {
+	return item.SourceFingerprint != "" && item.SourceFingerprint != fingerprint
 }
 
 type Document struct {

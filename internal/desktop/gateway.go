@@ -20,15 +20,20 @@ import (
 )
 
 type Session struct {
-	ID      string `json:"id"`
-	Address string `json:"address"`
-	Token   string `json:"token"`
+	ID        string           `json:"id"`
+	Address   string           `json:"address"`
+	Token     string           `json:"token"`
+	Locations []ExportLocation `json:"locations"`
+	Exports   string           `json:"exports"`
 }
 
 type session struct {
 	Session
-	cancel context.CancelFunc
-	done   chan error
+	cancel       context.CancelFunc
+	done         chan error
+	locations    *exportLocations
+	sourceFolder func(string) string
+	outputFolder func(string) string
 }
 
 func (s *session) stop() error {
@@ -77,9 +82,21 @@ func start(p Profile, data, token string) (*session, error) {
 			s.done <- err
 			return
 		}
+		var err error
+		s.locations, err = loadLocations(data, p.Library)
+		if err != nil {
+			s.done <- err
+			return
+		}
+		s.Locations, s.Exports = s.locations.items, p.Exports
 		cfg, err := config.Desktop(data, p.Library, p.Exports, s.Token)
 		if err == nil {
-			err = application.Run(ctx, cfg, serve)
+			cfg.DesktopLocations = s.locations.destinations
+			err = application.Run(ctx, cfg, func(api application.DesktopAPI) error {
+				s.sourceFolder = api.SourceFolder
+				s.outputFolder = api.OutputFolder
+				return serve(api.Handler)
+			})
 		}
 		s.done <- err
 	}()

@@ -148,14 +148,6 @@ type ProjectImportService interface {
 type DetectionService interface {
 	Submit(context.Context, string, string, detection.Request) (detection.Job, error)
 }
-type DestinationMetadata struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
-	Kind        string `json:"kind"`
-	Retention   string `json:"retention,omitempty"`
-}
-
 type DestinationCapabilities struct {
 	SaveBesideSource bool `json:"saveBesideSource"`
 }
@@ -194,7 +186,6 @@ type Config struct {
 	MCPCredentials     *mcp.CredentialStore
 	ExportProposals    *mcp.ProposalService
 	SettingsAllowlist  []string
-	Destinations       []DestinationMetadata
 	Ready              func(context.Context) error
 	Logger             *log.Logger
 	Metrics            *Metrics

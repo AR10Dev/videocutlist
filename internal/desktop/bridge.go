@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,6 +11,9 @@ import (
 	"sync"
 
 	"github.com/zalando/go-keyring"
+	"videocutlist/internal/application"
+	exporter "videocutlist/internal/export"
+	"videocutlist/internal/settings"
 )
 
 const keyringService = "VideoCutList"
@@ -50,7 +54,60 @@ func (b *Bridge) ChooseDirectory(exports bool) (string, error) {
 func (b *Bridge) Profiles() ([]Profile, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return loadProfiles(b.root)
+	profiles, err := loadProfiles(b.root)
+	if slices.Contains(os.Args[1:], "--maintenance") {
+		for i := range profiles {
+			profiles[i].Default = false
+		}
+	}
+	return profiles, err
+}
+
+func availableDirectory(path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// ExportOwnership only operates on a closed, previously approved local workspace.
+func (b *Bridge) ExportOwnership(id string, restore bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active != nil {
+		return errors.New("close the workspace before backup or restore")
+	}
+	profiles, err := loadProfiles(b.root)
+	if err != nil {
+		return err
+	}
+	for _, p := range profiles {
+		if p.ID != id || p.Server != "" {
+			continue
+		}
+		if !availableDirectory(p.Library) {
+			return errors.New("reconnect the original media folder first")
+		}
+		data := filepath.Join(b.root, p.ID)
+		locations, err := loadLocations(data, p.Library)
+		if err != nil {
+			return err
+		}
+		cfg, err := config.Desktop(data, p.Library, p.Exports, rand.Text()+rand.Text())
+		if err != nil {
+			return err
+		}
+		cfg.Destinations = append(cfg.Destinations, exporter.RuntimeDestinations(locations.destinations())...)
+		for _, d := range cfg.Destinations {
+			if d.PinnedRoot && !availableDirectory(d.Root) {
+				return errors.New("reconnect all saved export folders first")
+			}
+		}
+		return application.ExportOwnership(context.Background(), cfg, restore)
+	}
+	return errors.New("select a saved local workspace")
 }
 
 func removeSecret(id string) error {
@@ -68,7 +125,15 @@ func (b *Bridge) Forget(id string) error {
 		return err
 	}
 	for _, p := range profiles {
-		if p.ID == id && p.Saved {
+		if p.ID != id {
+			continue
+		}
+		if p.Exports != "" {
+			if err := saveMetadata(filepath.Join(b.root, id), "legacy-destination", p.Exports); err != nil {
+				return err
+			}
+		}
+		if p.Saved {
 			if err := removeSecret(id); err != nil {
 				return err
 			}
@@ -80,10 +145,10 @@ func (b *Bridge) Forget(id string) error {
 func (b *Bridge) prepareLocal(p Profile, previous Profile, data string) error {
 	if (!b.directories[p.Library] && previous.Library != p.Library) ||
 		(!b.directories[p.Exports] && previous.Exports != p.Exports) {
-		return errors.New("choose both folders using the folder picker")
+		return errors.New("choose workspace folders using the folder picker")
 	}
-	if err := checkDirectories(p); err != nil {
-		return err
+	if !availableDirectory(p.Library) {
+		return errors.New("media folder unavailable. Reconnect the drive or choose another folder")
 	}
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(name); err != nil {
@@ -114,6 +179,15 @@ func (b *Bridge) Connect(p Profile, token string) (Session, error) {
 	data := filepath.Join(b.root, p.ID)
 	provided := token != ""
 	if p.Server == "" {
+		if i < 0 {
+			previous.Exports, err = legacyDestination(data)
+			if err != nil {
+				return Session{}, err
+			}
+		}
+		if previous.Exports != "" {
+			p.Exports = previous.Exports
+		}
 		if err := b.prepareLocal(p, previous, data); err != nil {
 			return Session{}, err
 		}

@@ -47,6 +47,7 @@ type Config struct {
 	CacheDir           string
 	ExportDir          string
 	Destinations       []exporter.Destination
+	DesktopLocations   func() []settingsmodel.RuntimeDestination
 	MediaRoots         map[string]string
 	AuthMode           string
 	BearerToken        string
@@ -116,6 +117,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	for _, destination := range c.Destinations {
 		if !settingsmodel.ValidDestinationID(destination.ID) || seenDestinations[destination.ID] || destination.Kind != exporter.KindDownload && destination.Kind != exporter.KindArchive && destination.Kind != exporter.KindSourceAdjacent {
 			return Config{}, fmt.Errorf("invalid destination configuration")
+		}
+		if !settingsmodel.ValidPlacement(destination.Kind, destination.SameFolder, destination.Subfolder) {
+			return Config{}, fmt.Errorf("invalid source-relative destination")
 		}
 		if destination.Kind == exporter.KindSourceAdjacent {
 			if strings.TrimSpace(destination.MediaRoot) == "" {

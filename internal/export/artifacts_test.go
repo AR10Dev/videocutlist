@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+func TestCleanupRetainsLibraryExports(t *testing.T) {
+	store := NewArtifactStore("test")
+	now := time.Now()
+	for _, kind := range []string{KindSourceAdjacent, KindArchive} {
+		store.Put(kind, []Artifact{{Kind: kind, Expires: now}})
+	}
+	store.Cleanup(now.Add(time.Hour))
+	if len(store.values) != 2 {
+		t.Fatal("durable destinations expired with downloads")
+	}
+}
+
 func TestArtifactStoreTracksOnlyOpenDownloads(t *testing.T) {
 	store := NewArtifactStore("test")
 	path := filepath.Join(t.TempDir(), "clip.mkv")

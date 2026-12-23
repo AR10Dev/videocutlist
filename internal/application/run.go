@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -41,10 +42,17 @@ import (
 	"videocutlist/internal/web/webassets"
 )
 
+// DesktopAPI keeps local folder previews out of the HTTP protocol.
+type DesktopAPI struct {
+	http.Handler
+	SourceFolder func(string) string
+	OutputFolder func(string) string
+}
+
 // Run serves the self-hosted application, or lends the authenticated editor
 // API to a desktop session until serve returns. No listener is opened here
 // for desktop sessions.
-func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error) (runErr error) {
+func Run(ctx context.Context, cfg config.Config, serve func(DesktopAPI) error) (runErr error) {
 	cleanupCtx, cancelCleanup := context.WithCancel(ctx)
 	defer cancelCleanup()
 	if serve != nil && cfg.AuthMode != "bearer" {
@@ -88,10 +96,10 @@ func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error)
 	if err != nil {
 		return err
 	}
-	if err := cfg.ApplyRuntimeSettings(effectiveSettings.Settings); err != nil {
+	runtimeState := settingsmodel.NewRuntimeSettingsState(effectiveSettings.Settings, cfg.DesktopLocations)
+	if err := cfg.ApplyRuntimeSettings(runtimeState.Snapshot()); err != nil {
 		return fmt.Errorf("load runtime settings: %w", err)
 	}
-	runtimeState := settingsmodel.NewRuntimeSettingsState(effectiveSettings.Settings)
 	projectStore, err := store.NewProjectStore(db)
 	if err != nil {
 		return fmt.Errorf("create project store: %w", err)
@@ -153,9 +161,10 @@ func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error)
 	if err != nil {
 		return err
 	}
-	assetService := &assets.Service{Scanner: scanner, Media: mediaStore, FFmpegPath: cfg.FFmpegPath, CacheDir: cfg.CacheDir, MaxBytes: timelineCacheBytes, Capacity: limiter}
+	assetService := &assets.Service{FFprobePath: cfg.FFprobePath, Scanner: scanner, Media: mediaStore, FFmpegPath: cfg.FFmpegPath, CacheDir: cfg.CacheDir, MaxBytes: timelineCacheBytes, Capacity: limiter}
 	projectService := projects.ProjectUseCase{Repository: projects.StoreRepository{Store: projectStore}, Media: mediaCatalog}
 	artifacts := exporter.NewArtifactStore(installationID)
+	scanner.Exclude = artifacts.ExcludeFromLibrary
 	if err := artifacts.Reconcile(ctx, unifiedJobs, cfg.FFprobePath, cfg.Destinations, logger); err != nil {
 		return err
 	}
@@ -176,7 +185,7 @@ func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error)
 	}()
 	exportExecutor := exporter.Executor{
 		Jobs: unifiedJobs, Scanner: scanner, Media: mediaStore,
-		Service:  exporter.Service{FFmpegPath: cfg.FFmpegPath, FFprobePath: cfg.FFprobePath, OutputDir: cfg.ExportDir, Destinations: cfg.Destinations, Artifacts: artifacts, Capacity: limiter},
+		Service:  exporter.Service{ReportProgress: jobStorage.ExportProgress, FFmpegPath: cfg.FFmpegPath, FFprobePath: cfg.FFprobePath, OutputDir: cfg.ExportDir, Destinations: cfg.Destinations, Artifacts: artifacts, Capacity: limiter},
 		Settings: runtimeState,
 	}
 	batchExports := projects.BatchExportUseCase{Projects: projects.StoreRepository{Store: projectStore}, Media: mediaCatalog, Jobs: unifiedJobs, Settings: runtimeState}
@@ -230,8 +239,7 @@ func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error)
 		Authenticator: authenticator, Media: mediaService, Preview: previewService, Assets: assetService,
 		Projects: projectService, ProjectImports: projectService, BatchExports: batchExports, Preflight: projects.ExportPreflightUseCase{Export: exportExecutor}, ExportCapabilities: exportExecutor, Jobs: jobService, Detection: detectionService, Download: exportExecutor, BatchDownload: batchDownloads, MediaImport: mediaImportService,
 		Settings: config.NewRuntimeService(runtimeSettingsStore, runtimeState, settingsApplier.Apply), RuntimeSettings: runtimeState, MCPCredentials: mcpCredentials, ExportProposals: proposalService,
-		Destinations: destinationMetadata(cfg.Destinations),
-		Ready:        db.PingContext, Logger: logger, Metrics: metrics, DatabaseStats: db.Stats,
+		Ready: db.PingContext, Logger: logger, Metrics: metrics, DatabaseStats: db.Stats,
 		BeforeMS: int64(cfg.PreviewBeforeMS), AfterMS: int64(cfg.PreviewAfterMS),
 		MaxPreviewMS: int64(cfg.PreviewMaxMS), GridMS: int64(cfg.PreviewGridMS), ListenerAddress: cfg.ListenAddress, AllowedOrigins: cfg.AllowedOrigins, RequireAutomationAuth: cfg.AuthMode != "none",
 	})
@@ -241,7 +249,19 @@ func Run(ctx context.Context, cfg config.Config, serve func(http.Handler) error)
 
 	if serve != nil {
 		defer apiServer.Shutdown()
-		return serve(apiServer)
+		return serve(DesktopAPI{Handler: apiServer, OutputFolder: func(id string) string {
+			job, err := jobService.Get(ctx, id)
+			if err != nil || job.State != "succeeded" || job.Result == nil || (job.Result.DestinationKind != exporter.KindArchive && job.Result.DestinationKind != exporter.KindSourceAdjacent) {
+				return ""
+			}
+			return artifacts.OutputFolder(id)
+		}, SourceFolder: func(id string) string {
+			item, err := mediaStore.Get(ctx, id)
+			if err != nil {
+				return ""
+			}
+			return filepath.Join(cfg.MediaRoots[item.RootAlias], filepath.Dir(item.RelativePath))
+		}})
 	}
 
 	previewGrantLookup, err := mcp.NewPreviewMediaGrantLookup(mediaCatalog, cacheStore, validator)
@@ -357,15 +377,6 @@ func shutdownHTTPServer(gracefulCtx context.Context, server *http.Server, mcpTra
 		mcpErr = fmt.Errorf("drain MCP application calls: %w", mcpErr)
 	}
 	return errors.Join(httpErr, closeErr, mcpErr)
-}
-
-func destinationMetadata(values []exporter.Destination) []httpapi.DestinationMetadata {
-	result := make([]httpapi.DestinationMetadata, 0, len(values))
-	for _, value := range values {
-		public := value.Public()
-		result = append(result, httpapi.DestinationMetadata{ID: public.ID, Label: public.Label, Description: public.Description, Kind: public.Kind, Retention: public.Retention})
-	}
-	return result
 }
 
 func logServerStarted(logger *log.Logger, address string) {

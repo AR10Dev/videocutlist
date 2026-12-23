@@ -1,4 +1,4 @@
-package main
+package application
 
 import (
 	"context"
@@ -15,18 +15,14 @@ import (
 	"videocutlist/internal/settings"
 )
 
-func runExportOwnershipCommand(ctx context.Context, command string) (runErr error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
+func ExportOwnership(ctx context.Context, cfg config.Config, restore bool) (runErr error) {
 	path, err := filepath.Abs(cfg.DatabasePath)
 	if err != nil {
 		return err
 	}
 	// Maintenance must use an existing installation, without creating or migrating its database.
 	dsn := store.DatabaseURL(path)
-	dsn.RawQuery = "mode=ro"
+	dsn.RawQuery = "mode=ro&_pragma=busy_timeout(5000)"
 	database, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return err
@@ -49,7 +45,7 @@ func runExportOwnershipCommand(ctx context.Context, command string) (runErr erro
 	}
 	artifacts := exporter.NewArtifactStore(installationID)
 	logger := log.New(os.Stdout, "", 0)
-	if command == "export-backup-proof" {
+	if !restore {
 		return artifacts.CaptureBackupProof(ctx, jobs, cfg.Destinations, logger)
 	}
 	return artifacts.RestoreOwnership(ctx, jobs, cfg.Destinations, logger)

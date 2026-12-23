@@ -40,6 +40,7 @@ type Request struct {
 	JobID            string `json:"-"`
 
 	segmentCount int
+	outputMS     int64
 
 	SourceRoot      string `json:"-"`
 	SourceRelative  string `json:"-"`
@@ -105,14 +106,16 @@ type Result struct {
 }
 
 type Service struct {
-	FFmpegPath   string
-	FFprobePath  string
-	OutputDir    string
-	Destinations []Destination
-	Artifacts    *ArtifactStore
-	Retention    time.Duration
-	Now          func() time.Time
-	Capacity     preview.ProcessLimiter
+	ReportProgress func(context.Context, string, int)
+	reportTime     func(int64)
+	FFmpegPath     string
+	FFprobePath    string
+	OutputDir      string
+	Destinations   []Destination
+	Artifacts      *ArtifactStore
+	Retention      time.Duration
+	Now            func() time.Time
+	Capacity       preview.ProcessLimiter
 }
 
 func (s Service) Run(ctx context.Context, source *os.File, document model.Document, request Request) (Result, error) {
@@ -165,12 +168,9 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	if len(document.Items) != 1 {
 		return Result{}, fmt.Errorf("%w: export requires one project item", ErrInvalidRequest)
 	}
-	segments := ResolveRanges(document.Items[0].Segments, request.Selection, metadata.DurationMS)
-	if len(segments) == 0 {
-		return Result{}, fmt.Errorf("%w: at least one segment is required", ErrInvalidRequest)
-	}
-	if request.Mode == "separate" && len(segments) > MaxExportOutputs {
-		return Result{}, fmt.Errorf("%w: separate export exceeds %d outputs", ErrInvalidRequest, MaxExportOutputs)
+	segments, blocked := PlanRanges(document.Items[0].Segments, request.Selection, request.Mode, metadata.DurationMS)
+	if blocked != nil {
+		return Result{}, fmt.Errorf("%w: %s", ErrInvalidRequest, blocked.Message)
 	}
 	for _, segment := range segments {
 		if segment.StartMS < 0 || segment.EndMS <= segment.StartMS {
@@ -178,6 +178,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 		}
 	}
 	request.segmentCount = len(segments)
+	request.outputMS = rangeDuration(segments)
 	if err := s.checkCapabilities(ctx, policy, request); err != nil {
 		if ctx.Err() != nil {
 			return Result{}, fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())
@@ -229,11 +230,14 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
-	prepared, err := prepareDestination(destination, source, sourceName, SourceLocation{RootPath: request.SourceRoot, RelativePath: request.SourceRelative})
+	prepared, err := prepareDestination(destination, source, SourceLocation{RootPath: request.SourceRoot, RelativePath: request.SourceRelative}, false)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	defer prepared.close()
+	if err := prepared.checkCapacity(request, metadata.DurationMS); err != nil {
+		return Result{}, err
+	}
 	outputDir := prepared.path
 	outputName, err := prepared.outputFileName(request, sourceName, 0, now(s))
 	if err != nil {
@@ -279,7 +283,23 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 
 	segmentFiles := make([]string, len(segments))
 	var segmentFailures []OutputFailure
+	var completed int64
+	last := 0
+	report := func(ms int64) {
+		if s.ReportProgress == nil || request.JobID == "" || request.outputMS <= 0 {
+			return
+		}
+		percent := min(99, int(100*float64(ms)/float64(request.outputMS)))
+		if percent > last {
+			s.ReportProgress(ctx, request.JobID, percent)
+			last = percent
+		}
+	}
 	for i, segment := range segments {
+		length := segment.EndMS - segment.StartMS
+		if s.ReportProgress != nil {
+			s.reportTime = func(ms int64) { report(completed + min(length, ms)) }
+		}
 		segmentFiles[i] = fmt.Sprintf("segment-%03d.%s", i, policy.Extension)
 		segmentOutput, openErr := workRoot.OpenFile(segmentFiles[i], os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if openErr == nil {
@@ -297,7 +317,10 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			_ = workRoot.Remove(segmentFiles[i])
 			segmentFiles[i] = ""
 		}
+		completed += length
+		report(completed)
 	}
+	s.reportTime = nil
 	appliedStrategies := segmentStrategies(request.CutStrategy, segments, keyframes)
 	if request.Mode == "separate" {
 		result := newResult(request.Container, destination, s, appliedStrategies)
@@ -384,7 +407,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 				if err != nil {
 					return err
 				}
-				s.Artifacts.RegisterManifest(request.JobID, path)
+				s.Artifacts.RegisterManifest(request.JobID, path, manifest.OutputOwners...)
 			}
 			return nil
 		}
@@ -469,11 +492,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 	if err := temporaryOutput.Sync(); err != nil {
 		return Result{}, err
 	}
-	expectedDuration := int64(0)
-	for _, segment := range segments {
-		expectedDuration += segment.EndMS - segment.StartMS
-	}
-	if err := verifyOutputFile(ctx, s.FFprobePath, temporaryOutput, metadata, request.StreamIndexes, expectedDuration, policy); err != nil {
+	if err := verifyOutputFile(ctx, s.FFprobePath, temporaryOutput, metadata, request.StreamIndexes, request.outputMS, policy); err != nil {
 		return Result{}, fmt.Errorf("validate export: %w", err)
 	}
 	temporaryInfo, err := temporaryOutput.Stat()
@@ -501,7 +520,7 @@ func (s Service) Run(ctx context.Context, source *os.File, document model.Docume
 			if err != nil {
 				return Result{}, err
 			}
-			s.Artifacts.RegisterManifest(request.JobID, manifestPath)
+			s.Artifacts.RegisterManifest(request.JobID, manifestPath, mergeOwner)
 		}
 		err = prepared.publishFrom(workDirectory, temporaryName, outputName)
 		if err == nil {
@@ -535,16 +554,6 @@ func seconds(milliseconds int64) string {
 	return strconv.FormatFloat(float64(milliseconds)/1000, 'f', 3, 64)
 }
 
-func requestSourceName(source *os.File, request Request) string {
-	if request.SourceName != "" {
-		return request.SourceName
-	}
-	if source == nil {
-		return ""
-	}
-	return source.Name()
-}
-
 func now(s Service) time.Time {
 	if s.Now != nil {
 		return s.Now().UTC()
@@ -559,7 +568,7 @@ func retention(s Service) time.Duration {
 	return 24 * time.Hour
 }
 func destinationRetention(d Destination, s Service) time.Duration {
-	if d.Kind == KindArchive {
+	if d.Kind == KindArchive || d.Kind == KindSourceAdjacent {
 		return 100 * 365 * 24 * time.Hour
 	}
 	if d.Retention > 0 {
