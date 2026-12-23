@@ -18,10 +18,14 @@ import (
 
 const maxOutputBytes = 1 << 20
 
-var ErrOutputTooLarge = errors.New("ffprobe output exceeds limit")
+var (
+	ErrOutputTooLarge = errors.New("ffprobe output exceeds limit")
+	ErrInvalidMedia   = errors.New("invalid media")
+)
 
 type Metadata struct {
 	DurationMS   int64    `json:"durationMs"`
+	StartSeconds float64  `json:"-"`
 	Container    string   `json:"container"`
 	Video        *Video   `json:"video,omitzero"`
 	Audio        *Audio   `json:"audio,omitzero"`
@@ -68,14 +72,33 @@ func (c Client) Probe(ctx context.Context, filename string) (Metadata, error) {
 }
 
 func (c Client) FrameTimes(ctx context.Context, source *os.File) ([]int64, error) {
-	return c.frameTimestamps(ctx, source, false)
+	return c.frameTimestamps(ctx, source, false, "", 0)
 }
 
 func (c Client) Keyframes(ctx context.Context, source *os.File) ([]int64, error) {
-	return c.frameTimestamps(ctx, source, true)
+	return c.frameTimestamps(ctx, source, true, "", 0)
 }
 
-func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes bool) ([]int64, error) {
+// FrameWindow returns actual presentation times rather than extrapolating an average frame rate.
+func (c Client) FrameWindow(ctx context.Context, source *os.File, position int64, keyframes bool) ([]int64, error) {
+	meta, err := c.ProbeFile(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	radius := 5.0
+	if keyframes {
+		radius = 120
+	}
+	center := float64(position) / 1000
+	start := ""
+	if center > radius {
+		start = strconv.FormatFloat(meta.StartSeconds+center-radius, 'f', 6, 64)
+	}
+	interval := start + "%" + strconv.FormatFloat(meta.StartSeconds+center+radius, 'f', 6, 64)
+	return c.frameTimestamps(ctx, source, keyframes, interval, meta.StartSeconds)
+}
+
+func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes bool, interval string, origin float64) ([]int64, error) {
 	if source == nil {
 		return nil, errors.New("ffprobe source is required")
 	}
@@ -84,6 +107,11 @@ func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes 
 		path = "ffprobe"
 	}
 	args := []string{"-v", "error", "-select_streams", "v:0"}
+	limit := 1 << 23
+	if interval != "" {
+		args = append(args, "-read_intervals", interval)
+		limit = 16384
+	}
 	if keyframes {
 		args = append(args, "-skip_frame", "nokey")
 	}
@@ -102,7 +130,6 @@ func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes 
 		return nil, fmt.Errorf("ffprobe frames: %w", err)
 	}
 	const maxFrameLineBytes = 64 << 10
-	const maxFrameTimestamps = 1 << 23
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 128), maxFrameLineBytes)
 	result := make([]int64, 0)
@@ -115,15 +142,15 @@ func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes 
 
 		timestamp, _, _ := strings.Cut(scanner.Text(), ",")
 		value, err := strconv.ParseFloat(timestamp, 64)
-		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > float64(math.MaxInt64)/1000 {
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < origin || value-origin > float64(math.MaxInt64)/1000 {
 			parseErr = errors.New("invalid video frame timestamp")
 			break
 		}
-		if len(result) == maxFrameTimestamps {
+		if len(result) == limit {
 			parseErr = ErrOutputTooLarge
 			break
 		}
-		result = append(result, int64(math.Round(value*1000)))
+		result = append(result, max(0, int64(math.Round((value-origin)*1000))))
 	}
 	if parseErr == nil {
 		parseErr = scanner.Err()
@@ -140,6 +167,10 @@ func (c Client) frameTimestamps(ctx context.Context, source *os.File, keyframes 
 	}
 	if waitErr != nil {
 		return nil, fmt.Errorf("ffprobe frames: %w", waitErr)
+	}
+	if interval != "" {
+		slices.Sort(result)
+		return slices.Compact(result), nil
 	}
 	if keyframes && len(result) == 0 {
 		return nil, errors.New("no video keyframes")
@@ -163,8 +194,8 @@ func (c Client) run(ctx context.Context, input string, source *os.File) (Metadat
 		path = "ffprobe"
 	}
 	cmd := processio.CommandContext(ctx, path,
-		"-v", "error",
-		"-show_entries", "format=duration,format_name:stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,channels:stream_tags=language:stream_disposition",
+		"-v", "error", "-show_error",
+		"-show_entries", "format=duration,format_name,start_time:stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,channels:stream_tags=language:stream_disposition",
 		"-of", "json",
 		input,
 	)
@@ -180,6 +211,13 @@ func (c Client) run(ctx context.Context, input string, source *os.File) (Metadat
 		if errors.Is(stdout.Err(), ErrOutputTooLarge) || errors.Is(stderr.Err(), ErrOutputTooLarge) {
 			return Metadata{}, ErrOutputTooLarge
 		}
+		// Only an input rejection reported by ffprobe is safe to skip, not a failed command.
+		var report struct {
+			Error *struct{} `json:"error"`
+		}
+		if json.Unmarshal(stdout.Bytes(), &report) == nil && report.Error != nil {
+			return Metadata{}, fmt.Errorf("ffprobe: %w: %w", ErrInvalidMedia, err)
+		}
 		return Metadata{}, fmt.Errorf("ffprobe: %w", err)
 	}
 	if stdout.Err() != nil || stderr.Err() != nil {
@@ -194,8 +232,9 @@ func (c Client) run(ctx context.Context, input string, source *os.File) (Metadat
 
 type response struct {
 	Format struct {
-		Duration string `json:"duration"`
-		Name     string `json:"format_name"`
+		Duration  string `json:"duration"`
+		StartTime string `json:"start_time"`
+		Name      string `json:"format_name"`
 	} `json:"format"`
 	Streams []struct {
 		Index        int    `json:"index"`
@@ -220,11 +259,14 @@ func normalize(data []byte) (Metadata, error) {
 	}
 	duration, err := strconv.ParseFloat(parsed.Format.Duration, 64)
 	if err != nil || duration < 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
-		return Metadata{}, fmt.Errorf("invalid duration %q", parsed.Format.Duration)
+		return Metadata{}, fmt.Errorf("%w: invalid duration %q", ErrInvalidMedia, parsed.Format.Duration)
 	}
 	result := Metadata{DurationMS: int64(math.Round(duration * 1000)), Container: parsed.Format.Name}
+	if start, err := strconv.ParseFloat(parsed.Format.StartTime, 64); err == nil && !math.IsNaN(start) && !math.IsInf(start, 0) {
+		result.StartSeconds = start
+	}
 	if result.DurationMS < 1 {
-		return Metadata{}, fmt.Errorf("invalid duration %q", parsed.Format.Duration)
+		return Metadata{}, fmt.Errorf("%w: invalid duration %q", ErrInvalidMedia, parsed.Format.Duration)
 	}
 	for _, stream := range parsed.Streams {
 		disposition := make([]string, 0)
@@ -249,7 +291,7 @@ func normalize(data []byte) (Metadata, error) {
 		}
 	}
 	if result.Video == nil {
-		return Metadata{}, errors.New("no video stream")
+		return Metadata{}, fmt.Errorf("%w: no video stream", ErrInvalidMedia)
 	}
 	result.Container = strings.TrimSpace(result.Container)
 	return result, nil

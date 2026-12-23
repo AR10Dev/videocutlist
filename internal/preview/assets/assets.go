@@ -16,6 +16,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
+
+	"videocutlist/internal/library/media/probe"
 
 	"videocutlist/internal/db"
 	"videocutlist/internal/fdinput"
@@ -31,13 +34,14 @@ const (
 )
 
 type Service struct {
-	Scanner    *index.Scanner
-	Media      *store.MediaStore
-	FFmpegPath string
-	CacheDir   string
-	MaxBytes   int64
-	Capacity   preview.ProcessLimiter
-	mu         sync.Mutex
+	Scanner     *index.Scanner
+	Media       *store.MediaStore
+	FFmpegPath  string
+	FFprobePath string
+	CacheDir    string
+	MaxBytes    int64
+	Capacity    preview.ProcessLimiter
+	mu          sync.Mutex
 }
 
 func (s *Service) ValidateSource(ctx context.Context, mediaID string) error {
@@ -52,6 +56,27 @@ func (s *Service) ValidateSource(ctx context.Context, mediaID string) error {
 		return fmt.Errorf("close asset source: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) Frames(ctx context.Context, mediaID, fingerprint string, position int64, keyframes bool) (times []int64, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	source, item, _, err := s.Scanner.OpenResolved(ctx, s.Media, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, source.Close()) }()
+	if index.SourceFingerprint(item) != fingerprint {
+		return nil, index.ErrSourceChanged
+	}
+	if s.Capacity != nil {
+		release, err := preview.AcquireProcess(ctx, s.Capacity)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+	return (probe.Client{Path: s.FFprobePath}).FrameWindow(ctx, source, min(item.Metadata.DurationMS, position), keyframes)
 }
 
 var renameAsset = os.Rename

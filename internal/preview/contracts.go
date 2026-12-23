@@ -44,6 +44,7 @@ type PreviewService interface {
 }
 
 type AssetService interface {
+	Frames(context.Context, string, string, int64, bool) ([]int64, error)
 	ValidateSource(context.Context, string) error
 	Thumbnails(context.Context, AssetSpec) (AssetResult, error)
 	Waveform(context.Context, AssetSpec) (AssetResult, error)
