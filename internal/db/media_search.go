@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,10 +40,6 @@ func (s *MediaStore) Search(ctx context.Context, query, extension, sort, cursor 
 	if sort == "" {
 		sort = "name"
 	}
-	if limit <= 0 {
-		limit = 100
-	}
-	limit = min(limit, 500)
 
 	var column string
 	var key func(index.Record) string
@@ -67,7 +62,7 @@ func (s *MediaStore) Search(ctx context.Context, query, extension, sort, cursor 
 		return nil, "", ErrInvalidMediaSearch
 	}
 
-	statement := `SELECT id, root_alias, relative_path, size_bytes, mtime_ns, metadata_json FROM media WHERE available = 1`
+	var statement string
 	var args []any
 	if query != "" {
 		statement += ` AND instr(vcl_media_name(relative_path), ?) > 0`
@@ -93,31 +88,13 @@ func (s *MediaStore) Search(ctx context.Context, query, extension, sort, cursor 
 		statement += ` AND (` + column + `, id) ` + comparison + ` (?, ?)`
 		args = append(args, after, id)
 	}
-	statement += ` ORDER BY ` + column + ` ` + direction + `, id ` + direction + ` LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, statement, append(args, limit+1)...)
-	if err != nil {
-		return nil, "", err
+	statement += ` ORDER BY ` + column + ` ` + direction + `, id ` + direction
+	items, next, err = mediaPage(ctx, s.db, limit, "search", statement, args...)
+	if err != nil || next == "" {
+		return items, next, err
 	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close media search rows: %w", closeErr))
-		}
-	}()
-	for rows.Next() {
-		if len(items) == limit {
-			last := items[limit-1]
-			return items, encodeMediaSearchCursor(scope, key(last), last.ID), nil
-		}
-		record, err := scanMedia(rows)
-		if err != nil {
-			return nil, "", err
-		}
-		items = append(items, record)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", err
-	}
-	return items, "", nil
+	last := items[len(items)-1]
+	return items, encodeMediaSearchCursor(scope, key(last), last.ID), nil
 }
 
 func encodeMediaSearchCursor(scope, value, id string) string {

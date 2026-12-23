@@ -127,7 +127,7 @@ func (s *JobStorage) ListJobsByProposal(ctx context.Context, proposalID string) 
 	return listJobsByProposal(ctx, s.db, proposalID)
 }
 
-func listJobsByProposal(ctx context.Context, queryer jobQueryer, proposalID string) ([]model.Job, error) {
+func listJobsByProposal(ctx context.Context, queryer rowsQueryer, proposalID string) ([]model.Job, error) {
 	rows, err := queryer.QueryContext(ctx, `SELECT `+jobRecordColumns+` FROM jobs WHERE proposal_id=? ORDER BY created_at,id`, proposalID)
 	if err != nil {
 		return nil, err
@@ -369,11 +369,6 @@ func (s *JobStorage) ActiveBatchMembers(ctx context.Context, batchID string) (id
 
 type jobExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}
-
-type jobQueryer interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 type jobQueryRower interface {

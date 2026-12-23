@@ -21,6 +21,10 @@ func DatabaseURL(absolutePath string) url.URL {
 	return url.URL{Scheme: "file", Path: path}
 }
 
+type rowsQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 type rowScanner interface{ Scan(...any) error }
 
 func rollbackTransaction(tx *sql.Tx, operation string, err *error) {

@@ -61,6 +61,18 @@ func TestCatalogSearch(t *testing.T) {
 	if err := media.Sync(ctx, "lib", records); err != nil {
 		t.Fatal(err)
 	}
+	first, after, err := media.List(ctx, "", 1)
+	if err != nil || len(first) != 1 || after != "a" || first[0].RootAlias != "lib" || first[0].Name != "Été.mp4" {
+		t.Fatalf("first page=%v cursor=%s err=%v", first, after, err)
+	}
+	rest, end, err := media.List(ctx, after, 2)
+	if err != nil || len(rest) != 2 || rest[0].ID != "b" || end != "" {
+		t.Fatalf("last page=%v cursor=%s err=%v", rest, end, err)
+	}
+	folders, files, next, err := media.Browse(ctx, "", "", 1)
+	if err != nil || len(folders) != 1 || len(files) != 1 || files[0].ID != "b" || next != "b" {
+		t.Fatalf("folders=%v files=%v cursor=%s err=%v", folders, files, next, err)
+	}
 	for _, sort := range []string{"name", "size", "newest", "duration"} {
 		page, cursor, err := media.Search(ctx, "ÉTÉ", "MP4", sort, "", 1)
 		if err != nil || len(page) != 1 || cursor == "" {

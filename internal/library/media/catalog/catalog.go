@@ -16,26 +16,14 @@ type MediaCatalog struct {
 }
 
 func (m MediaCatalog) List(ctx context.Context, cursor string, limit int) (librarymedia.MediaPage, error) {
-	page, err := m.Store.List(ctx, cursor, limit)
-	if err != nil {
-		return librarymedia.MediaPage{}, err
-	}
-	result := librarymedia.MediaPage{Items: make([]librarymedia.Media, 0, len(page.Items))}
-	for _, item := range page.Items {
-		record, err := m.Store.Get(ctx, item.ID)
-		if err != nil {
-			return librarymedia.MediaPage{}, err
-		}
-		result.Items = append(result.Items, media(record.Media, record.RootAlias))
-	}
-	if page.NextCursor != "" {
-		result.NextCursor = &page.NextCursor
-	}
-	return result, nil
+	return mediaPage(m.Store.List(ctx, cursor, limit))
 }
 
 func (m MediaCatalog) Search(ctx context.Context, query, extension, sort, cursor string, limit int) (librarymedia.MediaPage, error) {
-	records, next, err := m.Store.Search(ctx, query, extension, sort, cursor, limit)
+	return mediaPage(m.Store.Search(ctx, query, extension, sort, cursor, limit))
+}
+
+func mediaPage(records []index.Record, next string, err error) (librarymedia.MediaPage, error) {
 	if err != nil {
 		return librarymedia.MediaPage{}, err
 	}
@@ -59,7 +47,7 @@ func (m MediaCatalog) Browse(ctx context.Context, folderID, cursor string, limit
 		page.Folders = append(page.Folders, librarymedia.FolderNode{ID: folder.ID, Label: folder.Label})
 	}
 	for _, item := range items {
-		page.Items = append(page.Items, media(item, ""))
+		page.Items = append(page.Items, media(item.Media, ""))
 	}
 	if next != "" {
 		page.NextCursor = &next

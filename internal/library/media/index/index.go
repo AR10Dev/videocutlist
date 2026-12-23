@@ -64,15 +64,9 @@ type Record struct {
 	RelativePath string
 }
 
-type Page struct {
-	Items      []Media `json:"items"`
-	NextCursor string  `json:"nextCursor,omitempty"`
-}
-
 type Catalog interface {
 	Sync(context.Context, string, []Record) error
 	Get(context.Context, string) (Record, error)
-	List(context.Context, string, int) (Page, error)
 }
 
 type RootStatus struct {

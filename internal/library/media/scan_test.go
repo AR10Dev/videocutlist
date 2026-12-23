@@ -61,7 +61,7 @@ func TestScanExecutorReportsPartialRootAndClearsWarningAfterRepair(t *testing.T)
 		t.Fatalf("status=%+v import=%+v", got, job)
 	}
 	page, err := service.List(ctx, "", 10)
-	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "good.mkv" {
+	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "good.mkv" || page.Items[0].RootID != "fixture" {
 		t.Fatalf("listed media=%+v err=%v", page, err)
 	}
 	if err := os.Remove(broken); err != nil {
