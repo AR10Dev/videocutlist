@@ -80,7 +80,7 @@ func (s *JobsStore) Batch(ctx context.Context, batchID string) (model.JobState, 
 	} else if counts.Running > 0 {
 		state = model.JobRunning
 	}
-	return state, float64(counts.Terminal) / float64(counts.Total), nil
+	return state, (float64(counts.Terminal) + float64(counts.RunningPercent)/100) / float64(counts.Total), nil
 }
 
 func (s *JobsStore) Recover(ctx context.Context) (int64, error) {

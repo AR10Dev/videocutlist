@@ -21,6 +21,8 @@ func DatabaseURL(absolutePath string) url.URL {
 	return url.URL{Scheme: "file", Path: path}
 }
 
+const busyTimeoutMS = "5000"
+
 func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" {
 		return nil, errors.New("database path is required")
@@ -33,7 +35,7 @@ func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("resolve database path: %w", err)
 	}
 	dsn := DatabaseURL(absolutePath)
-	dsn.RawQuery = "_foreign_keys=on&_busy_timeout=5000"
+	dsn.RawQuery = "_foreign_keys=on&_busy_timeout=" + busyTimeoutMS
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)

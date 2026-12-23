@@ -40,6 +40,28 @@ func (s *JobStorage) GetJob(ctx context.Context, id string) (model.Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobRecordColumns+` FROM jobs WHERE id=?`, id))
 }
 
+// Running exports use the result slot for integer percent until the terminal transition replaces it.
+func (s *JobStorage) ExportProgress(ctx context.Context, id string, percent int) {
+	if percent < 1 || percent > 99 {
+		return
+	}
+	// FFmpeg drains stderr through this callback. Never wait out SQLite's writer timeout.
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), "PRAGMA busy_timeout="+busyTimeoutMS)
+	}()
+	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
+		return
+	}
+	_, _ = conn.ExecContext(ctx, `UPDATE jobs SET result_json=?,updated_at=?,revision=revision+1 WHERE id=? AND kind='export' AND state='running' AND COALESCE(CAST(result_json AS INTEGER),0)<?`, percent, time.Now().UTC().Format(time.RFC3339Nano), id, percent)
+}
+
 func (s *JobStorage) TransitionJob(ctx context.Context, id string, from, to model.JobState, resultJSON, errorCode sql.NullString) (model.Job, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET state=?,result_json=?,error_code=?,updated_at=?,revision=revision+1 WHERE id=? AND state=?`, to, resultJSON, errorCode, now, id, from)
@@ -61,13 +83,13 @@ func (s *JobStorage) TransitionJob(ctx context.Context, id string, from, to mode
 
 func (s *JobStorage) BatchJobCounts(ctx context.Context, batchID string) (model.BatchCounts, error) {
 	var counts model.BatchCounts
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(state IN ('succeeded','failed','cancelled')),0), COALESCE(SUM(state='running'),0), COALESCE(SUM(state='failed'),0), COALESCE(SUM(state='cancelled'),0) FROM jobs WHERE batch_id=?`, batchID).Scan(&counts.Total, &counts.Terminal, &counts.Running, &counts.Failed, &counts.Cancelled)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(state IN ('succeeded','failed','cancelled')),0), COALESCE(SUM(state='running'),0), COALESCE(SUM(state='failed'),0), COALESCE(SUM(state='cancelled'),0), COALESCE(SUM(CASE WHEN state='running' AND kind='export' THEN CAST(result_json AS INTEGER) END),0) FROM jobs WHERE batch_id=?`, batchID).Scan(&counts.Total, &counts.Terminal, &counts.Running, &counts.Failed, &counts.Cancelled, &counts.RunningPercent)
 	return counts, err
 }
 
 func (s *JobStorage) RecoverRunningJobs(ctx context.Context) (int64, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET state=?,error_code=?,updated_at=?,revision=revision+1 WHERE state=?`, model.JobFailed, "interrupted_by_restart", now, model.JobRunning)
+	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET state=?,result_json=NULL,error_code=?,updated_at=?,revision=revision+1 WHERE state=?`, model.JobFailed, "interrupted_by_restart", now, model.JobRunning)
 	if err != nil {
 		return 0, err
 	}

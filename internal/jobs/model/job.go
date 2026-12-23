@@ -69,6 +69,7 @@ type BatchCursorEntry struct {
 
 type BatchCounts struct {
 	Total, Terminal, Running, Failed, Cancelled int
+	RunningPercent                              int
 }
 
 func ValidCommandKey(key string) bool { return admissionKeyPattern.MatchString(key) }

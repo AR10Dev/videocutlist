@@ -162,6 +162,13 @@ func jobProgress(state jobqueue.JobState) float64 {
 
 func jobResult(record jobqueue.Job) Job {
 	job := Job{ID: record.ID, Type: "export", State: string(record.State), Progress: jobProgress(record.State), CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt}
+	if record.State == jobqueue.JobRunning {
+		var percent int
+		if json.Unmarshal([]byte(record.ResultJSON.String), &percent) != nil || percent < 0 || percent > 99 {
+			percent = 0
+		}
+		job.Progress = float64(percent) / 100
+	}
 	type exportRequest struct {
 		Mode          string `json:"mode"`
 		Selection     string `json:"selection"`
