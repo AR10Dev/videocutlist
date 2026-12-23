@@ -5,11 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { createEffect, onCleanup, useContext, type Setter } from "solid-js";
 import { createApiClient, resolveBrowserConfiguration } from "../api";
 import { createPreviewController } from "../features/preview/controller";
-import {
-  createProjectItem,
-  moveProjectItem,
-  type EditableProjectItem,
-} from "../features/projects/model";
+import { createProjectItem, type EditableProjectItem } from "../features/projects/model";
 import { createDetectionController } from "../features/detection/controller";
 import { createSettingsController } from "../features/settings/controller";
 import { createLibraryController } from "../features/media/controller";
@@ -193,7 +189,7 @@ export function createWorkspaceController() {
     dirty,
     editorVersion,
     status,
-    editableItems: () => editableItems(),
+    editableItems: projectItems,
     saveProject: () => projectsFeature.saveProjectEffect(),
     markDirty: () => markDirty(),
     saveSettings: settingsFeature.saveSettings,
@@ -208,7 +204,6 @@ export function createWorkspaceController() {
     setDestinationId,
     setFilenameTemplate,
   } = exportFeature;
-  const editableItems = projectItems;
   const libraryFeature = createLibraryController(server, identity.state);
   const libraryView = useAtomValue(() => libraryFeature.view);
   const media = () => libraryView().media;
@@ -276,10 +271,7 @@ export function createWorkspaceController() {
     updatePlaybackPosition,
   });
   const { setPreviewCenterMs, setDiagnostics } = initializedPreviewFeature;
-  type WorkspaceTarget =
-    | { kind: "item"; itemId: string }
-    | { kind: "preview"; media: Media }
-    | { kind: "empty" };
+  type WorkspaceTarget = { kind: "item"; itemId: string } | { kind: "preview"; media: Media };
   const switchWorkspace = (target: WorkspaceTarget) => {
     if (target.kind === "item" && !projectItems().some((item) => item.id === target.itemId)) return;
     editorFeature.prepareMediaSwitch();
@@ -293,7 +285,6 @@ export function createWorkspaceController() {
       item?.timeline ?? createTimelineHistory({ playheadMs: 0, segments: [], zoom: 1 });
     identity.updateContext({ activeItemId: item?.id, selectedMediaId: media?.id });
     replaceTimeline(nextTimeline);
-    if (target.kind === "empty") return;
     setPreviewCenterMs(nextTimeline.present.playheadMs);
     setMuted(item?.muted ?? settings().muted);
     if (target.kind === "item") {
@@ -326,7 +317,7 @@ export function createWorkspaceController() {
   const addMediaToProject = () => {
     const item = selected();
     if (!item) return;
-    const items = editableItems();
+    const items = projectItems();
     const existing = items.find((entry) => entry.media.id === item.id);
     if (existing && existing.id === activeItemId()) return;
     if (existing) {
@@ -345,25 +336,6 @@ export function createWorkspaceController() {
     setSelectedExportItems((ids) => (ids.includes(added.id) ? ids : [...ids, added.id]));
     markDirty();
     setStatus(`Added ${item.name} to the project.`);
-  };
-  const reorderProjectItem = (id: string, direction: -1 | 1) => {
-    const items = editableItems();
-    const reordered = moveProjectItem(items, id, direction);
-    if (reordered === items) return;
-    setProjectItems(reordered);
-    markDirty();
-  };
-  const removeProjectItem = (id: string, confirmed: boolean) => {
-    if (!confirmed || !projectItems().some((item) => item.id === id)) return;
-    const remaining = editableItems().filter((item) => item.id !== id);
-    setProjectItems(remaining);
-    setSelectedExportItems((ids) => ids.filter((item) => item !== id));
-    if (activeItemId() === id) {
-      const next = remaining[0];
-      if (next) activateItem(next);
-      else switchWorkspace({ kind: "empty" });
-    }
-    markDirty();
   };
   createEffect(dirty, (isDirty) => {
     if (!isDirty) return;
@@ -422,7 +394,7 @@ export function createWorkspaceController() {
     setPreviewCenterMs,
     settings,
     setMuted,
-    editableItems,
+    editableItems: projectItems,
     editorVersion,
     contextKey: editorContext,
     clearDetectionContext,
@@ -463,17 +435,13 @@ export function createWorkspaceController() {
     setDirty,
     projectItems,
     activeItemId,
-    editorContext,
     recent: projectsFeature.recent,
     visibleTimelineRange: initializedPreviewFeature.visibleRange,
     setVisibleTimelineRange: initializedPreviewFeature.setVisibleRange,
-    editableItems,
-    activateItem,
+    editableItems: projectItems,
     markDirty,
     chooseMedia,
     addMediaToProject,
-    reorderProjectItem,
-    removeProjectItem,
   };
 }
 

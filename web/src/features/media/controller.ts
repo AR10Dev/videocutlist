@@ -289,12 +289,7 @@ export function createLibraryController(
   registry.get(libraryStatus);
 
   return {
-    scanIdentity,
-    uncertainRefreshKey,
     view,
-    refreshCommand,
-    cancelCommand,
-    loadMoreCommand,
     loadMore(cursor: string) {
       const { revision, loadedCursors } = registry.get(rootPages);
       if (

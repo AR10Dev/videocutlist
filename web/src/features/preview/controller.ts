@@ -411,7 +411,6 @@ export function createPreviewController(
   };
   registry.mount(nativePlay);
   registry.mount(stream);
-  const requestedView = useAtomValue(() => request);
   const setVideo = command((player?: HTMLVideoElement) => {
     if (!player) {
       registry.set(nativePlay, Atom.Interrupt);
@@ -433,7 +432,6 @@ export function createPreviewController(
     thumbnailURL,
     waveform,
     assetRange,
-    previewCenterMs: () => requestedView().center,
     setPreviewCenterMs: command(setPreviewCenterMs),
     diagnostics: () => observed().diagnostics,
     setDiagnostics: command(setDiagnostics),
@@ -443,9 +441,7 @@ export function createPreviewController(
     ready: () => observed().ready,
     state,
     stream,
-    playResult: nativePlay,
     loopSelectedSegment,
-    setLoopSelectedSegment: command(setLoopSelectedSegment),
     toggleLoopSelectedSegment: command(toggleLoopSelectedSegment),
     watchedPosition,
     setVideo,

@@ -31,7 +31,6 @@ export function createExportPreflight(server: ServerState, preflightKey: Atom.At
   };
   return {
     ...commands,
-    preflightResult,
     preflight: () => {
       const result = preflightResult();
       return AsyncResult.isSuccess(result) ? result.value : undefined;

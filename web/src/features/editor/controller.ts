@@ -349,13 +349,6 @@ export function createEditorController(deps: {
     if (kind === "draft-in" && edited.inMs !== undefined) setMarker("inMs", edited.inMs);
     else if (kind === "draft-out" && edited.outMs !== undefined) setMarker("outMs", edited.outMs);
   };
-  const addSegment = () => {
-    if (editingActive()) return setEditorStatus("Choose New segment before starting another cut.");
-    const { inMs, outMs } = present();
-    if (inMs === undefined || outMs === undefined || inMs >= outMs)
-      return setEditorStatus("Set an In point and an Out point to create a cut.");
-    setMarker("outMs", outMs);
-  };
   const newSegment = () => {
     setEditorStatus("");
     deps.pausePlayback();
@@ -632,7 +625,6 @@ export function createEditorController(deps: {
     setMarker,
     startSegmentAt,
     previewMarker,
-    addSegment,
     selectedSegmentIds,
     setSelectedSegmentIds,
     editSelection,
@@ -643,7 +635,6 @@ export function createEditorController(deps: {
     updateSegmentLabel,
     updateSegmentIncluded,
     splitActiveSegment,
-    newSegment,
     prepareMediaSwitch,
     undo,
     redo,

@@ -283,7 +283,6 @@ export function createExportController(deps: {
     });
   });
   const {
-    preflightResult,
     preflight,
     preflightPending,
     preflightError,
@@ -311,7 +310,6 @@ export function createExportController(deps: {
       Option.getOrElse(() => ({ saveBesideSource: false })),
     );
   });
-  const destinationCapabilities = useAtomValue(() => capabilitiesAtom);
   const availableDestinationsAtom = Atom.make((get) =>
     get(destinationsAtom).filter(
       (destination) =>
@@ -650,21 +648,16 @@ export function createExportController(deps: {
     destinations,
     availableDestinations,
     optionsAtom,
-    selectionAtom,
     resetContainerChoice,
-    destinationCapabilities,
     destinationId,
     setDestinationId,
     filenameTemplate,
     setFilenameTemplate,
     preflight,
-    preflightResult,
     preflightPending,
     preflightError,
     retryPreflight,
     exportPending,
-    exportCommand,
-    exportPhase,
     destinationsLoading: () => destinationResult.waiting(),
     destinationsError: () =>
       resourceErrorMessage(destinationResult.result(), "Request could not be completed."),

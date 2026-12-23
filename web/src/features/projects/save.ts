@@ -195,10 +195,8 @@ export function createProjectSave(
   const saveProject = () => registry.set(explicitSaveCommand, undefined);
 
   return {
-    explicitSaveCommand,
     saveProject,
     saveProjectEffect,
-    saveResult,
     scheduleAutosave,
     saveConflict,
     conflictAtom: conflict,

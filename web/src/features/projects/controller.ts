@@ -2,9 +2,8 @@ import { useAtomValue } from "@effect/atom-solid";
 import { apiErrorCode, apiErrorStatus } from "../../api";
 import type * as EffectApiTypes from "../../generated/effect-api";
 import { untrack, type Accessor, type Setter } from "solid-js";
-import { Cause, Effect } from "effect";
+import { Effect } from "effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { readServerAtom, useServerAtom } from "../../app/server";
 import { newProjectId, validProjectId, type ProjectRecovery } from "./lifecycle";
@@ -196,10 +195,6 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
   const loadCommand = deps.server.runtime.fn(performLoad);
   const releaseLoad = deps.server.registry.mount(loadCommand);
   const observedLoad = useServerAtom(() => loadCommand);
-  const loadResult = () => {
-    observedLoad.result();
-    return deps.server.registry.get(loadCommand);
-  };
   const loadProject = (
     id = deps.projectId(),
     imported?: Project,
@@ -382,12 +377,8 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
       );
       loadProject(project.id, { ...project, items }, true, request.recovery);
     },
-    explicitSaveCommand: saves.explicitSaveCommand,
-    saveAsNewAndSave,
-    loadCommand,
     saveProject: saves.saveProject,
     saveProjectEffect: saves.saveProjectEffect,
-    saveResult: saves.saveResult,
     scheduleAutosave: saves.scheduleAutosave,
     captureRecovery: local.captureRecovery,
     saveAsNewProject,
@@ -401,8 +392,6 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     recovery: local.recovery,
     recent: local.recent,
     restoration: local.restoration,
-    restorationEffect: () =>
-      AtomRegistry.getResult(registry, startupCommand, { suspendOnWaiting: true }),
     recoverProject,
     dismissRecovery: local.dismissRecovery,
     saveConflict: saves.saveConflict,
@@ -412,22 +401,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     loadProject,
     loadProjectEffect,
     importProjectEffect,
-    loadResult,
-    loadPending: () => loadResult().waiting,
-    loadError: () => {
-      const result = loadResult();
-      return AsyncResult.isFailure(result) && !Cause.hasInterrupts(result.cause)
-        ? new Error("Project could not be loaded. Check its media and try again.")
-        : undefined;
-    },
-    importProject: (document: EffectApiTypes.ProjectInput, confirmed = !deps.dirty()) => {
-      const id = newProjectId();
-      return loadProject(
-        id,
-        { ...document, id, revision: 0, updatedAt: new Date().toISOString() },
-        confirmed,
-      );
-    },
+    loadPending: observedLoad.waiting,
     newProject,
     dispose: () => {
       if (disposed) return;

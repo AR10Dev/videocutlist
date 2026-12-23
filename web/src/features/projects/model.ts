@@ -101,18 +101,3 @@ export const serializeProjectItem = (item: EditableProjectItem): ProjectItem => 
       : {}),
   },
 });
-
-export const moveProjectItem = (
-  items: EditableProjectItem[],
-  id: string,
-  direction: -1 | 1,
-): EditableProjectItem[] => {
-  const index = items.findIndex((item) => item.id === id);
-  const next = index + direction;
-  const item = items[index];
-  const other = items[next];
-  if (!item || !other) return items;
-  const result = [...items];
-  [result[index], result[next]] = [other, item];
-  return result;
-};
