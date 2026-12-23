@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -22,15 +23,15 @@ func ParseCSV(data []byte, durationMS int64) ([]model.Segment, error) {
 		return nil, errInvalid
 	}
 	r := csv.NewReader(bytes.NewReader(data))
-	r.FieldsPerRecord = 3
 	head, err := r.Read()
-	if err != nil || len(head) != 3 || head[0] != "start" || head[1] != "end" || head[2] != "label" {
+	withIncluded := slices.Equal(head, []string{"start", "end", "label", "included"})
+	if err != nil || !withIncluded && !slices.Equal(head, []string{"start", "end", "label"}) {
 		return nil, errInvalid
 	}
 	var out []model.Segment
 	for {
 		row, e := r.Read()
-		if e == io.EOF {
+		if errors.Is(e, io.EOF) {
 			break
 		}
 		if e != nil || len(out) >= 10000 {
@@ -44,7 +45,14 @@ func ParseCSV(data []byte, durationMS int64) ([]model.Segment, error) {
 		if e1 != nil || e2 != nil {
 			return nil, errInvalid
 		}
-		out = append(out, model.Segment{StartMS: start, EndMS: end, Label: row[2], Included: true})
+		segment := model.Segment{StartMS: start, EndMS: end, Label: row[2], Included: true}
+		if withIncluded {
+			if row[3] != "true" && row[3] != "false" {
+				return nil, errInvalid
+			}
+			segment = segment.WithIncluded(row[3] == "true")
+		}
+		out = append(out, segment)
 	}
 	return validate(out, durationMS)
 }
@@ -55,9 +63,18 @@ func ExportCSV(segments []model.Segment) ([]byte, error) {
 	}
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
-	_ = w.Write([]string{"start", "end", "label"})
+	header := []string{"start", "end", "label"}
+	withIncluded := slices.ContainsFunc(segments, func(s model.Segment) bool { return !s.IsIncluded() })
+	if withIncluded {
+		header = append(header, "included")
+	}
+	_ = w.Write(header)
 	for _, s := range segments {
-		_ = w.Write([]string{FormatTimestamp(s.StartMS), FormatTimestamp(s.EndMS), s.Label})
+		row := []string{FormatTimestamp(s.StartMS), FormatTimestamp(s.EndMS), s.Label}
+		if withIncluded {
+			row = append(row, strconv.FormatBool(s.IsIncluded()))
+		}
+		_ = w.Write(row)
 	}
 	w.Flush()
 	return b.Bytes(), w.Error()
@@ -67,9 +84,9 @@ func ParseChapters(data []byte, durationMS int64) ([]model.Segment, error) {
 	if len(data) > MaxInputBytes || durationMS <= 0 {
 		return nil, errInvalid
 	}
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	var starts []model.Segment
-	for _, line := range lines {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
@@ -82,20 +99,19 @@ func ParseChapters(data []byte, durationMS int64) ([]model.Segment, error) {
 			return nil, errInvalid
 		}
 		end := int64(0)
-		titleOffset := len(fields[0])
-		if len(fields) >= 4 && fields[1] == "-->" {
-
-			end, err = ParseTimestamp(fields[2])
-			if err != nil {
+		title := strings.TrimSpace(line[len(fields[0]):])
+		if fields[1] == "-->" {
+			if len(fields) < 3 {
 				return nil, errInvalid
 			}
-			titleOffset += len(line[titleOffset:]) - len(strings.TrimLeft(line[titleOffset:], " \t"))
-			titleOffset += len(fields[1])
-			titleOffset += len(line[titleOffset:]) - len(strings.TrimLeft(line[titleOffset:], " \t"))
-			titleOffset += len(fields[2])
+			end, err = ParseTimestamp(fields[2])
+			if err != nil || end <= start {
+				return nil, errInvalid
+			}
+			title = strings.TrimSpace(title[len(fields[1]):])
+			title = strings.TrimSpace(title[len(fields[2]):])
 		}
-		title := strings.TrimSpace(line[titleOffset:])
-		if title == "" || utf8.RuneCountInString(title) > 200 {
+		if utf8.RuneCountInString(title) > 200 {
 			return nil, errInvalid
 		}
 		starts = append(starts, model.Segment{StartMS: start, EndMS: end, Label: title, Included: true})
@@ -121,7 +137,12 @@ func ExportChapters(segments []model.Segment) ([]byte, error) {
 	}
 	var b strings.Builder
 	for _, s := range segments {
-		fmt.Fprintf(&b, "%s --> %s %s\n", FormatTimestamp(s.StartMS), FormatTimestamp(s.EndMS), s.Label)
+		fmt.Fprintf(&b, "%s --> %s", FormatTimestamp(s.StartMS), FormatTimestamp(s.EndMS))
+		if s.Label != "" {
+			b.WriteByte(' ')
+			b.WriteString(s.Label)
+		}
+		b.WriteByte('\n')
 	}
 	return []byte(b.String()), nil
 }
@@ -240,12 +261,11 @@ func validate(segments []model.Segment, durationMS int64) ([]model.Segment, erro
 	if len(segments) > 10000 {
 		return nil, errInvalid
 	}
-	var prevStart, prevEnd int64 = -1, -1
-	for _, s := range segments {
-		if s.StartMS < 0 || s.EndMS <= s.StartMS || durationMS > 0 && s.EndMS > durationMS || s.StartMS <= prevStart || s.StartMS < prevEnd || utf8.RuneCountInString(s.Label) > 200 {
-			return nil, errInvalid
-		}
-		prevStart, prevEnd = s.StartMS, s.EndMS
+	if durationMS == 0 {
+		durationMS = -1 // The project validator uses -1 for an unknown duration.
+	}
+	if err := model.ValidateProjectItem(model.ProjectItem{Segments: segments}, durationMS); err != nil {
+		return nil, errInvalid
 	}
 	return segments, nil
 }
