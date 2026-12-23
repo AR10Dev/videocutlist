@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { openRealMedia, saveProject, setRange } from "./actions";
+import { openRealMedia, openTask, saveProject, setRange } from "./actions";
 import { expect, test } from "./fixtures";
 
 async function expectNoAccessibilityViolations(page: Page, equivalentTargets: string[] = []) {
@@ -63,5 +63,8 @@ test("loaded editor with active trim handles passes automated accessibility chec
   ]);
   await page.getByRole("button", { name: "Fit selected cut" }).click();
   await expect(page.getByRole("slider", { name: "Resize cut 1 start" })).toHaveCSS("width", "24px");
+  await expectNoAccessibilityViolations(page);
+  await openTask(page, "Export");
+  await page.getByText("Export presets", { exact: true }).click();
   await expectNoAccessibilityViolations(page);
 });

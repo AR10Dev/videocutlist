@@ -6,6 +6,30 @@ export function ProjectNotices(props: { reconnect: (() => void) | undefined }) {
   const missing = () => workspace.projects.saveConflict() === "not_found";
   return (
     <div class="workspace-notices">
+      <Show when={workspace.projects.relink()}>
+        {(link) => (
+          <div class="alert alert-soft alert-warning">
+            <span role="alert">
+              {link().project.name}: {link().item.mediaName || link().item.mediaId} is missing or
+              changed. Choose a replacement in Media. Cuts stay in place; stream selection resets.
+            </span>
+            <button type="button" class="btn btn-sm" onClick={workspace.projects.cancelLink}>
+              Cancel
+            </button>
+            <Show when={link().candidate}>
+              {(media) => (
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm h-auto whitespace-normal wrap-anywhere"
+                  onClick={workspace.projects.confirmLink}
+                >
+                  Relink to {media().name}
+                </button>
+              )}
+            </Show>
+          </div>
+        )}
+      </Show>
       <Show when={props.reconnect}>
         <div class="alert alert-soft alert-warning">
           <span role="alert">Server access expired. Reopen the workspace to sign in again.</span>

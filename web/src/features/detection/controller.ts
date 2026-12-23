@@ -537,6 +537,7 @@ export function createDetectionController(
         segments: dependencies.segments(),
       },
       selected.durationMs,
+      registry.get(server.preferences.value).detectionPaddingMs,
     );
   };
   const command = <Args extends unknown[], A>(transition: (...args: Args) => A) => {

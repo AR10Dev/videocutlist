@@ -1,3 +1,4 @@
+import type { LibrarySearch } from "../../app/server";
 import { useAtomValue } from "@effect/atom-solid";
 import type * as EffectApiTypes from "../../generated/effect-api";
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
@@ -54,7 +55,6 @@ function MediaThumbnail(props: { item: Media; api: ApiClient; server: ServerStat
 type Browser = {
   api: ApiClient;
   onChoose: (item: Media) => void;
-  query: () => string;
   projectIds: () => ReadonlySet<string>;
 };
 
@@ -64,12 +64,6 @@ function MediaItems(props: {
   browser: Browser;
 }) {
   const workspace = useWorkspace();
-  const matches = createMemo(() => {
-    const query = props.browser.query();
-    return query
-      ? props.items.filter((item) => item.name.toLowerCase().includes(query))
-      : props.items;
-  });
   return (
     <ul
       ref={(element) => props.listRef(element)}
@@ -77,7 +71,7 @@ function MediaItems(props: {
       aria-label="Media list"
       tabindex={-1}
     >
-      <For each={matches()}>
+      <For each={props.items}>
         {(item) => (
           <li>
             <button
@@ -131,7 +125,7 @@ function FolderBranch(props: {
   );
 }
 
-function FolderContents(props: { folderId: string; browser: Browser }) {
+function FolderContents(props: { folderId?: string; search?: LibrarySearch; browser: Browser }) {
   const { server } = useWorkspace();
   const revision = useAtomValue(() => server.mediaRevision);
   const [pagination, setPagination] = createSignal({
@@ -140,7 +134,7 @@ function FolderContents(props: { folderId: string; browser: Browser }) {
   });
   const resources = createMemo(() =>
     [undefined, ...(pagination().revision === revision() ? pagination().cursors : [])].map(
-      (cursor) => server.mediaTree(props.folderId, cursor, revision()),
+      (cursor) => server.mediaTree(props.folderId, cursor, revision(), props.search),
     ),
   );
   const pages = useAtomValue(
@@ -166,6 +160,11 @@ function FolderContents(props: { folderId: string; browser: Browser }) {
         items={values().flatMap((page) => page.items)}
         browser={props.browser}
       />
+      <Show when={props.search && !waiting() && !failed() && !values()[0]?.items.length}>
+        <p class="my-2 text-sm" role="status">
+          No matching files.
+        </p>
+      </Show>
       <Show when={waiting()}>
         <p role="status">Loading media…</p>
       </Show>
@@ -206,14 +205,19 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
   const state = useAtomValue(() => library.view);
   const { loadMore } = library;
   let rootMediaList!: HTMLUListElement;
-  const query = createMemo(() => filter().trim().toLowerCase());
+  const [sort, setSort] = createSignal<LibrarySearch["sort"] | "">("");
+  const [extension, setExtension] = createSignal("");
+  const query = createMemo(() =>
+    filter().trim() || sort() || extension()
+      ? { q: filter().trim(), extension: extension(), sort: sort() || ("name" as const) }
+      : undefined,
+  );
   const projectIds = createMemo(
     () => new Set(workspace.projectItems().map((item) => item.media.id)),
   );
   const browser: Browser = {
     api: createApiClient(resolveBrowserConfiguration()),
     onChoose: (item) => props.onChoose(item),
-    query,
     projectIds,
   };
   return (
@@ -299,6 +303,11 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
           )}
         </For>
       </Show>
+      <Show when={state().scanWarning}>
+        <p class="text-sm" role="status">
+          {state().scanWarning}
+        </p>
+      </Show>
       <Show when={!selected() && visibleMedia().length === 0 && !state().libraryError}>
         <div class="library-setup" role="region" aria-label="Media library status">
           <p role="status">{state().libraryMessage}</p>
@@ -308,8 +317,9 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
         <Search size={15} aria-hidden="true" />
         <input
           type="search"
-          aria-label="Filter loaded files"
-          placeholder="Filter loaded files"
+          aria-label="Search library"
+          placeholder="Search all folders"
+          maxlength={255}
           value={filter()}
           onInput={(event) => {
             setRootOpen(true);
@@ -317,6 +327,47 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
           }}
         />
       </label>
+      <div class="mt-1 flex gap-1">
+        <select
+          class="select select-sm min-w-0 flex-1"
+          aria-label="Sort library"
+          value={sort()}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (
+              value === "" ||
+              value === "name" ||
+              value === "newest" ||
+              value === "duration" ||
+              value === "size"
+            )
+              setSort(value);
+            setRootOpen(true);
+          }}
+        >
+          <option value="">Folders</option>
+          <option value="name">Name A–Z</option>
+          <option value="newest">Newest</option>
+          <option value="duration">Longest</option>
+          <option value="size">Largest</option>
+        </select>
+        <select
+          class="select select-sm w-24"
+          aria-label="File type"
+          value={extension()}
+          onChange={(event) => {
+            setExtension(event.currentTarget.value);
+            setRootOpen(true);
+          }}
+        >
+          <option value="">All types</option>
+          <For
+            each={["avi", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ts", "webm"]}
+          >
+            {(type) => <option value={type}>{type.toUpperCase()}</option>}
+          </For>
+        </select>
+      </div>
       <button
         class="folder btn btn-ghost btn-sm mt-1"
         aria-expanded={rootOpen() ? "true" : "false"}
@@ -327,16 +378,14 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
           <ChevronDown size={15} aria-hidden="true" />
         </Show>
         <FolderOpen size={16} aria-hidden="true" />
-        <span>All media</span>
+        <span>{query() ? "Results" : "All media"}</span>
       </button>
       <Show when={rootOpen()}>
         <nav id="all-media-contents" class="file-tree" aria-label="Media folders">
-          <Show when={query()}>
-            <p class="media-no-matches my-2 text-sm" role="status">
-              No matching files loaded.
-            </p>
+          <Show when={query()} keyed>
+            {(search) => <FolderContents search={search} browser={browser} />}
           </Show>
-          <div>
+          <div hidden={Boolean(query())}>
             <Show when={state().folders.length}>
               <ul class="folder-list" aria-label="Virtual folders">
                 <For each={state().folders}>
@@ -353,7 +402,7 @@ export function LibraryView(props: { onChoose: (item: Media) => void }) {
         </nav>
         <LoadMoreButton
           label="Load more"
-          cursor={state().nextCursor}
+          cursor={query() ? undefined : state().nextCursor}
           waiting={state().loadingMore}
           list={() => rootMediaList}
           onLoad={loadMore}

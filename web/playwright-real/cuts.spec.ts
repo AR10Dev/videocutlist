@@ -106,6 +106,71 @@ test("typing a cut label keeps its input mounted across edits, selection, and re
   await expect(rows.nth(0).getByRole("button", { name: "Select cut 1" })).toBeFocused();
 });
 
+test("batch edits follow checked cuts across reordering and undo once per action", async ({
+  page,
+}) => {
+  await openMedia(page);
+  await addSegment(page, 1000, 2000);
+  await addSegment(page, 3000, 4000, true);
+  await addSegment(page, 5000, 6000, true);
+  const rows = page.getByRole("list", { name: "Selected cuts" }).getByRole("listitem");
+  const select = (n: number) =>
+    page.getByRole("checkbox", { name: `Select cut ${n} for batch editing` });
+  const batch = page.getByRole("group", { name: "Batch edit cuts" });
+  const remove = batch.getByRole("button", { name: "Delete selected cuts" });
+  const summary = page.locator(".cut-summary");
+  const timeline = page.getByRole("heading", { name: "Timeline" });
+  await expect(remove).toBeDisabled();
+  await batch.getByRole("button", { name: "Select all" }).click();
+  await expect(batch.getByRole("status")).toHaveText("3 selected");
+  await batch.getByRole("button", { name: "Select none" }).click();
+  await expect(batch.getByRole("status")).toHaveText("0 selected");
+  await select(1).press("Space");
+  await select(2).check();
+  await expect(page.getByLabel("Label cut 3")).toHaveValue("Segment 003");
+  await page.getByRole("button", { name: "Move cut 3 up" }).press("Enter");
+  await expect(select(2)).not.toBeChecked();
+  await expect(select(3)).toBeChecked();
+  await batch.getByRole("button", { name: "Exclude selected cuts" }).click();
+  await expect(summary).toHaveText("3 cuts · 1 included · 00:01.000");
+  await timeline.press("Control+z");
+  await expect(summary).toHaveText("3 cuts · 00:03.000");
+  await timeline.press("Control+y");
+  await batch.getByRole("button", { name: "Include selected cuts" }).click();
+  await expect(summary).toHaveText("3 cuts · 00:03.000");
+  await timeline.press("Control+z");
+  await expect(summary).toHaveText("3 cuts · 1 included · 00:01.000");
+  await remove.click();
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByLabel("Label cut 1")).toHaveValue("Segment 003");
+  await expect(remove).toBeDisabled();
+  await timeline.press("Control+z");
+  await expect(summary).toHaveText("3 cuts · 1 included · 00:01.000");
+  await expect(batch.getByRole("status")).toHaveText("0 selected");
+});
+
+test("batch selection clears on item switches and deleting all cuts returns focus to Cuts", async ({
+  page,
+}) => {
+  await openMedia(page);
+  await addSegment(page, 1000, 2000);
+  await addSegment(page, 3000, 4000, true);
+  const selectAll = page.getByRole("button", { name: "Select all" });
+  const remove = page.getByRole("button", { name: "Delete selected cuts" });
+  await selectAll.click();
+  await expect(remove).toBeEnabled();
+  await page.getByRole("button", { name: "Select sintel-trailer.mkv" }).click();
+  await page.getByRole("button", { name: "Select sintel-trailer.mp4" }).click();
+  await expect(remove).toBeDisabled();
+  await selectAll.click();
+  await remove.press("Enter");
+  await expect(page.getByText("Press I and O to mark a cut.")).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Cuts" })).toBeFocused();
+  await page.getByRole("heading", { name: "Timeline" }).press("Control+z");
+  await expect(page.locator(".cut-summary")).toHaveText("2 cuts · 00:02.000");
+  await expect(remove).toBeDisabled();
+});
+
 test("dragging a cut grip changes only export order, once, on release", async ({ page }) => {
   await openMedia(page);
   await addSegment(page, 1000, 2000);

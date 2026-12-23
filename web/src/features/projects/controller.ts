@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-solid";
+import { apiErrorCode, apiErrorStatus } from "../../api";
 import type * as EffectApiTypes from "../../generated/effect-api";
 import { untrack, type Accessor, type Setter } from "solid-js";
 import { Cause, Effect } from "effect";
@@ -53,6 +55,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     id: string;
     imported?: Project;
     recovery?: ProjectRecovery;
+    history?: { revision: number; current: number };
     editorVersion: number;
     project: string;
     context: string;
@@ -65,35 +68,73 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     request.context === deps.contextKey() &&
     request.media === deps.selected()?.id;
 
+  type LinkRequest = {
+    request: LoadRequest;
+    project: Project;
+    item: EffectApiTypes.ProjectItem;
+    candidate?: Media;
+  };
+  const link = Atom.keepAlive(Atom.make<LinkRequest | undefined>(undefined));
+  const pending = useAtomValue(() => link);
+  const relink = () => {
+    const value = pending();
+    return value && isCurrentLoad(value.request) ? value : undefined;
+  };
   const performLoad = (request: LoadRequest) =>
     Effect.gen(function* () {
+      registry.set(link, undefined);
       saves.cancelAutosave();
       yield* Effect.yieldNow;
-      const { id, imported } = request;
+      const { id, history } = request;
+      let imported = request.imported;
       let loadedProject: Project;
       if (imported) loadedProject = imported;
       else {
-        const resource = deps.server.project(id);
+        const resource = deps.server.project(id, history?.revision);
         deps.server.registry.refresh(resource);
         loadedProject = yield* readServerAtom(deps.server, resource);
+        if (history) {
+          if (history.current !== deps.revision()) return "stale" as const;
+          loadedProject = imported = { ...loadedProject, revision: history.current };
+        }
       }
       const project = copyProjectDocument(loadedProject);
-      const restored = yield* Effect.forEach(
+      const sources = yield* Effect.forEach(
         project.items,
-        (entry) =>
-          Effect.gen(function* () {
-            const media = yield* readServerAtom(deps.server, deps.server.media(entry.mediaId));
-            const error = validateSegments(
-              entry.segments.map((segment) => ({ ...segment })),
-              media.durationMs,
-            );
-            if (error) return yield* Effect.fail(new Error(error));
-            return restoreProjectItem(entry, media);
-          }),
-        { concurrency: "unbounded" },
+        (entry) => {
+          const resource = deps.server.media(entry.mediaId);
+          registry.refresh(resource);
+          return readServerAtom(deps.server, resource).pipe(
+            Effect.catch((error) =>
+              apiErrorCode(error) === "not_found" || apiErrorStatus(error) === 404
+                ? Effect.succeed(undefined)
+                : Effect.fail(error),
+            ),
+          );
+        },
+        { concurrency: 6 },
       );
-      if (!isCurrentLoad(request) || (request.recovery && local.recovery() !== request.recovery))
+      if (
+        !isCurrentLoad(request) ||
+        (history && history.current !== deps.revision()) ||
+        (request.recovery && local.recovery() !== request.recovery)
+      )
         return "stale" as const;
+      const restored: EditableProjectItem[] = [];
+      for (const [index, item] of project.items.entries()) {
+        const media = sources[index];
+        if (!media || (item.sourceFingerprint && item.sourceFingerprint !== media.etag)) {
+          registry.set(link, { request, project, item, candidate: media });
+          deps.setStatus("Choose a replacement video in the media library.");
+          return "unlinked" as const;
+        }
+        const error = validateSegments(
+          item.segments.map((segment) => ({ ...segment })),
+          media.durationMs,
+        );
+        if (error) return yield* Effect.fail(new Error(error));
+        restored.push(restoreProjectItem(item, media));
+      }
       const [first] = restored;
       if (!first) return yield* Effect.fail(new Error("Project has no media."));
       Atom.batch(() => {
@@ -129,13 +170,22 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
           local.captureRecovery();
         }
         deps.setStatus(
-          imported ? "Cut list imported. Save the project to keep it." : "Project loaded.",
+          history
+            ? "Revision opened. Save to restore it as the latest revision."
+            : imported
+              ? "Cut list imported. Save the project to keep it."
+              : "Project loaded.",
         );
       });
       return "loaded" as const;
     }).pipe(
       Effect.mapError(
-        () => new Error("Project could not be loaded. Check its media and try again."),
+        () =>
+          new Error(
+            request.history
+              ? "Revision unavailable. Only the last 25 saves since history was enabled are retained."
+              : "Project could not be loaded. Check its media and try again.",
+          ),
       ),
       Effect.tapError((error) =>
         Effect.sync(() => {
@@ -155,6 +205,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     imported?: Project,
     confirmed = !deps.dirty(),
     snapshot?: ProjectRecovery,
+    history?: LoadRequest["history"],
   ): void => {
     if (disposed || !confirmed) return;
     if (!validProjectId(id)) {
@@ -165,6 +216,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
       id,
       imported,
       recovery: snapshot,
+      history,
       editorVersion: deps.editorVersion(),
       project: deps.projectId(),
       context: deps.contextKey(),
@@ -245,7 +297,7 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
       snapshot,
     );
   };
-  const saveAsNewCommand = deps.server.runtime.fn(() =>
+  const saveAsNewCommand = deps.server.runtime.fn((duplicate: boolean) =>
     Effect.sync(() => {
       if (disposed) return;
       saves.cancelAutosave();
@@ -253,7 +305,9 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
       saves.resetConflict();
       deps.replaceContext({
         projectId: newProjectId(),
-        projectName: deps.projectName(),
+        projectName: duplicate
+          ? Array.from(deps.projectName()).slice(0, 113).join("") + " (copy)"
+          : deps.projectName(),
         revision: 0,
         dirty: true,
         selected: deps.selected(),
@@ -262,15 +316,15 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
       local.captureRecovery();
     }),
   );
-  const saveAsNewAndSave = runtime.fn(() =>
+  const saveAsNewAndSave = runtime.fn((duplicate: boolean) =>
     Effect.gen(function* () {
-      registry.set(saveAsNewCommand, undefined);
+      registry.set(saveAsNewCommand, duplicate);
       yield* AtomRegistry.getResult(registry, saveAsNewCommand, { suspendOnWaiting: true });
       return yield* saves.saveProjectEffect();
     }),
   );
   const releaseSaveAsNew = registry.mount(saveAsNewAndSave);
-  const saveAsNewProject = () => registry.set(saveAsNewAndSave, undefined);
+  const saveAsNewProject = () => registry.set(saveAsNewAndSave, false);
   const reloadRemoteProject = () => loadProject(deps.projectId(), undefined, true);
   const startupContext = untrack(deps.contextKey);
   const startupVersion = untrack(deps.editorVersion);
@@ -303,6 +357,31 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
   registry.set(startupCommand, undefined);
 
   return {
+    relink,
+    cancelLink: () => registry.set(link, undefined),
+    chooseLink: (candidate: Media) => {
+      const current = relink();
+      if (!current) return false;
+      registry.set(link, { ...current, candidate });
+      return true;
+    },
+    confirmLink: () => {
+      const current = relink();
+      if (!current?.candidate) return;
+      const { project, item, candidate, request } = current;
+      const items = project.items.map((entry) =>
+        entry.id !== item.id
+          ? entry
+          : {
+              ...entry,
+              mediaId: candidate.id,
+              sourceFingerprint: candidate.etag,
+              mediaName: candidate.name,
+              exportOptions: { ...entry.exportOptions, streamIndexes: undefined },
+            },
+      );
+      loadProject(project.id, { ...project, items }, true, request.recovery);
+    },
     explicitSaveCommand: saves.explicitSaveCommand,
     saveAsNewAndSave,
     loadCommand,
@@ -312,6 +391,12 @@ export function createProjectsController(deps: ProjectsControllerDeps) {
     scheduleAutosave: saves.scheduleAutosave,
     captureRecovery: local.captureRecovery,
     saveAsNewProject,
+    duplicate: () => registry.set(saveAsNewAndSave, true),
+    openRevision: (revision: number) =>
+      loadProject(deps.projectId(), undefined, !deps.dirty(), undefined, {
+        revision,
+        current: deps.revision(),
+      }),
     reloadRemoteProject,
     recovery: local.recovery,
     recent: local.recent,

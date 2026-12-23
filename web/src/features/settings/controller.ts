@@ -5,7 +5,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getOwner, onCleanup } from "solid-js";
-import { apiErrorCode, type ApiClient, uncertainCommandFailure } from "../../api";
+import { apiErrorCode, type ApiClient } from "../../api";
 import type {
   GetMCPSettings200,
   SettingsResponse as GeneratedSettingsResponse,
@@ -33,16 +33,6 @@ const originMessage =
 const mcpRefreshMessage =
   "MCP settings could not be refreshed. Displayed data may be outdated. Retry refresh.";
 
-function isUncertainRequestError(error: unknown): boolean {
-  return uncertainCommandFailure(error, [
-    "origin_forbidden",
-    "library_busy",
-    "invalid_idempotency_key",
-    "idempotency_conflict",
-    "refresh_unavailable",
-  ]);
-}
-
 export function createSettingsController(api: ApiClient, server: ServerState) {
   const { registry, runtime, generatedApi } = server;
   const settings = useAtomValue(() => server.preferences.value);
@@ -63,8 +53,7 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
     settings?: ServerRuntimeSettings;
     roots: LibraryRoot[];
     notice: string;
-    uncertainRescanKey?: string;
-    operation?: "load" | "save" | "rescan";
+    operation?: "load" | "save";
   }>({ revision: 0, roots: [], notice: "" }).pipe(Atom.keepAlive);
   const administratorValue = useAtomValue(() => administrator);
   const runtimeSettings = () => administratorValue().settings;
@@ -355,62 +344,19 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
           : "") ||
         ""
       : "";
-  const rescan = runtime.fn(() =>
-    Effect.gen(function* () {
-      registry.update(administrator, (current) => ({ ...current, operation: "rescan" as const }));
-      const key = registry.get(administrator).uncertainRescanKey ?? globalThis.crypto.randomUUID();
-      yield* runServerMutation(registry, generatedApi.mutation("default", "refreshSettingsMedia"), {
-        headers: { "Idempotency-Key": key },
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.fail(Cause.squash(cause)),
-        ),
-        Effect.tapError((error) =>
-          Effect.sync(() => {
-            if (!disposed)
-              registry.update(administrator, (current) => ({
-                ...current,
-                uncertainRescanKey: isUncertainRequestError(error) ? key : undefined,
-              }));
-          }),
-        ),
-        Effect.mapError(
-          (error) =>
-            new Error("Media library could not be rescanned. Check mounts and permissions.", {
-              cause: error,
-            }),
-        ),
-      );
-      if (!disposed)
-        registry.update(administrator, (current) => ({
-          ...current,
-          uncertainRescanKey: undefined,
-          notice: "Media library rescan started.",
-        }));
-    }),
-  );
-  const rescanResult = useAtomValue(() => rescan);
   const serverSettingsStatus = () => {
     const operation = administratorValue().operation;
-    const result =
-      operation === "load"
-        ? settingsLoadResult()
-        : operation === "save"
-          ? settingsSaveResult()
-          : rescanResult();
+    const result = operation === "save" ? settingsSaveResult() : settingsLoadResult();
     if (result.waiting)
-      return operation === "load"
-        ? "Loading administrator settings…"
-        : operation === "save"
-          ? "Saving administrator settings…"
-          : "Rescanning media library…";
+      return operation === "save"
+        ? "Saving administrator settings…"
+        : "Loading administrator settings…";
     return serverResultError(result)?.message ?? administratorValue().notice;
   };
   const serverSettingsLoading = () => settingsLoadResult().waiting;
   const settingsPending = () => settingsSaveResult().waiting;
   const mcpLoading = () => mcpLoadResult().waiting;
   const mcpPending = () => mcpMutationResult().waiting;
-  const rescanPending = () => rescanResult().waiting;
   const mcpLoadError = () => serverResultError(mcpLoadResult())?.message ?? "";
   function ownCommand<Arg, A>(command: Atom.AtomResultFn<Arg, A, Error>) {
     const release = registry.mount(command);
@@ -421,7 +367,6 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
   }
   ownCommand(settingsLoad);
   ownCommand(settingsSave);
-  ownCommand(rescan);
   ownCommand(mcpLoad);
   ownCommand(mcpMutation);
   ownCommand(editMCPDraft);
@@ -579,9 +524,6 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
   };
   const approveExportProposal = (id: string) => dispatchMCP({ type: "approve", id });
   const revokeMCPCredential = (id: string) => dispatchMCP({ type: "revoke", id });
-  const rescanLibrary = () => {
-    if (!disposed && !rescanPending()) registry.set(rescan, undefined);
-  };
 
   return {
     settings,
@@ -595,11 +537,9 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
     administrator,
     settingsLoad,
     settingsSave,
-    rescan,
     settingsPending,
     dispose,
     serverSettingsLoading,
-    rescanPending,
     mcpDraftValue,
     updateMCPDraft,
     mcp,
@@ -623,6 +563,5 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
     createMCPCredential,
     approveExportProposal,
     revokeMCPCredential,
-    rescanLibrary,
   };
 }

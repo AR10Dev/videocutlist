@@ -427,21 +427,31 @@ export function App(props: { workspace?: string; switchWorkspace?: () => void })
                     <section>
                       <strong>Playback</strong>
                       <ul class="text-sm">
-                        <li>Space: play / pause · , / .: preview step</li>
+                        <li>Space: play / pause · , / .: step one frame</li>
+                        <li>[ / ]: previous / next keyframe</li>
                         <li>← / →: seek 1 second when no boundary is selected</li>
                         <li>
-                          P / L: play / loop active cut · R: preview cuts in order on the timeline
+                          {controller.editor.shortcut("P")} / {controller.editor.shortcut("L")}:
+                          play / loop active cut · {controller.editor.shortcut("R")}: preview cuts
+                          in order on the timeline
                         </li>
                       </ul>
                     </section>
                     <section>
                       <strong>Editing</strong>
                       <ul class="text-sm">
-                        <li>I / O: mark In / Out · C: new draft · B: split</li>
+                        <li>
+                          {controller.editor.shortcut("I")} / {controller.editor.shortcut("O")}:
+                          mark In / Out · {controller.editor.shortcut("C")}: new draft ·{" "}
+                          {controller.editor.shortcut("B")}: split
+                        </li>
                         <li>← / →: nudge focused cut or boundary 100 ms</li>
                         <li>Ctrl+wheel: zoom at cursor · Shift+wheel: pan timeline</li>
                         <li>Delete / Backspace: remove active cut</li>
-                        <li>Ctrl/Cmd+Z: undo · Ctrl/Cmd+Y: redo · E: create clips</li>
+                        <li>
+                          Ctrl/Cmd+Z: undo · Ctrl/Cmd+Y: redo · {controller.editor.shortcut("E")}:
+                          create clips
+                        </li>
                         <li>
                           Drag a cut on the timeline to move it. Hold Shift to disable snapping.
                         </li>
@@ -500,6 +510,7 @@ export function App(props: { workspace?: string; switchWorkspace?: () => void })
             </Show>
             <LibraryView
               onChoose={(item) => {
+                if (controller.projects.chooseLink(item)) return;
                 controller.chooseMedia(item);
                 if (drawerId() === "media-panel") closeMediaPanel();
               }}

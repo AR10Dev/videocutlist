@@ -25,8 +25,16 @@ import { useWorkspace } from "../../app/WorkspaceContext";
 export function CutsView() {
   const workspace = useWorkspace();
   const { boundaryDrafts, boundaryErrors, labelDrafts, labelErrors } = workspace.editor;
+  const { selectedSegmentIds, setSelectedSegmentIds, editSelection } = workspace.editor;
   const [boundaryAnnouncement, setBoundaryAnnouncement] = createSignal("");
   let list: HTMLOListElement | undefined;
+  const focusAfterRemoval = (index: number) => {
+    requestAnimationFrame(() => {
+      const row = list?.isConnected && (list.children[index] ?? list.lastElementChild);
+      const button = row ? row.querySelector<HTMLButtonElement>(".cut-select") : undefined;
+      (button ?? document.getElementById("cuts-tab"))?.focus();
+    });
+  };
   createEffect(
     () => workspace.editor.activeSegment()?.id,
     (id, previous) => {
@@ -206,6 +214,53 @@ export function CutsView() {
           </div>
         }
       >
+        <div class="cut-selection-actions" role="group" aria-label="Batch edit cuts">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            onClick={() => setSelectedSegmentIds(new Set(segmentById().keys()))}
+          >
+            Select all
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            onClick={() => setSelectedSegmentIds(new Set())}
+          >
+            Select none
+          </button>
+          <span role="status">{selectedSegmentIds().size} selected</span>
+          <button
+            type="button"
+            class="btn btn-sm"
+            aria-label="Include selected cuts"
+            disabled={!selectedSegmentIds().size}
+            onClick={() => editSelection("include")}
+          >
+            Include
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm"
+            aria-label="Exclude selected cuts"
+            disabled={!selectedSegmentIds().size}
+            onClick={() => editSelection("exclude")}
+          >
+            Exclude
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm text-error"
+            aria-label="Delete selected cuts"
+            disabled={!selectedSegmentIds().size}
+            onClick={() => {
+              editSelection("delete");
+              focusAfterRemoval(0);
+            }}
+          >
+            Delete
+          </button>
+        </div>
         <ol ref={(el) => (list = el)} class="cuts-list" aria-label="Selected cuts">
           <For each={segments().map((segment, index) => segmentKey(segment.id, index))}>
             {(id) => {
@@ -232,6 +287,20 @@ export function CutsView() {
                         data-segment-id={id}
                         data-drop={dropSide(index())}
                       >
+                        <label class="cut-selection" title="Select for batch editing">
+                          <input
+                            class="checkbox checkbox-sm checkbox-primary"
+                            type="checkbox"
+                            checked={selectedSegmentIds().has(id)}
+                            aria-label={`Select cut ${index() + 1} for batch editing: ${name()}`}
+                            onChange={(event) => {
+                              const selected = new Set(selectedSegmentIds());
+                              if (event.currentTarget.checked) selected.add(id);
+                              else selected.delete(id);
+                              setSelectedSegmentIds(selected);
+                            }}
+                          />
+                        </label>
                         <Show when={segments().length > 1}>
                           <span
                             class="cut-grip"
@@ -409,7 +478,7 @@ export function CutsView() {
                                 class="btn btn-ghost btn-sm btn-square"
                                 title="Play cut"
                                 aria-label={`Play cut ${index() + 1}`}
-                                aria-keyshortcuts="P"
+                                aria-keyshortcuts={workspace.editor.shortcut("P")}
                                 onClick={() => workspace.preview.playActiveSegment(false)}
                               >
                                 <Play size={16} aria-hidden="true" />
@@ -418,7 +487,7 @@ export function CutsView() {
                                 class="btn btn-ghost btn-sm btn-square"
                                 title="Loop cut"
                                 aria-label={`Loop cut ${index() + 1}`}
-                                aria-keyshortcuts="L"
+                                aria-keyshortcuts={workspace.editor.shortcut("L")}
                                 onClick={workspace.preview.toggleLoopSelectedSegment}
                               >
                                 <Repeat2 size={16} aria-hidden="true" />
@@ -430,13 +499,7 @@ export function CutsView() {
                                 onClick={() => {
                                   const removed = index();
                                   workspace.editor.removeSegment(removed);
-                                  requestAnimationFrame(() => {
-                                    const row = list?.children[removed] ?? list?.lastElementChild;
-                                    (
-                                      row?.querySelector<HTMLButtonElement>(".cut-select") ??
-                                      document.getElementById("cuts-tab")
-                                    )?.focus();
-                                  });
+                                  focusAfterRemoval(removed);
                                 }}
                               >
                                 <Trash2 size={16} />

@@ -3,15 +3,18 @@ import * as Atom from "effect/reactivity/Atom";
 import type { ServerState } from "../../app/server";
 import { syncCommand } from "../../app/syncCommand";
 import type * as EffectApiTypes from "../../generated/effect-api";
-import { type Accessor, type Setter } from "solid-js";
-import { frameDuration } from "./frame";
+import { onCleanup, type Accessor, type Setter } from "solid-js";
+import { frameNavigation } from "./frame";
+import { shortcutDefaults, type ShortcutKey } from "../settings/model";
 import { createInputDrafts, type EditorInteraction } from "./inputDrafts";
 import {
+  editSelectedSegments,
   moveSegment as moveSegments,
   moveSegmentTo,
   removeSegment as removeSegments,
   resizeSegmentInteractive,
   splitSegment,
+  type SelectionAction,
 } from "./segmentEditing";
 import {
   createTimelineHistory,
@@ -71,6 +74,10 @@ export function createEditorController(deps: {
       labelErrors: {} as Record<string, string>,
     }),
   );
+  const selectedSegmentIdsAtom = Atom.keepAlive(Atom.make<ReadonlySet<string>>(new Set<string>()));
+  const selectedSegmentIds = useAtomValue(() => selectedSegmentIdsAtom);
+  const setSelectedSegmentIds = (ids: ReadonlySet<string>) =>
+    registry.set(selectedSegmentIdsAtom, ids);
   const observedInteraction = useAtomValue(() => interactionAtom);
   const interaction = () => {
     observedInteraction();
@@ -100,6 +107,8 @@ export function createEditorController(deps: {
       registry.set(timelineAtom, value);
       if (value.present.segments === segments) return;
       const ids = new Set(value.present.segments.map((segment) => segment.id));
+      const selected = registry.get(selectedSegmentIdsAtom);
+      if (selected.size) setSelectedSegmentIds(new Set([...selected].filter((id) => ids.has(id))));
       const retain = <A>(drafts: Record<string, A>) =>
         Object.fromEntries(Object.entries(drafts).filter(([id]) => ids.has(id)));
       registry.update(interactionAtom, (state) => ({
@@ -132,6 +141,7 @@ export function createEditorController(deps: {
     }));
   const replaceTimeline = (value: TimelineHistory) => {
     registry.set(dragOrigin, undefined);
+    setSelectedSegmentIds(new Set());
     const hadDraft = present().inMs !== undefined || present().outMs !== undefined;
     setActiveIndex();
     clearInputDrafts();
@@ -353,6 +363,11 @@ export function createEditorController(deps: {
     clearDraft();
     clearInputDrafts();
   };
+  const editSelection = (action: SelectionAction) => {
+    const current = present().segments;
+    const next = editSelectedSegments(current, registry.get(selectedSegmentIdsAtom), action);
+    if (next !== current) updateTimeline({ segments: next });
+  };
   const removeSegment = (index: number) => {
     const active = activeSegmentIndex();
     const next = removeSegments(present().segments, index);
@@ -489,22 +504,55 @@ export function createEditorController(deps: {
   const undo = () => applyHistoryTransition(undoTimeline);
   const redo = () => applyHistoryTransition(redoTimeline);
 
+  const preferences = useAtomValue(() => deps.server.preferences.value);
+  const shortcuts = () => preferences().shortcuts ?? shortcutDefaults;
+  const shortcut = (letter: ShortcutKey) => shortcuts().charAt(shortcutDefaults.indexOf(letter));
+  const adjacentFrame = frameNavigation(deps.server);
+  let stepping = false;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+  const step = (direction: -1 | 1, kind: "frame" | "keyframe" = "frame") => {
+    const media = deps.selected();
+    if (!media || stepping) return;
+    stepping = true;
+    deps.pausePlayback();
+    const current = timeline();
+    const active = () => !disposed && deps.selected() === media && timeline() === current;
+    adjacentFrame(media, current.present.playheadMs, direction, kind)
+      .then((time) => {
+        stepping = false;
+        if (!active()) return;
+        if (time === undefined || time > media.durationMs)
+          setEditorStatus(
+            `No ${direction < 0 ? "earlier" : "later"} ${kind} found in this window.`,
+          );
+        else updateTimeline({ playheadMs: time });
+      })
+      .catch(() => {
+        stepping = false;
+        if (active())
+          setEditorStatus("Source timestamps unavailable. Refresh the library and try again.");
+      });
+  };
   const dispatchShortcut = (event: {
     key: string;
     shiftKey: boolean;
     ctrlKey: boolean;
     metaKey: boolean;
   }) => {
-    if (event.shiftKey && (event.key === "/" || event.key === "?")) {
+    const action = shortcutDefaults.charAt(shortcuts().indexOf(event.key.toUpperCase()));
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() === "z" && !event.shiftKey) undo();
+      else if (["y", "z"].includes(event.key.toLowerCase())) redo();
+      else return false;
+    } else if (event.shiftKey && (event.key === "/" || event.key === "?")) {
       deps.setShortcutHelpOpen(true);
     } else if (event.key === "," || event.key === ".") {
-      const step = frameDuration(deps.selected()) || 1000;
-      updateTimeline({
-        playheadMs: Math.max(
-          0,
-          Math.min(duration(), playheadMs() + (event.key === "," ? -step : step)),
-        ),
-      });
+      step(event.key === "," ? -1 : 1);
+    } else if (event.key === "[" || event.key === "]") {
+      step(event.key === "[" ? -1 : 1, "keyframe");
     } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       updateTimeline({
         playheadMs: Math.max(
@@ -514,24 +562,24 @@ export function createEditorController(deps: {
       });
     } else if (event.key === " ") {
       deps.togglePlayback();
-    } else if (event.key.toLowerCase() === "i" || event.key.toLowerCase() === "o") {
-      if (event.key.toLowerCase() === "i") startSegmentAt(deps.watchedPosition());
+    } else if (action === "I" || action === "O") {
+      if (action === "I") startSegmentAt(deps.watchedPosition());
       else setMarker("outMs", deps.watchedPosition());
-    } else if (event.key.toLowerCase() === "c") {
+    } else if (action === "C") {
       newSegment();
-    } else if (event.key.toLowerCase() === "b") {
+    } else if (action === "B") {
       splitActiveSegment();
     } else if (event.key === "Delete" || event.key === "Backspace") {
       const index = activeSegmentIndex();
       if (index === undefined) return false;
       removeSegment(index);
-    } else if (event.key.toLowerCase() === "p") {
+    } else if (action === "P") {
       deps.playActiveSegment(false);
-    } else if (event.key.toLowerCase() === "l") {
+    } else if (action === "L") {
       deps.playActiveSegment(true);
-    } else if (event.key.toLowerCase() === "r") {
+    } else if (action === "R") {
       deps.playOrderedSegments();
-    } else if (event.key.toLowerCase() === "e") {
+    } else if (action === "E") {
       void deps.createClips();
     } else if (event.key === "Escape") {
       if (
@@ -542,15 +590,12 @@ export function createEditorController(deps: {
       ) {
         newSegment();
       } else return false;
-    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-      if (event.shiftKey) redo();
-      else undo();
-    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
-      redo();
     } else return false;
     return true;
   };
   return {
+    step,
+    shortcut,
     dispatchShortcut,
     editorStatus,
     setEditorStatus,
@@ -588,6 +633,9 @@ export function createEditorController(deps: {
     startSegmentAt,
     previewMarker,
     addSegment,
+    selectedSegmentIds,
+    setSelectedSegmentIds,
+    editSelection,
     removeSegment,
     moveSegment,
     updateSegment,

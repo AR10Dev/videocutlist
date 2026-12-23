@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { useWorkspace } from "../../app/WorkspaceContext";
 import { useServerAtom } from "../../app/server";
 import { createProjectToolsSession } from "./import";
@@ -75,13 +75,69 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
               {workspace.projects.saveState() === "saving" ? "Saving…" : "Save project"}
             </button>
           </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              class="btn btn-sm"
+              disabled={
+                !workspace.activeItemId() ||
+                workspace.dirty() ||
+                workspace.projects.saveState() === "saving"
+              }
+              onClick={() => workspace.projects.duplicate()}
+            >
+              Duplicate project
+            </button>
+            <button
+              class="btn btn-sm"
+              disabled={pending() || !workspace.activeItemId()}
+              onClick={() => tools.export("json")}
+            >
+              Download project JSON
+            </button>
+          </div>
+          <Show when={workspace.revision() > 1}>
+            <details>
+              <summary>Revision history</summary>
+              <p class="text-sm">
+                Open a previous save as a draft. Save to restore it, or reload to discard it. Up to
+                25 previous revisions are kept.
+              </p>
+              <form
+                class="flex flex-wrap gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  workspace.projects.openRevision(
+                    Number(new FormData(event.currentTarget).get("revision")),
+                  );
+                }}
+              >
+                <input
+                  class="input input-sm w-28"
+                  required
+                  type="number"
+                  name="revision"
+                  aria-label="Previous revision"
+                  min={Math.max(1, workspace.revision() - 25)}
+                  max={workspace.revision() - 1}
+                  value={workspace.revision() - 1}
+                />
+                <button
+                  class="btn btn-sm"
+                  disabled={workspace.dirty() || workspace.projects.loadPending()}
+                >
+                  Open revision
+                </button>
+              </form>
+            </details>
+          </Show>
         </section>
         <details class="mt-4">
           <summary>Interchange</summary>
           <p class="text-xs text-base-content/80">Project ID: {workspace.projectId()}</p>
           <p class="text-sm text-base-content/70">
             Import a project JSON, CSV cut list, or chapters text. Legacy project JSON requires its
-            media to be selected.
+            media to be selected. Chapters include every cut and lose exclusion flags. Use CSV to
+            keep them.
           </p>
           <label for="import-cut-list">Import cut list</label>
           <input
@@ -112,6 +168,11 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
           </div>
         </details>
         <ProjectBrowser />
+        <Show when={workspace.projects.relink()}>
+          <p role="alert">
+            A video is missing or changed. Close project tools and choose a replacement in Media.
+          </p>
+        </Show>
         <p class="project-message" role="status" aria-live="polite">
           {workspace.status()}
         </p>

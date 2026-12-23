@@ -1,8 +1,12 @@
+import { useAtomValue } from "@effect/atom-solid";
 import { createEffect, createSignal, onSettled, For, Show } from "solid-js";
 import { ArrowLeft } from "@lucide/solid";
 import { canStreamPreview } from "../preview/model";
 import {
   appearances,
+  playbackRates,
+  shortcutDefaults,
+  shortcutActions,
   maxFilenameTemplateLength,
   mediaRootStatusPresentation,
   validFilenameTemplateLength,
@@ -34,6 +38,8 @@ export function SettingsView(props: { onClose: () => void }) {
   let closeButton: HTMLButtonElement | undefined;
   onSettled(() => closeButton?.focus());
   const workspace = useWorkspace();
+  const scan = useAtomValue(() => workspace.library.view);
+  const rescanPending = () => scan().refreshing || scan().scanActive;
   const desktop = workspace.server.desktop;
   const local = desktop?.server === "";
   const sections = allSections.filter(([id]) => !local || id !== "mcp");
@@ -49,11 +55,9 @@ export function SettingsView(props: { onClose: () => void }) {
     settingsPending,
     serverSettingsLoading,
     loadServerSettings,
-    rescanPending,
     saveSettings,
     resetBrowserPreferences,
     saveRuntimeSettings,
-    rescanLibrary,
   } = workspace.settings;
   const { diagnostics, waveformVisible, setWaveformVisibility } = workspace.preview;
   return (
@@ -130,28 +134,70 @@ export function SettingsView(props: { onClose: () => void }) {
             <div>
               <h4>Playback</h4>
               <label>
+                Preview speed
+                <select
+                  class="select select-sm"
+                  value={settings().playbackRate ?? 1}
+                  onChange={(event) => {
+                    const rate = playbackRates.find(
+                      (rate) => rate === Number(event.currentTarget.value),
+                    );
+                    if (rate) saveSettings({ playbackRate: rate });
+                  }}
+                >
+                  <For each={playbackRates}>{(rate) => <option value={rate}>{rate}×</option>}</For>
+                </select>
+              </label>
+              <label class="min-h-11">
                 <input
-                  class="checkbox checkbox-sm"
+                  class="checkbox"
                   type="checkbox"
                   checked={settings().muted}
                   onChange={(event) => saveSettings({ muted: event.currentTarget.checked })}
-                />{" "}
+                />
                 Mute previews
               </label>
-              <label class="mt-3">
+              <label class="min-h-11">
                 <input
-                  class="checkbox checkbox-sm"
+                  class="checkbox"
                   type="checkbox"
                   checked={waveformVisible()}
                   onChange={(event) => setWaveformVisibility(event.currentTarget.checked)}
-                />{" "}
+                />
                 Show waveform
               </label>
             </div>
           </div>
+          <h4>Keyboard shortcuts</h4>
+          <p class="control-help">Choosing a letter already in use swaps the two shortcuts.</p>
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <For each={Object.values(shortcutActions)}>
+              {(label, index) => (
+                <label>
+                  {label}
+                  <select
+                    class="select select-sm w-full"
+                    value={(settings().shortcuts ?? shortcutDefaults).charAt(index())}
+                    onChange={(event) => {
+                      const keys = (settings().shortcuts ?? shortcutDefaults).split("");
+                      const key = event.currentTarget.value;
+                      const other = keys.indexOf(key);
+                      if (other !== -1) keys[other] = keys[index()]!;
+                      keys[index()] = key;
+                      saveSettings({ shortcuts: keys.join("") });
+                    }}
+                  >
+                    <For each={"ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")}>
+                      {(key) => <option value={key}>{key}</option>}
+                    </For>
+                  </select>
+                </label>
+              )}
+            </For>
+          </div>
           <div class="settings-reset">
             <p>
-              Reset appearance, playback and export defaults for this{" "}
+              Reset appearance, shortcuts, playback, detection padding and export defaults for this{" "}
               {desktop ? "workspace" : "browser"}.
             </p>
             <button class="btn btn-sm" type="button" onClick={() => void resetBrowserPreferences()}>
@@ -232,11 +278,16 @@ export function SettingsView(props: { onClose: () => void }) {
             <button
               class="btn btn-ghost btn-sm"
               type="button"
-              onClick={() => void rescanLibrary()}
+              onClick={() => workspace.refreshMedia()}
               disabled={rescanPending() || settingsPending()}
             >
               {rescanPending() ? "Rescanning…" : "Rescan library"}
             </button>
+            <p role="status">
+              {scan().refreshError ||
+                scan().scanError ||
+                (rescanPending() ? "Scanning media…" : scan().scanWarning || scan().libraryMessage)}
+            </p>
           </div>
         </section>
         <section
@@ -248,12 +299,12 @@ export function SettingsView(props: { onClose: () => void }) {
           </h3>
           <p>
             {local
-              ? "Choose the export folder in the workspace picker."
+              ? "Choose a folder or save beside each source in the Export panel."
               : "Destinations are deployment-managed and read-only."}{" "}
             Original media is never modified.
           </p>
           <ul aria-label="Destination settings">
-            <For each={runtimeSettings()?.destinations}>
+            <For each={local ? workspace.export.destinations() : runtimeSettings()?.destinations}>
               {(destination) => (
                 <li>
                   <strong>{destination.label}</strong>

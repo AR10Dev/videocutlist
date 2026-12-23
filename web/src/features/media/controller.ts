@@ -164,6 +164,7 @@ export function createLibraryController(
               uncertainRefreshKey,
               uncertainCommandFailure(error, [
                 "origin_forbidden",
+                "refresh_unavailable",
                 "library_busy",
                 "invalid_idempotency_key",
                 "idempotency_conflict",
@@ -220,7 +221,24 @@ export function createLibraryController(
     });
   }
 
+  const scanWarning = Atom.make((get) => {
+    const roots = Object.entries(value(get(libraryStatus))?.roots ?? {});
+    const partial = roots
+      .filter(([, root]) => root.errorCode === "scan_partial")
+      .map(([alias]) => alias);
+    const failed = roots.filter(([, root]) => root.state === "failed").map(([alias]) => alias);
+    return [
+      partial.length
+        ? `Skipped unreadable videos in ${partial.join(", ")}. Repair them and refresh.`
+        : "",
+      failed.length ? `Scan failed for ${failed.join(", ")}. Check the files and permissions.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  });
   const view = Atom.make((get) => ({
+    scanWarning: get(scanWarning),
+    refreshError: errorMessage(get(refreshCommand)),
     ...get(pages),
     loadingMore: get(loadMoreCommand).waiting,
     refreshing: get(refreshCommand).waiting,

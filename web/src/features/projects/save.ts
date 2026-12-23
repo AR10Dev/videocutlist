@@ -95,7 +95,7 @@ export function createProjectSave(
       return yield* Effect.fail(
         new Error(
           failure instanceof ApiFailure
-            ? failure.code === "invalid_project"
+            ? failure.code === "invalid_project" || failure.code === "source_changed"
               ? failure.message
               : `Project save failed (${failure.status}). Retry when ready.`
             : "Project save failed. Retry when ready.",

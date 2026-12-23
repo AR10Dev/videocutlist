@@ -1,7 +1,6 @@
-import { createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Tooltip } from "@kobalte/core/tooltip";
-import { frameDuration } from "../editor/frame";
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -28,6 +27,7 @@ type PlaybackButtonProps = {
   pressed?: boolean;
   disabled?: boolean;
   keyshortcuts?: string;
+  control?: "in" | "out" | "selected";
   onClick: () => void;
 };
 
@@ -45,6 +45,7 @@ function PlaybackButton(props: PlaybackButtonProps) {
         type="button"
         aria-label={props.label}
         aria-pressed={props.pressed === undefined ? undefined : props.pressed ? "true" : "false"}
+        data-control={props.control}
         aria-keyshortcuts={props.keyshortcuts}
         onClick={props.onClick}
         disabled={props.disabled}
@@ -70,15 +71,16 @@ export function PreviewPlayer() {
     workspace.preview.setVideo(undefined);
   });
 
-  const step = (direction: -1 | 1) => {
-    const amount = frameDuration(workspace.selected()) || 1000;
-    workspace.editor.updateTimeline({
-      playheadMs: Math.max(
-        0,
-        Math.min(workspace.editor.duration(), workspace.editor.playheadMs() + direction * amount),
-      ),
-    });
-  };
+  const { step, shortcut } = workspace.editor;
+  createEffect(
+    () => workspace.settings.settings().playbackRate ?? 1,
+    (rate) => {
+      if (videoElement) {
+        videoElement.defaultPlaybackRate = rate;
+        videoElement.playbackRate = rate;
+      }
+    },
+  );
   const togglePlayback = () => workspace.preview.togglePlayback();
   const fullscreen = () => {
     const request = !document.fullscreenElement
@@ -134,8 +136,8 @@ export function PreviewPlayer() {
         ) : null}
         {!canStreamPreview() && (
           <p class="preview-overlay" role="status">
-            Preview is unavailable in this browser. Use the I and O keyboard shortcuts to set
-            markers manually.
+            Preview is unavailable in this browser. Use the {shortcut("I")} and {shortcut("O")}{" "}
+            keyboard shortcuts to set markers manually.
           </p>
         )}
         {workspace.preview.previewStatus() && (
@@ -199,7 +201,7 @@ export function PreviewPlayer() {
             <PlaybackButton label="Previous cut" onClick={() => jumpToCut(-1)}>
               <ChevronsLeft size={18} aria-hidden="true" />
             </PlaybackButton>
-            <PlaybackButton label="Previous preview step" keyshortcuts="," onClick={() => step(-1)}>
+            <PlaybackButton label="Previous frame" keyshortcuts="," onClick={() => step(-1)}>
               <SkipBack size={18} aria-hidden="true" />
             </PlaybackButton>
             <PlaybackButton
@@ -215,7 +217,7 @@ export function PreviewPlayer() {
                 <Play fill="currentColor" size={18} aria-hidden="true" />
               )}
             </PlaybackButton>
-            <PlaybackButton label="Next preview step" keyshortcuts="." onClick={() => step(1)}>
+            <PlaybackButton label="Next frame" keyshortcuts="." onClick={() => step(1)}>
               <SkipForward size={18} aria-hidden="true" />
             </PlaybackButton>
             <PlaybackButton label="Next cut" onClick={() => jumpToCut(1)}>
@@ -225,7 +227,8 @@ export function PreviewPlayer() {
             <PlaybackButton
               label="Set in"
               variant="marker"
-              keyshortcuts="I"
+              control="in"
+              keyshortcuts={shortcut("I")}
               onClick={() => workspace.editor.startSegmentAt(workspace.preview.watchedPosition())}
             >
               <LogIn size={16} aria-hidden="true" />
@@ -233,7 +236,8 @@ export function PreviewPlayer() {
             <PlaybackButton
               label="Set out"
               variant="marker"
-              keyshortcuts="O"
+              control="out"
+              keyshortcuts={shortcut("O")}
               onClick={() =>
                 workspace.editor.setMarker("outMs", workspace.preview.watchedPosition())
               }
@@ -242,7 +246,8 @@ export function PreviewPlayer() {
             </PlaybackButton>
             <PlaybackButton
               label="Play selected segment"
-              keyshortcuts="P"
+              control="selected"
+              keyshortcuts={shortcut("P")}
               disabled={!workspace.editor.activeSegment() || !canStreamPreview()}
               onClick={() => workspace.preview.playActiveSegment(false)}
             >
@@ -250,7 +255,7 @@ export function PreviewPlayer() {
             </PlaybackButton>
             <PlaybackButton
               label="Preview selected segments"
-              keyshortcuts="R"
+              keyshortcuts={shortcut("R")}
               disabled={!workspace.editor.present().segments.length || !canStreamPreview()}
               onClick={workspace.preview.playOrderedSegments}
             >

@@ -29,10 +29,10 @@ const kindDescription: Record<DetectionKind, string> = {
   scene: "Find visual change points without adding segments.",
 };
 
-const candidateLabel = (candidate: Candidate, durationMs: number) => {
+const candidateLabel = (candidate: Candidate, durationMs: number, padding: number) => {
   const pointMs = candidatePointMs(candidate);
   if (pointMs !== undefined) return `Scene change at ${formatTime(pointMs, durationMs)}`;
-  const range = candidateRange(candidate);
+  const range = candidateRange(candidate, durationMs, padding);
   if (!range) return "Invalid candidate";
   return `${formatTime(range.startMs, durationMs)} – ${formatTime(range.endMs, durationMs)}`;
 };
@@ -40,6 +40,7 @@ const candidateLabel = (candidate: Candidate, durationMs: number) => {
 export function DetectionView() {
   const workspace = useWorkspace();
   const confirm = useConfirmation();
+  const padding = () => workspace.settings.settings().detectionPaddingMs ?? 0;
   const options = workspace.detection.detectionOptions;
   const setOptions = workspace.detection.setDetectionOptions;
   const starting = workspace.detection.detectionStarting;
@@ -85,7 +86,7 @@ export function DetectionView() {
       workspace.preview.playDetectionPoint(pointMs);
       return;
     }
-    const range = candidateRange(candidate);
+    const range = candidateRange(candidate, workspace.editor.duration(), padding());
     if (!range) {
       workspace.detection.setDetectionStatus("That candidate has invalid playback bounds.");
       return;
@@ -303,6 +304,45 @@ export function DetectionView() {
             class="option-fields"
             disabled={active()}
           >
+            <div class="flex flex-wrap gap-2">
+              <button
+                class="btn btn-sm"
+                type="button"
+                onClick={() =>
+                  setOptions({ noiseDb: -35, minDurationMs: 350, sceneThreshold: 0.25 })
+                }
+              >
+                Speech
+              </button>
+              <button
+                class="btn btn-sm"
+                type="button"
+                onClick={() =>
+                  setOptions({ noiseDb: -50, minDurationMs: 1500, sceneThreshold: 0.5 })
+                }
+              >
+                Long pauses
+              </button>
+            </div>
+            <label>
+              Range padding
+              <select
+                class="select select-sm"
+                value={padding()}
+                onChange={(event) =>
+                  workspace.settings.saveSettings({
+                    detectionPaddingMs: Number(event.currentTarget.value),
+                  })
+                }
+              >
+                <For each={[0, 50, 100, 250, 500, 1000, 2000, 5000]}>
+                  {(ms) => <option value={ms}>{ms} ms</option>}
+                </For>
+              </select>
+              <span class="control-help">
+                Extend both ends when previewing and adding ranges. Overlapping cuts are skipped.
+              </span>
+            </label>
             <label>
               Silence threshold (dB)
               <input
@@ -412,7 +452,7 @@ export function DetectionView() {
                   <li
                     tabindex={index() === reviewIndex() ? 0 : -1}
                     aria-current={index() === reviewIndex() ? "true" : undefined}
-                    aria-label={`Detection candidate ${index() + 1}: ${candidateLabel(candidate, workspace.editor.duration())}`}
+                    aria-label={`Detection candidate ${index() + 1}: ${candidateLabel(candidate, workspace.editor.duration(), padding())}`}
                     aria-keyshortcuts={
                       candidate.source === "scene"
                         ? "R X N Delete Backspace"
@@ -427,7 +467,9 @@ export function DetectionView() {
                         <Show when={candidate.source !== "scene"}>
                           <span class="badge badge-sm">{kindLabel[candidate.source]}</span>
                         </Show>
-                        <strong>{candidateLabel(candidate, workspace.editor.duration())}</strong>
+                        <strong>
+                          {candidateLabel(candidate, workspace.editor.duration(), padding())}
+                        </strong>
                       </div>
                     </div>
                     <div class="detection-candidate-actions">

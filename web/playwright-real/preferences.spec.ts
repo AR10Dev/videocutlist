@@ -1,6 +1,59 @@
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
-import { openRealMedia as openMedia, saveProject, openTask, newProject, setRange } from "./actions";
+import {
+  addSelectedMediaToProject,
+  openRealMedia as openMedia,
+  saveProject,
+  openTask,
+  newProject,
+  setRange,
+} from "./actions";
+
+test("source frames, keyframes and editing preferences follow the selected media", async ({
+  page,
+}) => {
+  await openMedia(page);
+  const playhead = page.getByLabel("Timeline playhead");
+  await playhead.fill("0");
+  await page.getByRole("button", { name: "Next frame", exact: true }).click();
+  await expect(playhead).toHaveValue("42");
+  await page.keyboard.press(".");
+  await expect(playhead).toHaveValue("83");
+  await page.keyboard.press(",");
+  await expect(playhead).toHaveValue("42");
+  await page.keyboard.press("]");
+  await expect(playhead).toHaveValue("9333");
+  await page.keyboard.press("[");
+  await expect(playhead).toHaveValue("0");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("combobox", { name: "Preview speed" }).selectOption("1.5");
+  await page.getByRole("combobox", { name: "Mark in" }).selectOption("O");
+  await expect(page.getByRole("combobox", { name: "Mark out" })).toHaveValue("I");
+  await page.getByRole("button", { name: "Back to editor" }).click();
+  await addSelectedMediaToProject(page);
+  await saveProject(page);
+  await openTask(page, "Detection");
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.getByRole("button", { name: "Speech", exact: true }).click();
+  await expect(page.getByLabel("Silence threshold", { exact: false })).toHaveValue("-35");
+  await page.getByRole("combobox", { name: "Range padding" }).selectOption("250");
+  await openMedia(page);
+  await expect(page.locator("video")).toHaveJSProperty("playbackRate", 1.5);
+  await expect(page.getByRole("button", { name: "Set in", exact: true })).toHaveAttribute(
+    "aria-keyshortcuts",
+    "O",
+  );
+  const timeline = page.getByRole("heading", { name: "Timeline", exact: true });
+  await playhead.fill("1000");
+  await timeline.press("o");
+  await playhead.fill("2000");
+  await timeline.press("i");
+  await openTask(page, "Cuts");
+  await expect(page.getByRole("button", { name: "Select cut 1" })).toContainText("00:01.000");
+  await openTask(page, "Detection");
+  await page.getByText("Advanced", { exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Range padding" })).toHaveValue("250");
+});
 
 test("browser export defaults never silently change a saved project's options", async ({
   page,

@@ -34,6 +34,8 @@ const projectHeader = loose({
 const projectItemHeader = loose({
   id: Schema.String.check(Schema.isPattern(/^i_[A-Za-z0-9_-]{12,64}$/)),
   mediaId: Schema.String.check(Schema.isPattern(/^m_[A-Za-z0-9_-]{43}$/)),
+  sourceFingerprint: Schema.optionalKey(Schema.String),
+  mediaName: Schema.optionalKey(Schema.String),
   segments: Schema.Array(Schema.Unknown),
   exportOptions: jsonObject,
 });

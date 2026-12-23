@@ -182,6 +182,7 @@ test("root and nested media pagers append independently", async ({ page, app }) 
   if (!first || !second) throw new Error("The fixture must contain two media files.");
   await page.route(browser, (route) => {
     const { searchParams } = new URL(route.request().url());
+    if (searchParams.has("sort")) return route.continue();
     const nested = searchParams.has("folderId");
     const cursor = searchParams.get("cursor");
     const next = nested ? "nested-next" : "root-next";
@@ -198,6 +199,13 @@ test("root and nested media pagers append independently", async ({ page, app }) 
   const folders = library.getByRole("navigation", { name: "Media folders" });
   const select = { name: `Select ${second.name}` };
   await expect(folders.getByRole("button", select)).toHaveCount(0);
+  const filter = library.getByRole("searchbox", { name: "Search library" });
+  await filter.fill(second.name.toUpperCase());
+  await expect(folders.getByRole("button", select)).toHaveCount(1);
+  await library.getByRole("combobox", { name: "File type" }).selectOption("m2ts");
+  await expect(folders.getByText("No matching files.")).toBeVisible();
+  await library.getByRole("combobox", { name: "File type" }).selectOption("");
+  await filter.clear();
   await library.getByRole("button", { name: "Load more", exact: true }).press("Enter");
   await expect(folders.getByRole("button", select)).toBeFocused();
   const nested = folders.getByRole("list", { name: "Virtual folders", exact: true });
@@ -206,11 +214,10 @@ test("root and nested media pagers append independently", async ({ page, app }) 
   await expect(nested.getByRole("button", select)).toBeFocused();
   await expect(folders.getByRole("button", select)).toHaveCount(2);
   await expect(library.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
-  const filter = library.getByRole("searchbox", { name: "Filter loaded files" });
   await filter.fill(" missing video ");
-  await expect(folders.getByText("No matching files loaded.")).toBeVisible();
+  await expect(folders.getByText("No matching files.")).toBeVisible();
   await filter.fill(second.name.toUpperCase());
-  await expect(folders.getByRole("button", select)).toHaveCount(2);
+  await expect(folders.getByRole("button", select)).toHaveCount(1);
   await expect(folders.getByRole("button", { name: `Select ${first.name}` })).toHaveCount(0);
   await filter.clear();
   await expect(folders.getByRole("button", { name: `Select ${first.name}` })).toHaveCount(2);
