@@ -10,6 +10,42 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
+func TestProjectHistory(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDatabase(ctx, filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	store, err := NewProjectStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved ProjectRecord
+	for i := range 27 {
+		record, err := store.Save(ctx, "test", int64(i), `{"name":"test"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			saved = record
+		}
+	}
+	if _, err := store.Revision(ctx, "test", 1); !errors.Is(err, ErrProjectNotFound) {
+		t.Fatal(err)
+	}
+	if r, err := store.Revision(ctx, "test", 2); err != nil || r != saved {
+		t.Fatalf("revision=%+v err=%v", r, err)
+	}
+	if _, err := store.Save(ctx, "test", 2, saved.DocumentJSON); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatal(err)
+	}
+}
+
 func TestProjectSaveWhenDatabaseFull(t *testing.T) {
 	ctx := t.Context()
 	db, err := OpenDatabase(ctx, filepath.Join(t.TempDir(), "full.db"))

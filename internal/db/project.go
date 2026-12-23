@@ -102,6 +102,15 @@ func (s *ProjectStore) List(ctx context.Context, cursor string, limit int) (proj
 func (s *ProjectStore) Get(ctx context.Context, id string) (ProjectRecord, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id, revision, document_json, created_at, updated_at
 FROM projects WHERE id = ?`, id)
+	return readProject(row)
+}
+
+func (s *ProjectStore) Revision(ctx context.Context, id string, revision int64) (ProjectRecord, error) {
+	return readProject(s.db.QueryRowContext(ctx, `SELECT p.id, r.revision, r.document_json, p.created_at, r.updated_at
+FROM project_revisions r JOIN projects p ON p.id = r.project_id WHERE r.project_id = ? AND r.revision = ?`, id, revision))
+}
+
+func readProject(row *sql.Row) (ProjectRecord, error) {
 	record, err := scanProject(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectRecord{}, ErrProjectNotFound
@@ -222,12 +231,7 @@ func (s *ProjectStore) SaveCommand(ctx context.Context, id string, expectedRevis
 }
 
 func (s *ProjectStore) getTx(tx *sql.Tx, id string) (ProjectRecord, error) {
-	row := tx.QueryRow(`SELECT id, revision, document_json, created_at, updated_at FROM projects WHERE id = ?`, id)
-	record, err := scanProject(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ProjectRecord{}, ErrProjectNotFound
-	}
-	return record, err
+	return readProject(tx.QueryRow(`SELECT id, revision, document_json, created_at, updated_at FROM projects WHERE id = ?`, id))
 }
 
 func scanProject(row rowScanner) (ProjectRecord, error) {
