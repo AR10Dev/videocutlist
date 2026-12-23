@@ -1,4 +1,3 @@
-import type * as EffectApiTypes from "../../generated/effect-api";
 import { useAtomValue } from "@effect/atom-solid";
 import { Cause, Effect } from "effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -7,7 +6,9 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getOwner, onCleanup } from "solid-js";
 import { apiErrorCode, type ApiClient } from "../../api";
 import type {
-  GetMCPSettings200,
+  GetMCPSettings200 as MCPSettings,
+  MCPCredentialCreate,
+  RuntimeSettings as ServerRuntimeSettings,
   SettingsResponse as GeneratedSettingsResponse,
 } from "../../generated/effect-api";
 import { runServerMutation, serverResultError, type ServerState } from "../../app/server";
@@ -24,9 +25,6 @@ type LibraryRoot = {
   message?: string;
   reasonCode?: string;
 };
-type ServerRuntimeSettings = EffectApiTypes.SettingsResponse["settings"];
-type MCPSettings = GetMCPSettings200;
-type MCPCredentialCreate = EffectApiTypes.MCPCredentialCreate;
 
 const originMessage =
   "This browser origin is not allowed by the server. Check the deployment CORS settings.";
@@ -480,9 +478,9 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
     if (settingsPending() || mcpPending() || mcpLoading()) return;
     registry.set(open, undefined);
   };
-  const saveRuntimeSettings = (changes: Partial<ServerRuntimeSettings>, successMessage: string) => {
+  const saveRuntimeSettings = (changes: Partial<ServerRuntimeSettings>) => {
     if (!disposed && !settingsPending() && !serverSettingsLoading())
-      registry.set(settingsSave, { changes, successMessage });
+      registry.set(settingsSave, { changes, successMessage: "Processing settings saved." });
   };
   const mcpEnable = runtime.fn((enabled: boolean, get) =>
     get
@@ -534,19 +532,11 @@ export function createSettingsController(api: ApiClient, server: ServerState) {
     libraryRoots,
     settingsRevision,
     runtimeSettings,
-    administrator,
-    settingsLoad,
-    settingsSave,
     settingsPending,
     dispose,
     serverSettingsLoading,
     mcpDraftValue,
     updateMCPDraft,
-    mcp,
-    disclosure,
-    mcpLoad,
-    mcpMutation,
-    mcpEnable,
     mcpSettings,
     mcpStatus,
     mcpLoadError,

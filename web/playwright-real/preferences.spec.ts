@@ -263,6 +263,34 @@ test("full-screen settings show one section and keep drafts across navigation an
   await expect(draft).toHaveValue("Editing workstation");
 });
 
+test("processing limits round-trip counts, seconds and megabytes", async ({ page }) => {
+  const open = async () => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "Server", exact: true }).click();
+  };
+  await open();
+  const fields = [
+    ["Media scan depth limit", "11", "mediaMaxDepth", 11],
+    ["Preview grid (seconds)", "0.75", "previewGridMs", 750],
+    ["Disposable cache size (MB)", "256", "cacheMaxBytes", 256_000_000],
+  ] as const;
+  for (const [label, value, key, expected] of fields) {
+    const field = page.getByLabel(label, { exact: true });
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith("/api/v2/settings") && r.request().method() === "PUT",
+    );
+    await field.fill(value);
+    await field.blur();
+    const response = await saved;
+    expect(response.ok()).toBe(true);
+    expect(await response.json()).toMatchObject({ settings: { [key]: expected } });
+  }
+  await open();
+  for (const [label, value] of fields)
+    await expect(page.getByLabel(label, { exact: true })).toHaveValue(value);
+});
+
 test("leaving settings after narrowing the editor focuses the media toggle", async ({ page }) => {
   await openMedia(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();

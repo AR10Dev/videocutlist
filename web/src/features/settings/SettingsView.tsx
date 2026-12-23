@@ -1,3 +1,4 @@
+import type { RuntimeSettings } from "../../generated/effect-api";
 import { useAtomValue } from "@effect/atom-solid";
 import { createEffect, createSignal, onSettled, For, Show } from "solid-js";
 import { ArrowLeft } from "@lucide/solid";
@@ -60,6 +61,34 @@ export function SettingsView(props: { onClose: () => void }) {
     saveRuntimeSettings,
   } = workspace.settings;
   const { diagnostics, waveformVisible, setWaveformVisibility } = workspace.preview;
+
+  function processingInput(
+    key: Exclude<keyof RuntimeSettings, "destinations" | "mcpEnabled">,
+    label: string,
+    unit?: "seconds" | "MB",
+  ) {
+    const scale = unit === "seconds" ? 1000 : unit === "MB" ? 1_000_000 : 1;
+    const value = () => {
+      const current = runtimeSettings()?.[key];
+      return current == null ? "" : current / scale;
+    };
+    return (
+      <label>
+        {unit ? `${label} (${unit})` : label}
+        <input
+          class="input input-sm mt-1 w-full min-w-0"
+          type="number"
+          min={unit === "seconds" ? 0.001 : 1}
+          max={key === "exportLimit" || key === "previewGlobalLimit" ? 64 : undefined}
+          step={unit === "seconds" ? 0.1 : 1}
+          value={value()}
+          onChange={(event) =>
+            saveRuntimeSettings({ [key]: event.currentTarget.valueAsNumber * scale })
+          }
+        />
+      </label>
+    );
+  }
   return (
     <section class="settings-view" aria-labelledby="settings-heading">
       <header class="settings-heading">
@@ -348,165 +377,18 @@ export function SettingsView(props: { onClose: () => void }) {
             aria-label="Server processing limits"
           >
             <h4>Export</h4>
-            <label>
-              Export concurrency{" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="1"
-                max="64"
-                step="1"
-                value={runtimeSettings()?.exportLimit ?? ""}
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { exportLimit: event.currentTarget.valueAsNumber },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
+            {processingInput("exportLimit", "Export concurrency")}
             <h4>Preview</h4>
-            <label>
-              Preview global concurrency{" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="1"
-                max="64"
-                value={runtimeSettings()?.previewGlobalLimit ?? ""}
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { previewGlobalLimit: event.currentTarget.valueAsNumber },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
-            <label>
-              Preview before (seconds){" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="0.001"
-                step="0.1"
-                value={
-                  runtimeSettings()?.previewBeforeMs
-                    ? runtimeSettings()!.previewBeforeMs! / 1000
-                    : ""
-                }
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { previewBeforeMs: event.currentTarget.valueAsNumber * 1000 },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
-            <label>
-              Preview after (seconds){" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="0.001"
-                step="0.1"
-                value={
-                  runtimeSettings()?.previewAfterMs ? runtimeSettings()!.previewAfterMs! / 1000 : ""
-                }
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { previewAfterMs: event.currentTarget.valueAsNumber * 1000 },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
-            <label>
-              Preview maximum window (seconds){" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="0.001"
-                step="0.1"
-                value={
-                  runtimeSettings()?.previewMaxMs ? runtimeSettings()!.previewMaxMs! / 1000 : ""
-                }
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { previewMaxMs: event.currentTarget.valueAsNumber * 1000 },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
-            <label>
-              Preview grid (seconds){" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="0.001"
-                step="0.1"
-                value={
-                  runtimeSettings()?.previewGridMs ? runtimeSettings()!.previewGridMs! / 1000 : ""
-                }
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { previewGridMs: event.currentTarget.valueAsNumber * 1000 },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
+            {processingInput("previewGlobalLimit", "Preview global concurrency")}
+            {processingInput("previewBeforeMs", "Preview before", "seconds")}
+            {processingInput("previewAfterMs", "Preview after", "seconds")}
+            {processingInput("previewMaxMs", "Preview maximum window", "seconds")}
+            {processingInput("previewGridMs", "Preview grid", "seconds")}
             <h4>Library scan</h4>
-            <label>
-              Media scan file limit{" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="1"
-                value={runtimeSettings()?.mediaMaxFiles ?? ""}
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { mediaMaxFiles: event.currentTarget.valueAsNumber },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
-            <label>
-              Media scan depth limit{" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="1"
-                value={runtimeSettings()?.mediaMaxDepth ?? ""}
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { mediaMaxDepth: event.currentTarget.valueAsNumber },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
+            {processingInput("mediaMaxFiles", "Media scan file limit")}
+            {processingInput("mediaMaxDepth", "Media scan depth limit")}
             <h4>Cache</h4>
-            <label>
-              Disposable cache size (MB){" "}
-              <input
-                class="input input-sm mt-1 w-full min-w-0"
-                type="number"
-                min="1"
-                value={
-                  runtimeSettings()?.cacheMaxBytes
-                    ? runtimeSettings()!.cacheMaxBytes! / 1_000_000
-                    : ""
-                }
-                onChange={(event) =>
-                  void saveRuntimeSettings(
-                    { cacheMaxBytes: event.currentTarget.valueAsNumber * 1_000_000 },
-                    "Processing settings saved.",
-                  )
-                }
-              />
-            </label>
+            {processingInput("cacheMaxBytes", "Disposable cache size", "MB")}
           </fieldset>
         </section>
         <section

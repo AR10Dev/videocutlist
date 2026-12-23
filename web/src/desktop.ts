@@ -7,7 +7,7 @@ export type Profile = {
   auto: boolean;
 };
 
-export type ExportLocation = { id: string; folder: string; subfolder: string };
+type ExportLocation = { id: string; folder: string; subfolder: string };
 
 export type DesktopWorkspace = Pick<Profile, "id" | "server" | "exports"> & {
   locations: ExportLocation[];
