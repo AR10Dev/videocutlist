@@ -29,7 +29,7 @@ Check the SHA-256 of `SHA256SUMS` against the **Desktop** job summary for that b
 
 On first launch, choose where to work:
 
-- **This device** → pick a media folder and a separate export folder outside it → **Open workspace**. Editing works offline. Each media folder path has its own projects. **Export folder** writes directly there; use a new filename when saving a download.
+- **This device** → choose a **Media folder** → **Open workspace**. Editing works offline. Each media folder path has its own projects and [export preferences](#where-clips-are-saved).
 - **Connect to a server** → enter the server's [HTTPS base URL](#network-access-and-authentication) and access token → **Connect**. Use the final URL, not a redirect or an API route. The server handles media and export jobs. Projects, preferences and recovery drafts stay separate between workspaces. Files do not sync.
 
 Choose **Open automatically at startup** to set a default. To reconnect to a protected server automatically, also select **Remember token in system keyring** (Windows Credential Manager or Linux Secret Service). Otherwise enter the token each session. **Project menu → Switch workspace** returns to the picker. Save first and wait for local jobs and downloads to finish; switching stops them. Server jobs continue. Forgetting a workspace removes its recent entry and saved token, not its projects or media.
@@ -140,17 +140,37 @@ VIDEOCUTLIST_PORT=8787 \
 | **Fast copy** | Speed matters and approximate boundaries are acceptable. | Avoids re-encoding when possible. Cuts between keyframes can start early or include extra frames. |
 | **Precise encode** | The first and last frames matter. | Uses more CPU and temporary disk space. FFmpeg needs `libx264` and `aac`, plus `alac` for temporary audio when joining multiple cuts. |
 
-**Timeline shortcuts:** `Shift` + `/` opens shortcut help, `Space` plays or pauses, `Ctrl` + wheel zooms at the pointer, `Shift` + wheel pans, and `B` splits a cut. Use `Ctrl`/`Cmd` + `Z` to undo. Shortcuts apply outside text fields and dialogs.
+### Editing and managing projects
+
+- **Find media.** Search across all indexed folders, filter by file type or sort by name, date, duration or size. If a scan skips unreadable files, fix those files and rescan. Other readable videos remain available.
+- **Navigate.** Use `,` and `.` for adjacent frames and `[` and `]` for keyframes. `Space` plays or pauses, `Ctrl` + wheel zooms at the pointer and `Shift` + wheel pans. `B` splits a cut. `Shift` + `/` opens shortcut help. Change preview speed and letter shortcuts in **Settings → General**. Shortcuts apply outside text fields and dialogs.
+- **Edit several cuts.** Select rows in **Cuts** to include, exclude or delete them together. Undo the group with `Ctrl`/`Cmd` + `Z`. In **Auto-detect → Advanced**, try **Speech** or **Long pauses** and adjust **Range padding**. Accepted ranges append without reordering existing cuts.
+- **Keep versions.** Use **Project tools** to duplicate a project or download its JSON. Neither copies the videos. **Revision history** opens one of up to 25 previous saves as a draft. Save to make it the newest revision, or reload to discard it. Prefer JSON for whole projects or CSV to retain exclusions; chapters text loses exclusion flags.
+- **Reuse export options.** **Export presets** save processing, container, arrangement, cut selection and naming, not tracks or destinations. In a batch, check each video's settings. **Queue** shows progress, download expiry and older batches. On this device, use **Open output folder** for completed folder exports.
+
+### Where clips are saved
+
+On **This device**, choose a **Destination** in **Export**. Check **Output preview** before creating clips. The ellipsis stands for a unique suffix; exports never overwrite an original or an existing clip.
+
+- **Subfolder beside source** is the default for new workspaces. For example, clips from `Trips/Holiday.mp4` go in `Trips/Exports/`. To change the name, enter one folder name (not a path) and choose **Apply**.
+- **Same folder as source** puts clips next to each original, even when the videos are in different folders.
+- **Browse for a custom folder** opens the system picker. You can choose a writable folder inside or outside the library. Existing workspaces keep their previous **Export folder**.
+- **Temporary downloads** are available for 24 hours. Save a copy under a new filename before it expires.
+
+**Remember this choice for new videos** sets the default for this workspace. Clear it to return to the workspace default for new videos. Videos already in a project keep their own destinations. Use **Selected videos** to check or change each one before a batch export.
+
+Leave the hidden VideoCutList manifests with your clips. They let a library refresh skip generated files without hiding other videos in the same folder. When connected to a server, you can choose only from destinations configured by its administrator.
 
 ## Configuration
 
-These variables configure self-hosted servers, not **This device**. Run one server per installation. Each server owns its library, saved projects and job queue. Instances do not synchronize automatically. Keep SQLite on local storage and originals outside the cache and export directories.
+These variables configure self-hosted servers, not **This device**. Run one server per installation. Each server owns its library, saved projects and job queue. Instances do not synchronize automatically. Keep SQLite on local storage and originals outside the cache and temporary download directories.
 
 | Environment variable | Purpose |
 | --- | --- |
 | `VIDEOCUTLIST_DATABASE_PATH` | Required. Persistent SQLite file for projects, settings and jobs. |
 | `VIDEOCUTLIST_CACHE_DIR` | Required. Writable, regenerable preview data. |
 | `VIDEOCUTLIST_EXPORT_DIR` | Required. Writable space for output files and temporary clips. |
+| `VIDEOCUTLIST_DESTINATIONS_JSON` | Optional. Replaces the destination list. For a writable media root, an entry such as `{"id":"clips","label":"Clips","kind":"source_adjacent","mediaRoot":"/video","subfolder":"Exports"}` saves under each source folder. Use `"sameFolder":true` instead of `subfolder` to save alongside originals. Omitting both keeps the legacy `.videocutlist-exports` folder. |
 | `VIDEOCUTLIST_MEDIA_ROOTS_JSON` | Map stable aliases to server paths, e.g. `{"shows":"/video/shows","talks":"/video/talks"}`. Use `{}` for an empty library. |
 | `VIDEOCUTLIST_FFMPEG_PATH`, `VIDEOCUTLIST_FFPROBE_PATH` | Override executable paths if the tools are not on `PATH`. |
 | `VIDEOCUTLIST_AUTH_MODE` | `none` (loopback only), `bearer` or `trusted_proxy`. Compose uses `bearer`. |
@@ -189,14 +209,19 @@ video.example.com {
 | --- | --- |
 | A project is missing or a save failed | **Keep the tab open.** Check the server, database path, connection and free space. Restore the original installation and choose **Retry save**, or **Save as new project** on the current server. **Recover local edits** may offer a draft at the same browser address. Do not clear site data. |
 | Another client saved first | **Save local work as new project** preserves both versions. **Reload remote project** replaces your local edits. |
-| A video is missing | Clear **Filter loaded files**, expand the folder and load more entries. Check **Settings → Media library**, restore the same alias, path and read access, then **Rescan library**. |
+| A video is missing | Clear the search and file type filter. Check **Settings → Media library**, restore the path and read access, then **Rescan library**. If a project reports missing or changed media, choose the replacement in **Media** and confirm **Relink**. Recheck cut times and tracks before saving; relinking resets track selection. |
 | Preview is unavailable | Use a browser with Media Source Extensions and H.264/AAC support. If all browsers fail, check FFmpeg, FFprobe and cache space. You can still seek and set markers manually. |
 | **Create clips** is unavailable | Read the messages in **Export**. Check the destination and included cuts for each selected video. If the source changed, rescan and verify the cut times. |
 | A download will not start | Use HTTPS or localhost, allow service workers and check that the proxy serves the app, download worker and media routes. |
 
 ## Backup and restore
 
-**Desktop:** Save projects, finish jobs and quit the app. Back up the whole VideoCutList folder (`%APPDATA%\VideoCutList` on Windows, `$XDG_CONFIG_HOME/VideoCutList` or `~/.config/VideoCutList` on Linux), exports and original media separately. Restore with the app closed, keeping media paths unchanged. Server projects need a server backup; saved tokens stay in the OS keyring.
+**Desktop:** Save projects, finish jobs and quit the app. Connect all media and export drives. The checksums below establish which exports belong to the workspace; **they do not copy your files**.
+
+1. Start the app with `--maintenance` to skip automatic opening. On Linux, run `videocutlist-desktop --maintenance`. In Windows PowerShell, run `& "$env:LOCALAPPDATA\Programs\VideoCutList\VideoCutList.exe" --maintenance`.
+2. Select a local workspace in **Recent workspaces** without opening it. Choose **Backup and restore → Prepare checksums**. Repeat for each workspace, then quit.
+3. Copy the entire VideoCutList folder (`%APPDATA%\VideoCutList` on Windows, `$XDG_CONFIG_HOME/VideoCutList` or `~/.config/VideoCutList` on Linux), all export folders including hidden manifests, and original media. Keep the backup private. Server projects need a server backup; saved tokens stay in the OS keyring.
+4. To restore, quit the app, restore the trusted copies to their original paths, then start with `--maintenance` again. Before opening any workspace, select each restored workspace and choose **Backup and restore → Verify restored exports**. Temporary downloads resume their expiry rules. Files without proofs remain unmanaged.
 
 **Server:** Save every open edit, finish or cancel jobs, then stop the server. Never copy just a live `.db` file or delete its sidecar files. SQLite can have committed changes in its [write-ahead log](https://www.sqlite.org/wal.html). Keep the whole database directory, including `-wal` and `-shm` files if present.
 
@@ -254,6 +279,7 @@ Use the [source build tools](#build-from-source) plus `golangci-lint`, ShellChec
 | `make check` | Lint, type-check, build, run unit tests and `go vet`. |
 | `make smoke` | Run `make check` and the Chromium end-to-end suite. |
 | `make test-real-media` | Fetch a checksum-verified video fixture, exercise real exports and run browser tests. |
+| `go test ./internal/db -run '^$' -bench '^BenchmarkCatalogSearch$' -cpu 1,4 -benchmem` | Exercise concurrent searches over 10,000 indexed videos. |
 | `make test-podman` | Check a disposable rootless Compose installation, authentication, storage and restart. |
 | `make generate-go-api` and `pnpm --dir web run api:generate` | Regenerate bindings after changing the API contract. |
 
@@ -273,6 +299,26 @@ make desktop-packages
 ```
 
 `make desktop` builds just the Linux executable at `dist/videocutlist-desktop`. Packaging also cross-compiles the Windows app and creates the per-user installer. Override `TAG` for versioned builds. The [desktop workflow](.github/workflows/desktop.yml) tests the Linux and Windows packages and keeps a downloadable `desktop-<attempt>` artifact for 14 days. Choose a successful run for the commit you want; pull request builds can contain unreviewed code.
+
+### Verifying a signed desktop release
+
+Development packages remain unsigned. For a signed release, obtain the expected tag, full commit ID, Windows certificate SHA-256 and signing key fingerprint independently of the download. Use a trusted checkout of the verification script, the trusted public key, GnuPG with `--assert-signer` support and osslsigncode with `-require-leaf-hash`. From the downloaded release directory run:
+
+```sh
+bash /path/to/videocutlist/deployments/desktop/verify-signed.sh \
+  "$TAG" "$COMMIT" "$WINDOWS_CERT_SHA256" "$GPG_FINGERPRINT"
+```
+
+Require a successful exit. The signature covers the checksums for both packages and build metadata. The verifier also checks the Windows installer signature. Checksums alone do not authenticate a release.
+
+Maintainers: only from a clean checkout of the exact release tag, with the Linux build tools above and authorized signing keys, run:
+
+```sh
+TAG="$TAG" bash deployments/desktop/package.sh --sign \
+  "$P12_PATH" "$WINDOWS_CERT_SHA256" "$GPG_FINGERPRINT" "$HTTPS_TIMESTAMP_URL"
+```
+
+Keep the certificate outside the checkout and enter its password at the prompt. This signs the Windows app and installer, signs the checksum list and verifies the staged files before placing them in `dist/signed/$TAG/`. It does not publish them. Test both installers on their target systems before release.
 
 The [container workflow](.github/workflows/containers.yml) tests Docker Compose on native Linux amd64 and arm64 runners without publishing. Release images record the source repository, commit and tag in the OCI `source`, `revision` and `version` labels. Images are unsigned too.
 
