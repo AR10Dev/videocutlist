@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"github.com/zalando/go-keyring"
 	"videocutlist/internal/application"
 	exporter "videocutlist/internal/export"
+	"videocutlist/internal/mediatools"
 	"videocutlist/internal/settings"
 )
 
@@ -150,11 +150,6 @@ func (b *Bridge) prepareLocal(p Profile, previous Profile, data string) error {
 	if !availableDirectory(p.Library) {
 		return errors.New("media folder unavailable. Reconnect the drive or choose another folder")
 	}
-	for _, name := range []string{"ffmpeg", "ffprobe"} {
-		if _, err := exec.LookPath(name); err != nil {
-			return errors.New("install FFmpeg and FFprobe to edit on this device")
-		}
-	}
 	return os.MkdirAll(data, 0700)
 }
 
@@ -177,6 +172,7 @@ func (b *Bridge) Connect(p Profile, token string) (Session, error) {
 		previous = profiles[i]
 	}
 	data := filepath.Join(b.root, p.ID)
+	var tools *mediatools.Status
 	provided := token != ""
 	if p.Server == "" {
 		if i < 0 {
@@ -191,6 +187,10 @@ func (b *Bridge) Connect(p Profile, token string) (Session, error) {
 		if err := b.prepareLocal(p, previous, data); err != nil {
 			return Session{}, err
 		}
+		tools, err = b.localTools()
+		if err != nil {
+			return Session{}, err
+		}
 	} else if p.Saved && token == "" {
 		if !previous.Saved {
 			return Session{}, errors.New("enter a token to save it")
@@ -200,7 +200,7 @@ func (b *Bridge) Connect(p Profile, token string) (Session, error) {
 			return Session{}, errors.New("unlock the system keyring or enter a new token")
 		}
 	}
-	s, err := start(p, data, token)
+	s, err := start(p, data, token, tools)
 	if err != nil {
 		return Session{}, err
 	}

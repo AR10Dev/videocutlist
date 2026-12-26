@@ -58,6 +58,7 @@ func TestSessionBoundary(t *testing.T) {
 }
 
 func TestServerProfile(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	keyring.MockInit()
 	const token = "server-key-not-for-the-webview"
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -241,6 +242,37 @@ func TestLocalLocations(t *testing.T) {
 	}
 }
 
+func TestMediaToolsPicker(t *testing.T) {
+	path, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip(err)
+	}
+	root := t.TempDir()
+	dir := filepath.Dir(path)
+	b := New(root, func(string) (string, error) { return dir, nil }, nil)
+	if _, err := b.MediaTools(dir); err == nil {
+		t.Fatal("webview path accepted")
+	}
+	if _, err := b.MediaTools("custom"); err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	if _, err := b.MediaTools("custom"); err == nil {
+		t.Fatal("empty folder accepted")
+	}
+	dir = ""
+	if status, err := b.MediaTools("custom"); status != nil || err != nil {
+		t.Fatal("cancel not honored")
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := b.MediaTools("system"); err == nil {
+		t.Fatal("missing tools accepted")
+	}
+	if status, err := New(root, nil, nil).MediaTools(""); err != nil || status.Source != "custom" {
+		t.Fatalf("saved selection lost: %+v %v", status, err)
+	}
+}
+
 func TestLocalProfile(t *testing.T) {
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(name); err != nil {
@@ -273,6 +305,15 @@ func TestLocalProfile(t *testing.T) {
 	s, err := b.Connect(p, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if s.Tools == nil || s.Tools.Source != "system" || !filepath.IsAbs(s.Tools.Paths.FFprobe) {
+		t.Fatalf("no system tools: %+v", s.Tools)
+	}
+	if os.Getenv("VCL_TEST_FFMPEG") == "1" && len(s.Tools.Missing) != 0 {
+		t.Errorf("packaged media tools missing components: %v", s.Tools.Missing)
+	}
+	if status, err := b.MediaTools(""); err != nil || status.Paths != s.Tools.Paths {
+		t.Fatalf("verify: %+v %v", status, err)
 	}
 	if err := b.Disconnect(); err != nil {
 		t.Fatal(err)

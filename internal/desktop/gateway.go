@@ -16,15 +16,17 @@ import (
 	"time"
 
 	"videocutlist/internal/application"
+	"videocutlist/internal/mediatools"
 	"videocutlist/internal/settings"
 )
 
 type Session struct {
-	ID        string           `json:"id"`
-	Address   string           `json:"address"`
-	Token     string           `json:"token"`
-	Locations []ExportLocation `json:"locations"`
-	Exports   string           `json:"exports"`
+	Tools     *mediatools.Status `json:"tools"`
+	ID        string             `json:"id"`
+	Address   string             `json:"address"`
+	Token     string             `json:"token"`
+	Locations []ExportLocation   `json:"locations"`
+	Exports   string             `json:"exports"`
 }
 
 type session struct {
@@ -38,14 +40,15 @@ type session struct {
 
 func (s *session) stop() error {
 	s.cancel()
+	defer s.Tools.Release()
 	return <-s.done
 }
 
 // Use real HTTP for streaming responses (preview, event streams and downloads).
 // The webview only receives the random session token, never a saved server token.
-func start(p Profile, data, token string) (*session, error) {
+func start(p Profile, data, token string, tools *mediatools.Status) (*session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &session{Session: Session{ID: p.ID, Token: rand.Text() + rand.Text()}, cancel: cancel, done: make(chan error, 1)}
+	s := &session{Session: Session{ID: p.ID, Tools: tools, Token: rand.Text() + rand.Text()}, cancel: cancel, done: make(chan error, 1)}
 	ready := make(chan struct{})
 	serve := func(next http.Handler) error {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -91,6 +94,7 @@ func start(p Profile, data, token string) (*session, error) {
 		s.Locations, s.Exports = s.locations.items, p.Exports
 		cfg, err := config.Desktop(data, p.Library, p.Exports, s.Token)
 		if err == nil {
+			cfg.FFmpegPath, cfg.FFprobePath = tools.Paths.FFmpeg, tools.Paths.FFprobe
 			cfg.DesktopLocations = s.locations.destinations
 			err = application.Run(ctx, cfg, func(api application.DesktopAPI) error {
 				s.sourceFolder = api.SourceFolder
@@ -104,6 +108,7 @@ func start(p Profile, data, token string) (*session, error) {
 	case <-ready:
 		return s, nil
 	case err := <-s.done:
+		tools.Release()
 		return nil, err
 	}
 }

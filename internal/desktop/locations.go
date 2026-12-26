@@ -77,6 +77,10 @@ func (b *Bridge) OpenOutputFolder(workspace, jobID string) error {
 	if !filepath.IsAbs(dir) {
 		return exporter.ErrOutputUnavailable
 	}
+	return openFolder(dir)
+}
+
+func openFolder(dir string) error {
 	opener := "xdg-open"
 	if runtime.GOOS == "windows" {
 		opener = "explorer.exe"
