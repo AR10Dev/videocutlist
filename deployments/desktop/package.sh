@@ -69,10 +69,15 @@ deb="$name-linux-amd64.deb"
 dpkg-deb --root-owner-group --build "$pkg" "$out/$deb"
 
 exe="$name-windows-amd64-setup.exe"
+tools="$stage/tools"
+bash deployments/desktop/build-media-tools.sh "$tools"
+ffmpeg_hash=$(sha256sum "$tools/ffmpeg.exe" | cut -d ' ' -f1)
+ffprobe_hash=$(sha256sum "$tools/ffprobe.exe" | cut -d ' ' -f1)
+pins="-X videocutlist/internal/mediatools.bundledFFmpeg=$ffmpeg_hash -X videocutlist/internal/mediatools.bundledFFprobe=$ffprobe_hash"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags desktop,production,embed_frontend \
-  -ldflags="-H windowsgui" -o "$stage/VideoCutList.exe" ./cmd/videocutlist-desktop
+  -ldflags="-H windowsgui $pins" -o "$stage/VideoCutList.exe" ./cmd/videocutlist-desktop
 if $signed; then sign_windows "$stage/VideoCutList.exe" "$2" "$3" "$5"; fi
-makensis -V2 "-DAPP=$stage/VideoCutList.exe" "-DOUTPUT=$out/$exe" "-DVERSION=$version" deployments/desktop/windows.nsi
+makensis -V2 "-DTOOLS=$tools" "-DAPP=$stage/VideoCutList.exe" "-DOUTPUT=$out/$exe" "-DVERSION=$version" deployments/desktop/windows.nsi
 
 if $signed; then
   sign_windows "$out/$exe" "$2" "$3" "$5"
@@ -95,6 +100,8 @@ commit=$commit
 build=$run
 signed=$signed
 windows_exe_sha256=$app_hash
+ffmpeg_sha256=$ffmpeg_hash
+ffprobe_sha256=$ffprobe_hash
 EOF
 sha256sum "$deb" "$exe" BUILDINFO.txt >SHA256SUMS
 if $signed; then
