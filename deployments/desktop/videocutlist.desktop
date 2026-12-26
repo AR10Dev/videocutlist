@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VideoCutList
+Comment=Edit video cut lists locally or on a server
+Exec=videocutlist-desktop
+Icon=applications-multimedia
+Categories=AudioVideo;Video;AudioVideoEditing;
+Terminal=false

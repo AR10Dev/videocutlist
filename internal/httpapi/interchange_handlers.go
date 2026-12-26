@@ -1,26 +1,29 @@
-// Package httpapi implements HTTP transport handlers.
 package httpapi
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net"
 	"net/http"
-	"slices"
+	"strconv"
 	"strings"
 
+	"videocutlist/internal/httpapi/transport"
 	"videocutlist/internal/projects"
 	"videocutlist/internal/projects/interchange"
 	"videocutlist/internal/projects/model"
 )
 
-type automationCommand struct {
-	Action        string `json:"action"`
-	ProjectID     string `json:"projectId,omitempty"`
-	ProjectItemID string `json:"projectItemId,omitempty"`
-	JobID         string `json:"jobId,omitempty"`
-	Format        string `json:"format,omitempty"`
-	Input         string `json:"input,omitempty"`
+type interchangeTarget struct {
+	projectID, itemID, format string
+	revision                  int64
+}
+
+func optionalText[T ~string](value *T) string {
+	if value == nil {
+		return ""
+	}
+	return string(*value)
 }
 
 func (s *Server) automation(w http.ResponseWriter, r *http.Request, id string) {
@@ -37,109 +40,66 @@ func (s *Server) automation(w http.ResponseWriter, r *http.Request, id string) {
 		httpx.Error(w, http.StatusRequestEntityTooLarge, "body_too_large", "Request body is too large.", id)
 		return
 	}
-	var command automationCommand
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&command); err != nil || command.Action == "" {
-		httpx.Error(w, http.StatusUnprocessableEntity, "invalid_command", "Command is invalid.", id)
+	var command transport.AutomationCommand
+	if err := json.Unmarshal(body, &command, json.RejectUnknownMembers(true)); err != nil || command.Action == "" {
+		httpx.Error(w, http.StatusBadRequest, "invalid_command", "Command is invalid.", id)
 		return
 	}
-	var extra any
-	if decoder.Decode(&extra) != io.EOF {
-		httpx.Error(w, http.StatusUnprocessableEntity, "invalid_command", "Command is invalid.", id)
-		return
-	}
+
 	switch command.Action {
-	case "project.import":
-		if !validProjectID(command.ProjectID) || (command.Format != "csv" && command.Format != "chapters") || command.Input == "" {
-			httpx.Error(w, http.StatusUnprocessableEntity, "invalid_command", "Command is invalid.", id)
+	case "project.import", "project.export":
+		target := interchangeTarget{
+			projectID: optionalText(command.ProjectId),
+			itemID:    optionalText(command.ProjectItemId),
+			format:    optionalText(command.Format),
+		}
+		input := optionalText(command.Input)
+		if !validProjectID(target.projectID) || !validInterchangeFormat(target.format) || (command.Action == "project.import" && input == "") {
+			httpx.Error(w, http.StatusBadRequest, "invalid_command", "Command is invalid.", id)
 			return
 		}
-		// Reuse the canonical HTTP interchange path and return only its opaque project ID.
-		project, err := s.config.Projects.Get(r.Context(), command.ProjectID)
-		if err != nil {
-			resourceError(w, id, err)
-			return
-		}
-		item, ok := projectItem(project, command.ProjectItemID)
-		if !ok {
-			httpx.Error(w, http.StatusConflict, "project_item_required", "Select one project item.", id)
-			return
-		}
-		media, err := s.config.Media.Get(r.Context(), item.MediaID)
-		if err != nil {
-			resourceError(w, id, err)
-			return
-		}
-		var segments []model.Segment
-		if command.Format == "csv" {
-			segments, err = interchange.ParseCSV([]byte(command.Input), media.DurationMS)
+		if command.Action == "project.import" {
+			if command.ProjectRevision != nil {
+				target.revision = int64(*command.ProjectRevision)
+			}
+			saved, ok := s.importCutList(w, r, id, target, strings.NewReader(input))
+			if !ok {
+				return
+			}
+			httpx.WriteJSON(w, http.StatusOK, transport.Automation200JSONResponseBody0{ProjectId: saved.ID})
 		} else {
-			segments, err = interchange.ParseChapters([]byte(command.Input), media.DurationMS)
+			data, ok := s.exportCutList(w, r, id, target)
+			if !ok {
+				return
+			}
+			httpx.WriteJSON(w, http.StatusOK, transport.Automation200JSONResponseBody1{Filename: "cutlist." + target.format, Content: string(data)})
 		}
-		if err != nil {
-			httpx.Error(w, http.StatusUnprocessableEntity, "invalid_interchange", "Interchange input is invalid.", id)
-			return
-		}
-		item.Segments = slices.Clone(segments)
-		saved, err := s.config.Projects.Save(r.Context(), command.ProjectID, projects.ProjectInput{Revision: project.Revision, Document: project.Document})
-		if err != nil {
-			projectError(w, id, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]string{"projectId": saved.ID})
-	case "project.export":
-		if !validProjectID(command.ProjectID) || (command.Format != "csv" && command.Format != "chapters") {
-			httpx.Error(w, http.StatusUnprocessableEntity, "invalid_command", "Command is invalid.", id)
-			return
-		}
-		project, err := s.config.Projects.Get(r.Context(), command.ProjectID)
-		if err != nil {
-			resourceError(w, id, err)
-			return
-		}
-		item, ok := projectItem(project, command.ProjectItemID)
-		if !ok {
-			httpx.Error(w, http.StatusConflict, "project_item_required", "Select one project item.", id)
-			return
-		}
-		var data []byte
-		if command.Format == "csv" {
-			data, err = interchange.ExportCSV(item.Segments)
-		} else {
-			data, err = interchange.ExportChapters(item.Segments)
-		}
-		if err != nil {
-			internalError(w, id)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]string{"filename": "cutlist." + command.Format, "content": string(data)})
 	case "job.status":
-		if !validJobID(command.JobID) {
-			httpx.Error(w, http.StatusUnprocessableEntity, "invalid_command", "Command is invalid.", id)
+		jobID := optionalText(command.JobId)
+		if !validJobID(jobID) {
+			httpx.Error(w, http.StatusBadRequest, "invalid_command", "Command is invalid.", id)
 			return
 		}
-		job, err := s.config.Jobs.Get(r.Context(), command.JobID)
-		if err != nil {
-			resourceError(w, id, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, job)
+		s.getJob(w, r, jobID, id)
 	default:
-		httpx.Error(w, http.StatusUnprocessableEntity, "unsupported_command", "Command is not supported.", id)
+		httpx.Error(w, http.StatusBadRequest, "unsupported_command", "Command is not supported.", id)
 	}
 }
 
-func projectItem(project projects.Project, itemID string) (*model.ProjectItem, bool) {
-	if itemID == "" && len(project.Items) == 1 {
-		return &project.Items[0], true
+func (s *Server) interchangeItem(w http.ResponseWriter, r *http.Request, id string, target interchangeTarget) (projects.Project, *model.ProjectItem) {
+	project, err := s.config.Projects.Get(r.Context(), target.projectID)
+	if err != nil {
+		resourceError(w, id, err)
+		return projects.Project{}, nil
 	}
 	for i := range project.Items {
-		if project.Items[i].ID == itemID {
-			return &project.Items[i], true
+		item := &project.Items[i]
+		if item.ID == target.itemID || (target.itemID == "" && len(project.Items) == 1) {
+			return project, item
 		}
 	}
-	return nil, false
+	httpx.Error(w, http.StatusConflict, "project_item_required", "Select one project item.", id)
+	return projects.Project{}, nil
 }
 
 func listenerLoopback(address string) bool {
@@ -147,80 +107,87 @@ func listenerLoopback(address string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (s *Server) importInterchange(w http.ResponseWriter, r *http.Request, routeID, id string) {
-	parts := strings.SplitN(routeID, ":", 2)
-	if len(parts) != 2 {
-		return
+func routeTarget(r *http.Request, projectID string) interchangeTarget {
+	return interchangeTarget{projectID: projectID, itemID: r.URL.Query().Get("itemId"), format: r.PathValue("format")}
+}
+
+func (s *Server) importInterchange(w http.ResponseWriter, r *http.Request, projectID, id string) {
+	target := routeTarget(r, projectID)
+	target.revision, _ = strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+	if saved, ok := s.importCutList(w, r, id, target, r.Body); ok {
+		writeProjectJSON(w, http.StatusOK, id, saved)
 	}
-	project, err := s.config.Projects.Get(r.Context(), parts[0])
-	if err != nil {
-		resourceError(w, id, err)
-		return
+}
+
+func (s *Server) importCutList(w http.ResponseWriter, r *http.Request, id string, target interchangeTarget, input io.Reader) (projects.Project, bool) {
+	if target.revision < 1 {
+		httpx.Error(w, http.StatusBadRequest, "invalid_revision", "Provide the project revision before importing.", id)
+		return projects.Project{}, false
 	}
-	item, ok := projectItem(project, r.URL.Query().Get("itemId"))
-	if !ok {
-		httpx.Error(w, http.StatusConflict, "project_item_required", "Select one project item.", id)
-		return
+	project, item := s.interchangeItem(w, r, id, target)
+	if item == nil {
+		return projects.Project{}, false
+	}
+	if target.revision != project.Revision {
+		httpx.Error(w, http.StatusConflict, "revision_conflict", "Project changed. Reload before importing.", id)
+		return projects.Project{}, false
 	}
 	media, err := s.config.Media.Get(r.Context(), item.MediaID)
 	if err != nil {
 		resourceError(w, id, err)
-		return
+		return projects.Project{}, false
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, interchange.MaxInputBytes+1))
-	if err != nil || len(body) > interchange.MaxInputBytes {
-		httpx.Error(w, 422, "invalid_interchange", "Interchange input is invalid.", id)
-		return
+	decode := interchange.ParseCSV
+	if target.format == "chapters" {
+		decode = interchange.ParseChapters
 	}
+	body, err := io.ReadAll(io.LimitReader(input, interchange.MaxInputBytes+1))
 	var segments []model.Segment
-	if parts[1] == "csv" {
-		segments, err = interchange.ParseCSV(body, media.DurationMS)
-	} else {
-		segments, err = interchange.ParseChapters(body, media.DurationMS)
+	if err == nil {
+		segments, err = decode(body, media.DurationMS)
 	}
 	if err != nil {
-		httpx.Error(w, 422, "invalid_interchange", "Interchange input is invalid.", id)
-		return
+		httpx.Error(w, http.StatusBadRequest, "invalid_interchange", "Interchange input is invalid.", id)
+		return projects.Project{}, false
 	}
-	item.Segments = slices.Clone(segments)
-	saved, err := s.config.Projects.Save(r.Context(), parts[0], projects.ProjectInput{Revision: project.Revision, Document: project.Document})
+	item.Segments = segments
+	saved, err := s.config.Projects.Save(r.Context(), target.projectID, projects.ProjectInput{Revision: project.Revision, Document: project.Document})
 	if err != nil {
 		projectError(w, id, err)
-		return
+		return projects.Project{}, false
 	}
-	httpx.WriteJSON(w, 200, saved)
+	return saved, true
 }
-func (s *Server) exportInterchange(w http.ResponseWriter, r *http.Request, routeID, id string) {
-	parts := strings.SplitN(routeID, ":", 2)
-	if len(parts) != 2 {
-		return
+
+func (s *Server) exportCutList(w http.ResponseWriter, r *http.Request, id string, target interchangeTarget) ([]byte, bool) {
+	_, item := s.interchangeItem(w, r, id, target)
+	if item == nil {
+		return nil, false
 	}
-	project, err := s.config.Projects.Get(r.Context(), parts[0])
+	encode := interchange.ExportCSV
+	if target.format == "chapters" {
+		encode = interchange.ExportChapters
+	}
+	data, err := encode(item.Segments)
 	if err != nil {
-		resourceError(w, id, err)
-		return
+		internalError(w, id, err)
+		return nil, false
 	}
-	item, ok := projectItem(project, r.URL.Query().Get("itemId"))
+	return data, true
+}
+
+func (s *Server) exportInterchange(w http.ResponseWriter, r *http.Request, projectID, id string) {
+	target := routeTarget(r, projectID)
+	data, ok := s.exportCutList(w, r, id, target)
 	if !ok {
-		httpx.Error(w, http.StatusConflict, "project_item_required", "Select one project item.", id)
 		return
 	}
-	var data []byte
-	if parts[1] == "csv" {
-		data, err = interchange.ExportCSV(item.Segments)
-	} else {
-		data, err = interchange.ExportChapters(item.Segments)
-	}
-	if err != nil {
-		internalError(w, id)
-		return
-	}
-	if parts[1] == "csv" {
+	if target.format == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
-	w.Header().Set("Content-Disposition", `attachment; filename="cutlist.`+parts[1]+`"`)
-	w.WriteHeader(200)
+	w.Header().Set("Content-Disposition", `attachment; filename="cutlist.`+target.format+`"`)
+	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

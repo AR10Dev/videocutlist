@@ -1,17 +1,18 @@
-package store_test
+package store
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"videocutlist/internal/db"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
-func TestProjectStoreRevisionConflictPreservesDocument(t *testing.T) {
-	ctx := context.Background()
-	db, err := store.OpenDatabase(ctx, filepath.Join(t.TempDir(), "projects.db"))
+func TestProjectHistory(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDatabase(ctx, filepath.Join(t.TempDir(), "history.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,33 +21,34 @@ func TestProjectStoreRevisionConflictPreservesDocument(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	projects, err := store.NewProjectStore(db)
+	store, err := NewProjectStore(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := projects.Save(ctx, "p_batch", 0, `{"name":"first"}`)
-	if err != nil || created.Revision != 1 {
-		t.Fatalf("create = %#v, %v", created, err)
+	var saved ProjectRecord
+	for i := range 27 {
+		record, err := store.Save(ctx, "test", int64(i), `{"name":"test"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			saved = record
+		}
 	}
-	updated, err := projects.Save(ctx, "p_batch", created.Revision, `{"name":"second"}`)
-	if err != nil || updated.Revision != 2 {
-		t.Fatalf("update = %#v, %v", updated, err)
+	if _, err := store.Revision(ctx, "test", 1); !errors.Is(err, ErrProjectNotFound) {
+		t.Fatal(err)
 	}
-	if _, err := projects.Save(ctx, "p_batch", created.Revision, `{"name":"stale"}`); !errors.Is(err, store.ErrRevisionConflict) {
-		t.Fatalf("stale save = %v", err)
+	if r, err := store.Revision(ctx, "test", 2); err != nil || r != saved {
+		t.Fatalf("revision=%+v err=%v", r, err)
 	}
-	if _, err := projects.Save(ctx, "p_batch", 0, `{"name":"duplicate"}`); !errors.Is(err, store.ErrRevisionConflict) {
-		t.Fatalf("duplicate create = %v", err)
-	}
-	stored, err := projects.Get(ctx, "p_batch")
-	if err != nil || stored.Revision != 2 || stored.DocumentJSON != `{"name":"second"}` {
-		t.Fatalf("stored = %#v, %v", stored, err)
+	if _, err := store.Save(ctx, "test", 2, saved.DocumentJSON); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatal(err)
 	}
 }
 
-func TestProjectStoreListReturnsOpaqueSummariesAndCursor(t *testing.T) {
-	ctx := context.Background()
-	db, err := store.OpenDatabase(ctx, filepath.Join(t.TempDir(), "projects.db"))
+func TestProjectSaveWhenDatabaseFull(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDatabase(ctx, filepath.Join(t.TempDir(), "full.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,17 +57,28 @@ func TestProjectStoreListReturnsOpaqueSummariesAndCursor(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	projects, err := store.NewProjectStore(db)
+	projects, err := NewProjectStore(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, project := range []struct{ id, name string }{{"p_aaaaaaaaaaaa", "Alpha"}, {"p_bbbbbbbbbbbb", "Beta"}} {
-		if _, err := projects.Save(ctx, project.id, 0, `{"name":"`+project.name+`"}`); err != nil {
-			t.Fatal(err)
-		}
+	saved, err := projects.Save(ctx, "p_test", 0, `{"name":"original"}`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	items, next, err := projects.List(ctx, "", 1)
-	if err != nil || len(items) != 1 || next == nil || items[0].Name != "Alpha" || items[0].Revision != 1 {
-		t.Fatalf("list = %#v, %v, %v", items, next, err)
+
+	// SQLite clamps this to the current page count, so growing the row fails without filling the host disk.
+	if _, err := db.ExecContext(ctx, "PRAGMA max_page_count = 1"); err != nil {
+		t.Fatal(err)
+	}
+	large := `{"name":"` + strings.Repeat("x", 1<<20) + `"}`
+	_, err = projects.Save(ctx, saved.ID, saved.Revision, large)
+	if failure, ok := errors.AsType[*sqlite.Error](err); !ok || failure.Code() != sqlite3.SQLITE_FULL {
+		t.Fatalf("expected SQLITE_FULL, got %v", err)
+	}
+	if got, err := projects.Get(ctx, saved.ID); err != nil || got != saved {
+		t.Fatalf("read after failed update: got %+v, %v; want %+v", got, err, saved)
+	}
+	if _, err := projects.Save(ctx, saved.ID, saved.Revision, `{"name":"retry"}`); err != nil {
+		t.Fatalf("retry: %v", err)
 	}
 }

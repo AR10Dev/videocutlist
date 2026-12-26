@@ -1,0 +1,29 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+type InstallationStore struct{ db *sql.DB }
+
+func NewInstallationStore(db *sql.DB) (*InstallationStore, error) {
+	if db == nil {
+		return nil, errors.New("installation database is required")
+	}
+	return &InstallationStore{db: db}, nil
+}
+
+func (s *InstallationStore) GetOrCreate(ctx context.Context, candidate string) (string, error) {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO installation_identity (singleton, installation_id) VALUES (1, ?)`, candidate)
+	if err != nil {
+		return "", fmt.Errorf("persist installation identity: %w", err)
+	}
+	var identity string
+	if err := s.db.QueryRowContext(ctx, `SELECT installation_id FROM installation_identity WHERE singleton = 1`).Scan(&identity); err != nil {
+		return "", fmt.Errorf("read installation identity: %w", err)
+	}
+	return identity, nil
+}

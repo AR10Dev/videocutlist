@@ -1,0 +1,23 @@
+[Unit]
+Description=VideoCutList media editor
+
+[Container]
+Image=localhost/videocutlist:local
+EnvironmentFile=%h/.config/videocutlist/videocutlist.env
+PublishPort=127.0.0.1:8787:8787
+UserNS=keep-id:uid=10001,gid=10001
+User=10001:10001
+Volume=%h/.local/share/videocutlist-server/data:/var/lib/videocutlist/data
+Volume=%h/.local/share/videocutlist-server/exports:/var/lib/videocutlist/exports
+Volume=%h/.cache/videocutlist-server:/var/cache/videocutlist/previews
+Volume=%h/Videos:/srv/videocutlist/media:ro
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

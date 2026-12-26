@@ -1,0 +1,53 @@
+name: Real-media end-to-end validation
+
+on:
+    workflow_dispatch:
+    schedule:
+        - cron: "17 3 * * 1"
+
+permissions:
+    contents: read
+
+jobs:
+    real-media:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+              with:
+                  go-version: "1.27.5"
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+              with:
+                  version: 12.30.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+              with:
+                  node-version: "26.15.1"
+            - run: pnpm --dir web install --frozen-lockfile
+            - name: Install media and browser tools
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y ffmpeg
+                  pnpm --dir web exec playwright install --with-deps chromium
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+              with:
+                  path: test/fixtures/real-media
+                  key: media-${{ hashFiles('test/harness/acquire-*') }}
+            - name: Run real-media suite
+              run: |
+                  set -o pipefail
+                  make test-real-media 2>&1 | tee real-media.log
+            - name: Upload real-media evidence
+              if: always()
+              uses: >-
+                  actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+              with:
+                  name: real-media-${{ github.run_id }}
+                  path: |
+                      test/fixtures/real-media/sintel-trailer.mp4
+                      real-media.log
+                      web/test-results/
+                  retention-days: 14
+                  if-no-files-found: warn

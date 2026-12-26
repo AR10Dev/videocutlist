@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/ar10dev/videocutlist
@@ -24,95 +24,204 @@ env:
 
 jobs:
   validate:
+    if: ${{ !github.event.deleted }}
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Validate release tag
+        shell: bash
+        run: |
+          version_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "$TAG" =~ $version_pattern || ${#TAG} -gt 128 ]]; then
+            echo "Invalid version tag: $TAG" >&2
+            exit 1
+          fi
+      - id: source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-go@v7.0.0
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version: "1.26.8"
-      - uses: pnpm/action-setup@v6.0.10
+          go-version: "1.27.5"
+          cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
-          version: 10.34.5
-      - uses: actions/setup-node@v7.0.0
+          version: 12.30.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "26.7.0"
-          cache: pnpm
-          cache-dependency-path: client/pnpm-lock.yaml
+          node-version: "26.15.1"
+          package-manager-cache: false
       - name: Install check tools
         env:
           GOBIN: ${{ runner.temp }}/bin
         run: |
           mkdir -p "$GOBIN"
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.1
-          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
-          go install mvdan.cc/sh/v3/cmd/shfmt@v3.13.1
+          go install \
+            github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go install mvdan.cc/sh/v3/cmd/shfmt@v3.15.0
           sudo apt-get update
-          sudo apt-get install -y shellcheck
+          sudo apt-get install -y shellcheck ffmpeg
           echo "$GOBIN" >> "$GITHUB_PATH"
-      - run: pnpm --dir client install --frozen-lockfile
-      - name: Validate release tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          version_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-          if [[ ! "$TAG" =~ $version_pattern ]]; then
-            echo "Invalid version tag: $TAG" >&2
-            exit 1
-          fi
-          if ! git ls-remote --exit-code origin \
-            "refs/tags/$TAG" >/dev/null; then
-            echo "Release tag does not exist: $TAG" >&2
-            exit 1
-          fi
+      - run: pnpm --dir web install --frozen-lockfile
+      - run: pnpm --dir web audit --audit-level high
+      - run: pnpm --dir web run api:generate
+      - run: git diff --exit-code -- web/src/generated/effect-api.ts
       - run: make check
+      - name: Install Chromium
+        run: pnpm --dir web exec playwright install --with-deps chromium
+      - name: Production media and browser acceptance before publication
+        run: make test-real-media
       - run: govulncheck ./...
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-browser-evidence-${{ github.run_id }}
+          path: web/test-results/
+          retention-days: 14
+          if-no-files-found: warn
 
-  publish-image:
+  desktop:
     needs: validate
-    runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
+    uses: ./.github/workflows/desktop.yml
+    with:
+      commit: ${{ needs.validate.outputs.commit }}
+      tag: ${{ inputs.tag || github.ref_name }}
+
+  build-amd64:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: &image-permissions
+      contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v7.0.1
+    outputs: &tested-digest
+      digest: ${{ steps.stage.outputs.digest }}
+    steps: &test-image
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || github.ref }}
-      - uses: docker/login-action@v4.6.0
+          ref: ${{ needs.validate.outputs.commit }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.15.1"
+          package-manager-cache: false
+      - name: Build native image
+        env:
+          REVISION: ${{ needs.validate.outputs.commit }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker build -f deployments/containers/Dockerfile \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --label "org.opencontainers.image.version=$TAG" \
+            --label "org.opencontainers.image.source=$SOURCE" \
+            --tag "$IMAGE:$TAG" .
+      - name: Smoke-test the image before publication
+        env:
+          VIDEOCUTLIST_TEST_ENGINE: docker
+          VIDEOCUTLIST_TEST_IMAGE: ${{ env.IMAGE }}:${{ env.TAG }}
+        run: |
+          export VIDEOCUTLIST_TEST_ARCH="${GITHUB_JOB#build-}"
+          ./test/harness/container-smoke.sh
+      - &login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and publish image
+      - &check-tag
+        name: Check release tag against validated commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VALIDATED_SHA: ${{ needs.validate.outputs.commit }}
+        run: |
+          ref="repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG"
+          current=$(gh api "$ref" --jq .sha)
+          if [[ -z "$VALIDATED_SHA" || "$current" != "$VALIDATED_SHA" ]]; then
+            echo "Release tag $TAG does not match the validated commit" >&2
+            exit 1
+          fi
+      - id: stage
+        name: Stage tested image by digest
         shell: bash
         run: |
-          set -euo pipefail
-          docker build \
-            --file deployments/containers/Dockerfile \
-            --tag "$IMAGE:$TAG" \
-            .
-          docker push "$IMAGE:$TAG"
-          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            docker tag "$IMAGE:$TAG" "$IMAGE:latest"
-            docker push "$IMAGE:latest"
+          ref="$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${GITHUB_JOB#build-}"
+          docker tag "$IMAGE:$TAG" "$ref"
+          docker push "$ref" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '$2=="digest:" {print $3}' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  build-arm64:
+    needs: validate
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions: *image-permissions
+    outputs: *tested-digest
+    steps: *test-image
+
+  publish-image:
+    needs: [validate, desktop, build-amd64, build-arm64]
+    runs-on: ubuntu-latest
+    permissions: *image-permissions
+    steps:
+      - *login
+      - *check-tag
+      - name: Publish tested platforms
+        env:
+          AMD64: ${{ needs.build-amd64.outputs.digest }}
+          ARM64: ${{ needs.build-arm64.outputs.digest }}
+        run: |
+          tags=(--tag "$IMAGE:$TAG")
+          if [[ "$TAG" != *-* ]]; then
+            tags+=(--tag "$IMAGE:latest")
           fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$IMAGE@$AMD64" "$IMAGE@$ARM64"
 
   publish-release:
-    needs: publish-image
+    needs: [validate, desktop, publish-image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     env:
       GH_REPO: ${{ github.repository }}
     steps:
+      - *check-tag
+      - name: Retrieve tested installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT: ${{ needs.desktop.outputs.artifact }}
+          CHECKSUMS: ${{ needs.desktop.outputs.checksums }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GH_REPO" -n "$ARTIFACT"
+          echo "$CHECKSUMS  SHA256SUMS" | sha256sum --strict -c -
+          sha256sum --strict -c SHA256SUMS
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view "$TAG" || \
+          flags=()
+          if [[ "$TAG" == *-* ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          files=("VideoCutList-$TAG-linux-amd64.deb"
+                 "VideoCutList-$TAG-windows-amd64-setup.exe"
+                 BUILDINFO.txt SHA256SUMS)
+          if gh release view "$TAG"; then
+            gh release upload "$TAG" "${files[@]}"
+          else
             gh release create "$TAG" --repo "$GH_REPO" --verify-tag \
-              --title "$TAG" --generate-notes
+              --title "$TAG" --generate-notes \
+              --notes "Unsigned build. Verify SHA256SUMS before installing.
+          See BUILDINFO.txt for the source commit and workflow run." \
+              "${flags[@]}" "${files[@]}"
+          fi

@@ -2,19 +2,17 @@ package ffmpeg
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 
 	"videocutlist/internal/fdinput"
+	"videocutlist/internal/processio"
 )
 
-// ValidateFile accepts only the software-preview fMP4 profile before cache publication.
 func ValidateFile(ctx context.Context, ffprobePath string, file *os.File) error {
 	if ffprobePath == "" {
 		ffprobePath = "ffprobe"
@@ -22,19 +20,13 @@ func ValidateFile(ctx context.Context, ffprobePath string, file *os.File) error 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("seek preview for validation: %w", err)
 	}
-	filename := fdinput.Path(3)
-	if runtime.GOOS == "windows" {
-		filename = "pipe:0"
+	cmd := processio.CommandContext(ctx, ffprobePath, "-v", "error", "-show_entries", "format=format_name:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,channels,sample_rate", "-of", "json", fdinput.Path(3))
+	if err := fdinput.Attach(cmd, file); err != nil {
+		return err
 	}
-	cmd := exec.CommandContext(ctx, ffprobePath, "-v", "error", "-show_entries", "format=format_name:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,channels,sample_rate", "-of", "json", filename)
-	if runtime.GOOS == "windows" {
-		cmd.Stdin = file
-	} else {
-		cmd.ExtraFiles = []*os.File{file}
-	}
-	var stdout, stderr boundedBuffer
-	stdout.limit, stderr.limit = defaultStderr, defaultStderr
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	stdout := processio.NewTruncatedBuffer(defaultStderr)
+	stderr := processio.NewTruncatedBuffer(defaultStderr)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("ffprobe preview: %w: %s", err, stderr.String())
 	}

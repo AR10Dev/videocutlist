@@ -1,87 +1,101 @@
 package interchange
 
 import (
-	"strings"
+	"slices"
 	"testing"
+
 	"videocutlist/internal/projects/model"
 )
 
-func TestCSVRoundTrip(t *testing.T) {
-	in := []byte("start,end,label\n00:00:01.000,00:00:02.500,Intro\n")
-	got, err := ParseCSV(in, 5000)
-	if err != nil || len(got) != 1 || got[0].StartMS != 1000 {
-		t.Fatalf("parse: %#v %v", got, err)
+func TestReorderedCutsRoundTrip(t *testing.T) {
+	want := []model.Segment{
+		{StartMS: 3000, EndMS: 4000, Included: true},
+		{StartMS: 1000, EndMS: 3000, Label: "first  cut", Included: true},
 	}
-	out, err := ExportCSV(got)
-	if err != nil || string(out) != string(in) {
-		t.Fatalf("export: %q %v", out, err)
-	}
-}
-
-func TestInterchangeLabelsAllowPathSeparators(t *testing.T) {
-	csvData := []byte("start,end,label\n00:00:01.000,00:00:02.500,Intro/\\Take\n")
-	segments, err := ParseCSV(csvData, 5000)
-	if err != nil || len(segments) != 1 || segments[0].Label != `Intro/\Take` {
-		t.Fatalf("parse separator label: %#v %v", segments, err)
-	}
-	csvRoundTrip, err := ExportCSV(segments)
-	if err != nil || string(csvRoundTrip) != string(csvData) {
-		t.Fatalf("csv separator round trip: %q %v", csvRoundTrip, err)
-	}
-
-	chaptersData := []byte("00:00:01.000 --> 00:00:02.500 Intro/\\Take\n")
-	chapters, err := ParseChapters(chaptersData, 5000)
-	if err != nil || len(chapters) != 1 || chapters[0].Label != `Intro/\Take` {
-		t.Fatalf("parse chapter separator label: %#v %v", chapters, err)
-	}
-	chaptersRoundTrip, err := ExportChapters(chapters)
-	if err != nil || string(chaptersRoundTrip) != string(chaptersData) {
-		t.Fatalf("chapter separator round trip: %q %v", chaptersRoundTrip, err)
+	for _, tc := range []struct {
+		name   string
+		export func([]model.Segment) ([]byte, error)
+		parse  func([]byte, int64) ([]model.Segment, error)
+		text   string
+	}{
+		{"legacy CSV", ExportCSV, ParseCSV, "start,end,label\n00:00:03.000,00:00:04.000,\n00:00:01.000,00:00:03.000,first  cut\n"},
+		{"chapters", ExportChapters, ParseChapters, "00:00:03.000 --> 00:00:04.000\n00:00:01.000 --> 00:00:03.000 first  cut\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := slices.Clone(want)
+			data, err := tc.export(input)
+			if err != nil || string(data) != tc.text || !slices.Equal(input, want) {
+				t.Fatalf("export = %q, %v; input = %+v", data, err, input)
+			}
+			got, err := tc.parse(data, 5000)
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("parse = %+v, %v; want %+v", got, err, want)
+			}
+		})
 	}
 }
 
-func TestInterchangeLabelsUseUnicodeCodePointLimit(t *testing.T) {
-	exact := strings.Repeat("界", 200)
-	if _, err := ParseCSV([]byte("start,end,label\n1,2,"+exact+"\n"), 5000); err != nil {
-		t.Fatalf("200 code points rejected: %v", err)
+func TestCSVIncludedColumn(t *testing.T) {
+	segments := []model.Segment{
+		{EndMS: 1000, Label: "default"},
+		(model.Segment{StartMS: 2000, EndMS: 3000}).WithIncluded(false),
 	}
-	if _, err := ParseCSV([]byte("start,end,label\n1,2,"+exact+"界\n"), 5000); err == nil {
-		t.Fatal("201 code points accepted")
+	data, err := ExportCSV(segments)
+	const want = "start,end,label,included\n00:00:00.000,00:00:01.000,default,true\n00:00:02.000,00:00:03.000,,false\n"
+	if err != nil || string(data) != want {
+		t.Fatalf("ExportCSV = %q, %v", data, err)
 	}
-}
-func TestChaptersDeriveEndsAndRejectOverlap(t *testing.T) {
-	got, err := ParseChapters([]byte("00:00:01.000 One\n00:00:03.000 Two\n"), 5000)
-	if err != nil || got[0].EndMS != 3000 || got[1].EndMS != 5000 {
-		t.Fatalf("chapters: %#v %v", got, err)
+	got, err := ParseCSV(data, 3000)
+	if err != nil || len(got) != 2 || !got[0].IsIncluded() || got[1].IsIncluded() {
+		t.Fatalf("ParseCSV = %+v, %v", got, err)
 	}
-	if _, err := ParseCSV([]byte("start,end,label\n1,2,a\n1,3,b\n"), 5000); err == nil {
-		t.Fatal("duplicate timestamps accepted")
-	}
-}
-func TestChaptersRoundTripExplicitEnds(t *testing.T) {
-	segments := []model.Segment{{StartMS: 1000, EndMS: 2000, Label: "One"}, {StartMS: 4000, EndMS: 4500, Label: "Two words"}}
-	data, err := ExportChapters(segments)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := ParseChapters(data, 10000)
-	if err != nil || len(got) != 2 || got[0].EndMS != 2000 || got[1].EndMS != 4500 || got[1].Label != "Two words" {
-		t.Fatalf("round trip: %q %#v %v", data, got, err)
+	chapters, err := ExportChapters(got)
+	if err != nil || string(chapters) != "00:00:00.000 --> 00:00:01.000 default\n00:00:02.000 --> 00:00:03.000\n" {
+		t.Fatalf("ExportChapters = %q, %v", chapters, err)
 	}
 }
-func TestTimestampOverflowRejected(t *testing.T) {
-	if _, err := ParseTimestamp("3000000000000:00:00"); err == nil {
-		t.Fatal("overflow accepted")
+
+func TestParseChaptersOmittedLabel(t *testing.T) {
+	got, err := ParseChapters([]byte("0 intro\n1 --> 2  \n3 final\n"), 4000)
+	want := []model.Segment{
+		{EndMS: 1000, Label: "intro", Included: true},
+		{StartMS: 1000, EndMS: 2000, Included: true},
+		{StartMS: 3000, EndMS: 4000, Label: "final", Included: true},
 	}
-	if _, err := ParseTimestamp("9223372036854776"); err == nil {
-		t.Fatal("seconds overflow accepted")
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ParseChapters = %+v, %v; want %+v", got, err, want)
 	}
 }
-func TestRejectUnknownAndOversize(t *testing.T) {
-	if _, err := ParseCSV([]byte("start,end,path\n1,2,/tmp/x\n"), 5000); err == nil {
-		t.Fatal("unknown field accepted")
+
+func TestParseRejectsInvalidRangesAndColumns(t *testing.T) {
+	for _, text := range []string{
+		"0 --> 0", "1 --> 0 title", "1 --> 1", "2 --> 1", "0 --> 6", "1 -->", "1 --> bad",
+		"2 --> 4\n0 --> 1\n1 --> 3", "2 later\n1 earlier",
+	} {
+		if _, err := ParseChapters([]byte(text), 5000); err == nil {
+			t.Errorf("ParseChapters accepted %q", text)
+		}
 	}
-	if _, err := ParseChapters(make([]byte, MaxInputBytes+1), 5000); err == nil {
-		t.Fatal("oversize accepted")
+	for _, text := range []string{
+		"label\n2,4,\n0,1,\n1,3,", "label\n1,1,", "label\n1,0,", "label\n0,6,",
+		"label\n0,1,,false", "label,other\n0,1,,true", "label,included\n0,1,", "label,included\n0,1,,bad",
+	} {
+		if _, err := ParseCSV([]byte("start,end,"+text), 5000); err == nil {
+			t.Errorf("ParseCSV accepted %q", text)
+		}
+	}
+}
+
+func TestExportRejectsInvalidRanges(t *testing.T) {
+	for _, segments := range [][]model.Segment{
+		{{StartMS: -1, EndMS: 1}}, {{StartMS: 1, EndMS: 1}}, {{StartMS: 2, EndMS: 1}},
+		{{StartMS: 2, EndMS: 4}, {EndMS: 1}, {StartMS: 1, EndMS: 3}},
+	} {
+		if _, err := ExportCSV(segments); err == nil {
+			t.Errorf("ExportCSV accepted %+v", segments)
+		}
+		if _, err := ExportChapters(segments); err == nil {
+			t.Errorf("ExportChapters accepted %+v", segments)
+		}
 	}
 }

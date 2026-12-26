@@ -3,13 +3,12 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"io"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"videocutlist/internal/projects"
+	librarymedia "videocutlist/internal/library/media"
 )
 
 const (
@@ -18,13 +17,11 @@ const (
 	mediaScanLimit   = 500
 )
 
-// MediaReader is the safe media read surface used by the MCP media tools.
 type MediaReader interface {
-	List(ctx context.Context, cursor string, limit int) (projects.MediaPage, error)
-	Get(ctx context.Context, id string) (projects.Media, error)
+	List(ctx context.Context, cursor string, limit int) (librarymedia.MediaPage, error)
+	Get(ctx context.Context, id string) (librarymedia.Media, error)
 }
 
-// MediaTools provides the bounded, path-free media read tools.
 func MediaTools(media MediaReader) []Tool {
 	return []Tool{
 		{
@@ -32,10 +29,10 @@ func MediaTools(media MediaReader) []Tool {
 			Description: "List authorized media by opaque ID, optionally filtered by name.",
 			Permission:  PermissionMediaRead,
 			InputSchema: mediaListSchema(),
-			Resource: func(Context, json.RawMessage) (Resource, error) {
+			Resource: func(Context, jsontext.Value) (Resource, error) {
 				return Resource{}, nil
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				return listMedia(ctx, media, raw)
 			},
 		},
@@ -44,7 +41,7 @@ func MediaTools(media MediaReader) []Tool {
 			Description: "Get safe metadata for one authorized opaque media ID.",
 			Permission:  PermissionMediaRead,
 			InputSchema: mediaGetSchema(),
-			Resource: func(ctx Context, raw json.RawMessage) (Resource, error) {
+			Resource: func(ctx Context, raw jsontext.Value) (Resource, error) {
 				id, err := mediaIDArgument(raw)
 				if err != nil {
 					return Resource{}, err
@@ -55,7 +52,7 @@ func MediaTools(media MediaReader) []Tool {
 				}
 				return Resource{MediaID: item.ID, RootID: item.RootID}, nil
 			},
-			Call: func(ctx Context, raw json.RawMessage) (ToolResult, error) {
+			Call: func(ctx Context, raw jsontext.Value) (ToolResult, error) {
 				id, err := mediaIDArgument(raw)
 				if err != nil {
 					return ToolResult{}, err
@@ -70,13 +67,13 @@ func MediaTools(media MediaReader) []Tool {
 	}
 }
 
-func listMedia(ctx Context, media MediaReader, raw json.RawMessage) (ToolResult, error) {
+func listMedia(ctx Context, media MediaReader, raw jsontext.Value) (ToolResult, error) {
 	args := struct {
 		Cursor *string `json:"cursor"`
 		Limit  *int    `json:"limit"`
 		Query  *string `json:"query"`
 	}{Cursor: new(""), Limit: new(mediaPageDefault), Query: new("")}
-	// Defaults survive omitted fields; explicit null clears the pointers.
+
 	if err := decodeToolArguments(raw, &args); err != nil || args.Cursor == nil || args.Limit == nil || args.Query == nil {
 		return ToolResult{}, ErrInvalidInput
 	}
@@ -129,11 +126,11 @@ func listMedia(ctx Context, media MediaReader, raw json.RawMessage) (ToolResult,
 	return ToolResult{Content: []ToolContent{{Type: "text", Text: "Media listed."}}, StructuredContent: result}, nil
 }
 
-func mediaResult(item projects.Media) ToolResult {
+func mediaResult(item librarymedia.Media) ToolResult {
 	return ToolResult{Content: []ToolContent{{Type: "text", Text: "Media retrieved."}}, StructuredContent: safeMedia(item)}
 }
 
-func safeMedia(item projects.Media) map[string]any {
+func safeMedia(item librarymedia.Media) map[string]any {
 	return map[string]any{
 		"id":         item.ID,
 		"name":       item.Name,
@@ -144,7 +141,7 @@ func safeMedia(item projects.Media) map[string]any {
 	}
 }
 
-func mediaIDArgument(raw json.RawMessage) (string, error) {
+func mediaIDArgument(raw jsontext.Value) (string, error) {
 	var args struct {
 		ID string `json:"id"`
 	}
@@ -154,14 +151,12 @@ func mediaIDArgument(raw json.RawMessage) (string, error) {
 	return args.ID, nil
 }
 
-func decodeToolArguments(raw json.RawMessage, value any) error {
+func decodeToolArguments(raw jsontext.Value, value any) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return ErrInvalidInput
 	}
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(value); err != nil || decoder.Decode(new(any)) != io.EOF {
+	if err := json.Unmarshal(trimmed, value, json.RejectUnknownMembers(true)); err != nil {
 		return ErrInvalidInput
 	}
 	return nil

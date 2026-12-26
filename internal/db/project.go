@@ -1,23 +1,20 @@
-// Package store persists project documents in SQLite through database/sql.
 package store
 
 import (
 	"context"
 	"database/sql"
-	_ "embed"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
+
+	"videocutlist/internal/jobs/model"
 )
 
 var (
 	ErrProjectNotFound  = errors.New("project not found")
 	ErrRevisionConflict = errors.New("project revision conflict")
 )
-
-//go:embed migrations/002_projects.sql
-var projectsMigration string
 
 type ProjectRecord struct {
 	ID           string
@@ -47,26 +44,12 @@ func (s *ProjectStore) List(ctx context.Context, cursor string, limit int) (proj
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 100 {
-		limit = 100
-	}
+	limit = min(limit, 100)
 	rows, err := s.db.QueryContext(ctx, `SELECT id, revision, document_json, updated_at FROM projects WHERE id > ? ORDER BY id LIMIT ?`, cursor, limit+1)
 	if err != nil {
 		return nil, nil, err
 	}
-	rowsClosed := false
-	closeRows := func() error {
-		if rowsClosed {
-			return nil
-		}
-		rowsClosed = true
-		return rows.Close()
-	}
-	defer func() {
-		if closeErr := closeRows(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close project list rows: %w", closeErr))
-		}
-	}()
+	defer closeRows(rows, "close project list rows", &err)
 	projects = []ProjectSummary{}
 	for rows.Next() {
 		var summary ProjectSummary
@@ -85,19 +68,12 @@ func (s *ProjectStore) List(ctx context.Context, cursor string, limit int) (proj
 			return nil, nil, err
 		}
 		if len(projects) == limit {
-			nextID := projects[len(projects)-1].ID
-			if closeErr := closeRows(); closeErr != nil {
-				return nil, nil, fmt.Errorf("close project list rows: %w", closeErr)
-			}
-			return projects, &nextID, nil
+			return projects, new(projects[limit-1].ID), nil
 		}
 		projects = append(projects, summary)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
-	}
-	if closeErr := closeRows(); closeErr != nil {
-		return nil, nil, fmt.Errorf("close project list rows: %w", closeErr)
 	}
 	return projects, nil, nil
 }
@@ -105,6 +81,15 @@ func (s *ProjectStore) List(ctx context.Context, cursor string, limit int) (proj
 func (s *ProjectStore) Get(ctx context.Context, id string) (ProjectRecord, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id, revision, document_json, created_at, updated_at
 FROM projects WHERE id = ?`, id)
+	return readProject(row)
+}
+
+func (s *ProjectStore) Revision(ctx context.Context, id string, revision int64) (ProjectRecord, error) {
+	return readProject(s.db.QueryRowContext(ctx, `SELECT p.id, r.revision, r.document_json, p.created_at, r.updated_at
+FROM project_revisions r JOIN projects p ON p.id = r.project_id WHERE r.project_id = ? AND r.revision = ?`, id, revision))
+}
+
+func readProject(row *sql.Row) (ProjectRecord, error) {
 	record, err := scanProject(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectRecord{}, ErrProjectNotFound
@@ -112,19 +97,12 @@ FROM projects WHERE id = ?`, id)
 	return record, err
 }
 
-// Save creates at revision zero and otherwise conditionally increments revision.
-// The mutation and returned row share one transaction so a successful save can
-// never report another writer's revision or fail after the write committed.
 func (s *ProjectStore) Save(ctx context.Context, id string, expectedRevision int64, documentJSON string) (record ProjectRecord, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ProjectRecord{}, err
 	}
-	defer func() {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			err = errors.Join(err, fmt.Errorf("rollback project save: %w", rollbackErr))
-		}
-	}()
+	defer rollbackTransaction(tx, "rollback project save", &err)
 	record, err = s.SaveTx(ctx, tx, id, expectedRevision, documentJSON)
 	if err != nil {
 		return ProjectRecord{}, err
@@ -132,8 +110,6 @@ func (s *ProjectStore) Save(ctx context.Context, id string, expectedRevision int
 	return record, tx.Commit()
 }
 
-// SaveTx persists a project mutation inside the supplied transaction without
-// committing it. The caller owns the transaction boundary.
 func (s *ProjectStore) SaveTx(ctx context.Context, tx *sql.Tx, id string, expectedRevision int64, documentJSON string) (record ProjectRecord, err error) {
 	if tx == nil || id == "" || expectedRevision < 0 {
 		return ProjectRecord{}, errors.New("project transaction, id, and revision are required")
@@ -171,13 +147,62 @@ WHERE id = ? AND revision = ?`, documentJSON, now, id, expectedRevision)
 	return s.getTx(tx, id)
 }
 
-func (s *ProjectStore) getTx(tx *sql.Tx, id string) (ProjectRecord, error) {
-	row := tx.QueryRow(`SELECT id, revision, document_json, created_at, updated_at FROM projects WHERE id = ?`, id)
-	record, err := scanProject(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ProjectRecord{}, ErrProjectNotFound
+func (s *ProjectStore) LookupCommand(ctx context.Context, command model.CommandAdmission) (ProjectRecord, bool, error) {
+	receipt, found, err := lookupCommandReceipt(ctx, s.db, command)
+	if err != nil || !found {
+		return ProjectRecord{}, found, err
 	}
-	return record, err
+	if len(receipt.ResourceIDs) != 1 || receipt.ResourceIDs[0] != command.Target {
+		return ProjectRecord{}, false, errors.New("invalid stored project command receipt")
+	}
+	record, err := s.Get(ctx, receipt.ResourceIDs[0])
+	return record, true, err
+}
+
+func (s *ProjectStore) SaveCommand(ctx context.Context, id string, expectedRevision int64, documentJSON string, command model.CommandAdmission) (record ProjectRecord, replayed bool, err error) {
+	if id == "" || command.Target != id {
+		return ProjectRecord{}, false, errors.New("project command target must match project ID")
+	}
+	if err := model.ValidateCommandAdmission(command); err != nil {
+		return ProjectRecord{}, false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	defer rollbackTransaction(tx, "rollback project command", &err)
+	receipt, found, err := lookupCommandReceipt(ctx, tx, command)
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	if found {
+		if len(receipt.ResourceIDs) != 1 || receipt.ResourceIDs[0] != id {
+			return ProjectRecord{}, false, errors.New("invalid stored project command receipt")
+		}
+		record, err = s.getTx(tx, id)
+		if err != nil {
+			return ProjectRecord{}, false, err
+		}
+		if err := tx.Commit(); err != nil {
+			return ProjectRecord{}, false, err
+		}
+		return record, true, nil
+	}
+	record, err = s.SaveTx(ctx, tx, id, expectedRevision, documentJSON)
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	if err := insertCommandReceipt(ctx, tx, command, []string{id}); err != nil {
+		return ProjectRecord{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ProjectRecord{}, false, err
+	}
+	return record, false, nil
+}
+
+func (s *ProjectStore) getTx(tx *sql.Tx, id string) (ProjectRecord, error) {
+	return readProject(tx.QueryRow(`SELECT id, revision, document_json, created_at, updated_at FROM projects WHERE id = ?`, id))
 }
 
 func scanProject(row rowScanner) (ProjectRecord, error) {

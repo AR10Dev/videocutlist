@@ -8,16 +8,17 @@ import (
 	"net/http"
 )
 
-// The release build copies client/dist here before compiling with embed_frontend.
-//
 //go:embed dist
 var embeddedAssets embed.FS
 
-// DefaultHandler serves the frontend embedded in the Go binary.
-func DefaultHandler() http.Handler {
+func Embedded() fs.FS {
 	assets, err := fs.Sub(embeddedAssets, "dist")
 	if err != nil {
 		panic(err)
 	}
-	return HandlerFS(assets)
+	return assets
+}
+
+func DefaultHandler() http.Handler {
+	return HandlerFS(Embedded())
 }

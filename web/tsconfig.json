@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "ES2023.Array", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "preserve",
+    "jsxImportSource": "@solidjs/web",
+    "noEmit": true,
+    "types": ["vite-plus/client", "node"],
+    "plugins": [{ "name": "@effect/language-service" }]
+  },
+  "include": ["src", "playwright-real", "playwright.config.ts", "vite.config.mjs"]
+}

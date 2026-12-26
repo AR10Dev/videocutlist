@@ -1,4 +1,3 @@
-// Package webassets serves a Vite build with cache-safe precompressed assets.
 package webassets
 
 import (
@@ -13,11 +12,8 @@ import (
 	"strings"
 )
 
-// Handler serves assets from a filesystem rooted at root for local development.
 func Handler(root string) http.Handler { return HandlerFS(os.DirFS(root)) }
 
-// HandlerFS serves a Vite dist filesystem. Fingerprinted assets are immutable;
-// index.html remains revalidated so deployments can discover new asset names.
 func HandlerFS(assets fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -75,8 +71,7 @@ func HandlerFS(assets fs.FS) http.Handler {
 			http.ServeContent(w, r, name, info.ModTime(), seeker)
 			return
 		}
-		// Most filesystems (including os.DirFS and embed.FS) support seeking.
-		// Keep a fallback for other fs.FS implementations without reading twice.
+
 		data, err := io.ReadAll(asset)
 		if err != nil {
 			http.Error(w, "asset unavailable", http.StatusInternalServerError)
@@ -86,8 +81,6 @@ func HandlerFS(assets fs.FS) http.Handler {
 	})
 }
 
-// Parse once for the two precompressed representations and identity. Explicit
-// exclusions override wildcards; omitted identity remains an acceptable fallback.
 func acceptedEncodings(header string) (qualities [3]float64, explicitIdentity bool) {
 	qualities[2] = 1
 	var specified [3]bool
