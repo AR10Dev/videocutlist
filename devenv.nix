@@ -9,10 +9,10 @@ let
     };
   };
   nodeSlim = pkgs.nodejs-slim_26.overrideAttrs (old: {
-    version = "26.15.0";
+    version = "26.15.1";
     src = pkgs.fetchurl {
-      url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0.tar.xz";
-      hash = "sha256-tB5/ui1+yyXTphVbtqQwgCOsHfeD4FrgeNPiQ0AjX0s=";
+      url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1.tar.xz";
+      hash = "sha256-2MVkA//vtlQDNVQesDJho7sQetpvT1eYs5iQ81VW4fc=";
     };
     # Node 26.15 includes the gtest fix and the libuv test, but not the C++ fix.
     patches = pkgs.lib.concatMap (patch:
@@ -25,10 +25,10 @@ let
       else [ patch ]
     ) old.patches;
   });
-  pnpm12290 = (pkgs.pnpm_12.override {
-    version = "12.29.0";
-    srcHash = "sha256-GreiM4BOUwhrc27c1GBM+zoJFLFI3O3w1jEZiP6S5g0=";
-    cargoHash = "sha256-eNb1BbI4lKJxiL3+l1J6AfVy+mkXVFdfrCLK2P07nTo=";
+  pnpm12301 = (pkgs.pnpm_12.override {
+    version = "12.30.1";
+    srcHash = "sha256-b7y8rOAfOlvw7aZl4pXfrq9K00WzjV60y6gdpXPCfvM=";
+    cargoHash = "sha256-pz72yyYtpwVgoySuBEZkhP2KaxAyzZVRUR2KxZn6C70=";
     # This release already includes newer webpki updates than the 12.9.0 patch.
     cargoPatches = [ ];
     nodejs-slim = nodeSlim;
@@ -63,7 +63,7 @@ in
       vendorHash = "sha256-WOcX/P3RmGvyDFk7kNF/AcBGQSQRkE+CyCcqaFGNUgc=";
     }))
     (nodejs_26.override { nodejs-slim = nodeSlim; })
-    pnpm12290
+    pnpm12301
     ((ffmpeg.override {
       version = "9.1";
       source = fetchurl {

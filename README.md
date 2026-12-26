@@ -111,7 +111,7 @@ After setup succeeds, run `systemctl --user daemon-reload` and `systemctl --user
 
 ### Build from source
 
-Build with Go 1.27.5 or newer, Node.js 26.15.0, pnpm 12.29.0 and Make. The binary embeds the web UI. Install FFmpeg and FFprobe on the server. Startup checks both programs and reports missing encoders or filters. If either is outside `PATH`, set its [executable path](#configuration).
+Build with Go 1.27.5 or newer, Node.js 26.15.1, pnpm 12.30.1 and Make. The binary embeds the web UI. Install FFmpeg and FFprobe on the server. Startup checks both programs and reports missing encoders or filters. If either is outside `PATH`, set its [executable path](#configuration).
 
 ```sh
 pnpm --dir web install --frozen-lockfile

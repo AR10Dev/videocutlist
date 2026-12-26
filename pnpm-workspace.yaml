@@ -1,6 +1,6 @@
 # Keep the Bash server's config defaults intact on patched Zod 4.
 overrides:
   "bash-language-server@5.8.1>zod": 4.6.7
-  "editorconfig@3.0.2>minimatch": 11.0.12
+  "editorconfig@3.0.2>minimatch": 11.0.23
 patchedDependencies:
   bash-language-server@5.8.1: patches/bash-language-server@5.8.1.patch
