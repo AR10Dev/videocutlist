@@ -24,7 +24,7 @@
 
 Check the SHA-256 of `SHA256SUMS` against the **Desktop** job summary for that build. Then compare the installer's hash with its line in `SHA256SUMS`. Use `Get-FileHash <filename>` in PowerShell or `sha256sum <filename>` on Linux. `BUILDINFO.txt` lists the source commit and build run. Checksums detect changes, not the publisher's identity.
 
-- **Windows:** Install the Microsoft Edge WebView2 Runtime if missing. Run the `-windows-amd64-setup.exe` installer and open **VideoCutList** from Start. For offline editing, add a recent FFmpeg build with FFprobe and the `fd` protocol to your user `PATH`, then restart the app. Check with `ffmpeg -protocols` and `ffprobe -protocols`.
+- **Windows:** Install the Microsoft Edge WebView2 Runtime if missing. Run the `-windows-amd64-setup.exe` installer and open **VideoCutList** from Start. The installer includes private copies of FFmpeg and FFprobe. No separate codec download or `PATH` change is needed. Close the app before upgrading or uninstalling.
 - **Linux:** On Ubuntu 24.04 x64, run `sudo apt install ./VideoCutList-<tag>-linux-amd64.deb` with the actual filename. This installs WebKitGTK, GStreamer codecs and FFmpeg. Launch **VideoCutList** from the applications menu or run `videocutlist-desktop`.
 
 On first launch, choose where to work:
@@ -33,6 +33,14 @@ On first launch, choose where to work:
 - **Connect to a server** → enter the server's [HTTPS base URL](#network-access-and-authentication) and access token → **Connect**. Use the final URL, not a redirect or an API route. The server handles media and export jobs. Projects, preferences and recovery drafts stay separate between workspaces. Files do not sync.
 
 Choose **Open automatically at startup** to set a default. To reconnect to a protected server automatically, also select **Remember token in system keyring** (Windows Credential Manager or Linux Secret Service). Otherwise enter the token each session. **Project menu → Switch workspace** returns to the picker. Save first and wait for local jobs and downloads to finish; switching stops them. Server jobs continue. Forgetting a workspace removes its recent entry and saved token, not its projects or media.
+
+#### Media tools
+
+For local editing, open **Settings → Media tools** to check versions, paths and missing features. If the workspace cannot open, select **This device → Media tools** on the workspace screen instead. Connecting to a server does not require local media tools.
+
+- **Use automatic** checks the bundled copies against the hashes built into the Windows app. If either file is missing or damaged, rerun the installer. It does not silently run a different program. Builds without a bundle, including Linux, use the system tools.
+- **Use system tools** searches `PATH`. **Locate installation…** lets you select a trusted folder containing both programs. Verification runs them immediately. On Windows both need the `fd` input protocol.
+- A verified choice applies to all local workspaces the next time you open them. Missing encoders or filters can limit preview, detection or export without preventing editing.
 
 ### Docker Compose
 
@@ -103,7 +111,7 @@ After setup succeeds, run `systemctl --user daemon-reload` and `systemctl --user
 
 ### Build from source
 
-Build with Go 1.27.5 or newer, Node.js 26.15.0, pnpm 12.29.0 and Make. The binary embeds the web UI. Only FFmpeg and FFprobe are needed alongside it at runtime.
+Build with Go 1.27.5 or newer, Node.js 26.15.0, pnpm 12.29.0 and Make. The binary embeds the web UI. Install FFmpeg and FFprobe on the server. Startup checks both programs and reports missing encoders or filters. If either is outside `PATH`, set its [executable path](#configuration).
 
 ```sh
 pnpm --dir web install --frozen-lockfile
@@ -292,13 +300,15 @@ For a [bug report](https://github.com/AR10Dev/videocutlist/issues), include the 
 On an Ubuntu 24.04 x64 builder with the [source build tools](#build-from-source), use:
 
 ```sh
-sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev nsis dpkg
+sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev nsis dpkg gcc-mingw-w64-x86-64 nasm xz-utils curl
 pnpm --dir web install --frozen-lockfile
 make desktop-packages
 (cd dist/desktop/v0.0.0-dev && sha256sum -c SHA256SUMS)
 ```
 
 `make desktop` builds just the Linux executable at `dist/videocutlist-desktop`. Packaging also cross-compiles the Windows app and creates the per-user installer. Override `TAG` for versioned builds. The [desktop workflow](.github/workflows/desktop.yml) tests the Linux and Windows packages and keeps a downloadable `desktop-<attempt>` artifact for 14 days. Choose a successful run for the commit you want; pull request builds can contain unreviewed code.
+
+Packaging downloads and verifies pinned [FFmpeg and x264 source archives](deployments/desktop/build-media-tools.sh) and builds separate Windows executables. The installer includes the GPL v2-or-later tools, notices and licenses under `%LOCALAPPDATA%\Programs\VideoCutList\tools`. Its `source` folder contains the matching archives and build script. To rebuild the tools offline on Linux with the dependencies above, copy that folder and run `bash source/build-media-tools.sh new-output-directory`. Review applicable licensing and patent requirements before redistribution.
 
 ### Verifying a signed desktop release
 
