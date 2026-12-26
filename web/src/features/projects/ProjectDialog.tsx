@@ -30,6 +30,10 @@ export function ProjectDialog(props: { onClose: () => void; restoreFocus: () => 
       ref={setDialog}
       class="modal"
       aria-labelledby="project-tools-heading"
+      onKeyDown={(event) => {
+        // Keep the closing dropdown from consuming the dialog's native Escape.
+        if (event.key === "Escape") event.stopPropagation();
+      }}
       onClose={() => {
         props.onClose();
         props.restoreFocus();
