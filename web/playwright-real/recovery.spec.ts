@@ -285,6 +285,7 @@ test("stale dismissal preserves another tab's independently captured draft", asy
   const other = await context.newPage();
   await other.goto("/");
   await other.getByRole("button", { name: "Recover local edits", exact: true }).click();
+  await pauseAutosave(other);
   await renameProject(other, "New independent draft");
   await expect
     .poll(async () => (await storedDrafts(other)).map((draft) => draft.name))
