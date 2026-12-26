@@ -7,6 +7,12 @@ test("desktop keeps local drafts and export defaults out of server workspaces", 
 }) => {
   await page.addInitScript((token) => {
     const locations: { id: string; folder: string; subfolder: string }[] = [];
+    const tools = {
+      source: "system" as const,
+      versions: { ffmpeg: "9.1", ffprobe: "9.1" },
+      paths: { ffmpeg: "/bin/ffmpeg", ffprobe: "/bin/ffprobe" },
+      missing: ["blackdetect", "alac"],
+    };
     window.go = {
       desktop: {
         Bridge: {
@@ -14,6 +20,12 @@ test("desktop keeps local drafts and export defaults out of server workspaces", 
             { id: "saved", library: "/saved", auto: false, saved: false, server: "", exports: "" },
           ],
           Disconnect: async () => {},
+          MediaTools: async (source) => {
+            if (source === "custom") return null;
+            if (source === "automatic") throw new Error("Damaged installation");
+            return tools;
+          },
+          OpenToolsFolder: async () => {},
           ChooseDirectory: async (exports) => (exports ? "/out" : "/media"),
           OpenOutputFolder: async () => {},
           SourceFolder: async () => "/media/Trips",
@@ -35,6 +47,7 @@ test("desktop keeps local drafts and export defaults out of server workspaces", 
               token,
               exports: "",
               locations: server ? [] : locations,
+              tools: server ? null : tools,
             };
           },
           Forget: async () => {},
@@ -89,6 +102,14 @@ test("desktop keeps local drafts and export defaults out of server workspaces", 
     await expect(page.getByRole("combobox", { name: "Destination", exact: true })).toHaveValue(id);
   };
   await page.goto("/");
+  await page.getByText("Media tools", { exact: true }).click();
+  await button("Use automatic").click();
+  await expect(page.getByRole("alert")).toContainText("Damaged installation");
+  await button("Locate installation…").click();
+  await expect(page.getByText("System installation")).toHaveCount(0);
+  await button("Use system tools").click();
+  await expect(page.getByText("/bin/ffprobe")).toBeVisible();
+  await page.getByText("Media tools", { exact: true }).click();
   await button("/saved").click();
   await page.getByText("Backup and restore", { exact: true }).click();
   await button("Prepare checksums").click();
@@ -102,16 +123,30 @@ test("desktop keeps local drafts and export defaults out of server workspaces", 
   expect(await page.evaluate(() => sessionStorage.getItem("maintenance"))).toBe("restore");
   await button("Connect to a server").click();
   await expect(page.getByText("Backup and restore")).toHaveCount(0);
+  await expect(page.getByText("Media tools")).toHaveCount(0);
   await button("This device").click();
   await local();
+  await button("Settings").click();
+  await button("Media tools").click();
+  await expect(page.getByText("FFmpeg 9.1", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Missing: blackdetect, alac/)).toBeVisible();
+  await button("Verify installation").click();
+  await expect(page.getByText("Installation verified.")).toBeVisible();
+  await button("Back to editor").click();
   await selectMedia();
   await setRange(page, 100, 700);
+  await openTask(page, "Detection");
+  await expect(button("Find black sections (unavailable)")).toBeDisabled();
   await destination("subfolder");
   const select = page.getByRole("combobox", { name: "Destination", exact: true });
   const preview = page.getByRole("list", { name: "Output preview" });
   await expect(preview).toContainText("/media/Trips/Exports/sintel-trailer-1-….mkv");
   const name = page.getByLabel("Folder name");
   await name.fill("../unsafe");
+  const processing = page.getByRole("combobox", { name: "Processing" });
+  await processing.selectOption("precise_reencode");
+  await expect(name).toHaveValue("../unsafe");
+  await processing.selectOption("stream_copy_preferred");
   await button("Apply").click();
   await expect(page.getByText(/Could not select that folder/)).toBeVisible();
   await expect(button("Create clips")).toBeDisabled();

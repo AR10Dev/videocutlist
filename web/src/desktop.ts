@@ -9,12 +9,22 @@ export type Profile = {
 
 type ExportLocation = { id: string; folder: string; subfolder: string };
 
+export type MediaToolsStatus = {
+  source: "system" | "custom" | "bundled";
+  paths: { ffmpeg: string; ffprobe: string };
+  versions: { ffmpeg: string; ffprobe: string };
+  missing: string[];
+};
+
 export type DesktopWorkspace = Pick<Profile, "id" | "server" | "exports"> & {
   locations: ExportLocation[];
+  tools: MediaToolsStatus | null;
 };
 
 export interface Bridge {
   Profiles(): Promise<Profile[]>;
+  MediaTools(source: string): Promise<MediaToolsStatus | null>;
+  OpenToolsFolder(): Promise<void>;
   ChooseDirectory(exports: boolean): Promise<string>;
   Connect(
     profile: Profile,

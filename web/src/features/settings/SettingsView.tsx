@@ -2,7 +2,7 @@ import type { RuntimeSettings } from "../../generated/effect-api";
 import { useAtomValue } from "@effect/atom-solid";
 import { createEffect, createSignal, onSettled, For, Show } from "solid-js";
 import { ArrowLeft } from "@lucide/solid";
-import { canStreamPreview } from "../preview/model";
+import { browserSupportsPreview } from "../preview/model";
 import {
   appearances,
   playbackRates,
@@ -15,6 +15,7 @@ import {
   type Appearance,
 } from "./model";
 import { useWorkspace } from "../../app/WorkspaceContext";
+import { MediaTools } from "./MediaTools";
 import { MCPSettings } from "./MCPSettings";
 
 const allSections = [
@@ -23,6 +24,7 @@ const allSections = [
   ["library", "Media library"],
   ["destinations", "Destinations"],
   ["mcp", "MCP access"],
+  ["tools", "Media tools"],
   ["processing", "Server"],
   ["diagnostics", "Diagnostics"],
 ] as const;
@@ -43,7 +45,7 @@ export function SettingsView(props: { onClose: () => void }) {
   const rescanPending = () => scan().refreshing || scan().scanActive;
   const desktop = workspace.server.desktop;
   const local = desktop?.server === "";
-  const sections = allSections.filter(([id]) => !local || id !== "mcp");
+  const sections = allSections.filter(([id]) => id !== (local ? "mcp" : "tools"));
   const labelFor = (id: string, label: string) =>
     local && id === "processing" ? "Processing" : label;
   const {
@@ -356,6 +358,14 @@ export function SettingsView(props: { onClose: () => void }) {
         <Show when={section() === "mcp"}>
           <MCPSettings />
         </Show>
+        <Show when={local}>
+          <section hidden={section() !== "tools"} aria-labelledby="tools-settings-heading">
+            <h3 id="tools-settings-heading" tabindex={-1}>
+              Media tools
+            </h3>
+            <MediaTools active={desktop?.tools} />
+          </section>
+        </Show>
         <section
           hidden={section() !== "processing"}
           class="server-settings"
@@ -401,7 +411,7 @@ export function SettingsView(props: { onClose: () => void }) {
           <h4>Preview</h4>
           <dl>
             <dt>MSE</dt>
-            <dd>{canStreamPreview() ? "supported" : "unsupported"}</dd>
+            <dd>{browserSupportsPreview() ? "supported" : "unsupported"}</dd>
             <dt>Cache</dt>
             <dd>{diagnostics()?.cache ?? "—"}</dd>
             <dt>Request ID</dt>
@@ -421,27 +431,32 @@ export function SettingsView(props: { onClose: () => void }) {
         </section>
       </div>
       <footer class="settings-status">
-        <p
-          role="status"
-          aria-busy={
-            !browserSection() && (settingsPending() || serverSettingsLoading()) ? "true" : "false"
-          }
+        <Show
+          when={section() !== "tools"}
+          fallback={<p>Media tools apply to all local workspaces on this device.</p>}
         >
-          {browserSection()
-            ? desktop
-              ? "These preferences only affect this workspace."
-              : "These preferences only affect this browser."
-            : serverSettingsStatus()}
-        </p>
-        <Show when={!browserSection()}>
-          <button
-            class="btn btn-ghost btn-sm"
-            type="button"
-            disabled={settingsPending() || serverSettingsLoading()}
-            onClick={() => void loadServerSettings()}
+          <p
+            role="status"
+            aria-busy={
+              !browserSection() && (settingsPending() || serverSettingsLoading()) ? "true" : "false"
+            }
           >
-            Reload administrator settings
-          </button>
+            {browserSection()
+              ? desktop
+                ? "These preferences only affect this workspace."
+                : "These preferences only affect this browser."
+              : serverSettingsStatus()}
+          </p>
+          <Show when={!browserSection()}>
+            <button
+              class="btn btn-ghost btn-sm"
+              type="button"
+              disabled={settingsPending() || serverSettingsLoading()}
+              onClick={() => void loadServerSettings()}
+            >
+              Reload administrator settings
+            </button>
+          </Show>
         </Show>
       </footer>
     </section>

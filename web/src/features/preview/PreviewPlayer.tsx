@@ -17,7 +17,7 @@ import {
   VolumeX,
 } from "@lucide/solid";
 import { segmentIncluded } from "../segments/model";
-import { canStreamPreview } from "./model";
+import { browserSupportsPreview, canStreamPreview } from "./model";
 import { useWorkspace } from "../../app/WorkspaceContext";
 
 type PlaybackButtonProps = {
@@ -136,8 +136,10 @@ export function PreviewPlayer() {
         ) : null}
         {!canStreamPreview() && (
           <p class="preview-overlay" role="status">
-            Preview is unavailable in this browser. Use the {shortcut("I")} and {shortcut("O")}{" "}
-            keyboard shortcuts to set markers manually.
+            {browserSupportsPreview()
+              ? "Preview unavailable. Check Settings → Media tools."
+              : "Preview is unavailable in this browser."}{" "}
+            Use the {shortcut("I")} and {shortcut("O")} keyboard shortcuts to set markers manually.
           </p>
         )}
         {workspace.preview.previewStatus() && (

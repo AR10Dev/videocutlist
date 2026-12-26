@@ -72,8 +72,14 @@ export const watchedMediaPosition = (
   durationMs: number,
 ) => clampMediaPosition(previewStartMs + currentTimeSeconds * 1000, durationMs);
 
-export function canStreamPreview() {
+export function browserSupportsPreview() {
   return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(previewMime);
+}
+
+export function canStreamPreview() {
+  if (!browserSupportsPreview()) return false;
+  const missing = window.VIDEOCUTLIST_CONFIG?.desktop?.tools?.missing;
+  return !missing?.some((name) => ["libx264", "aac", "fps", "scale", "pad"].includes(name));
 }
 
 const headersToDiagnostics = (headers: Headers, elapsedMs: number): PreviewDiagnostics => ({

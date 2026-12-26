@@ -83,6 +83,8 @@ export function ExportView(props: ExportViewProps) {
     planReady,
   } = createExportPlan(workspace);
   const local = workspace.server.desktop?.server === "";
+  const missing = workspace.server.desktop?.tools?.missing ?? [];
+  const encodeUnavailable = missing.includes("libx264") || missing.includes("aac");
   const [presetName, setPresetName] = createSignal("");
   const selectedContainer = () => {
     if (exportScope() === "active") return exportContainer();
@@ -104,7 +106,8 @@ export function ExportView(props: ExportViewProps) {
     !!subfolder() && folderDraft() !== undefined && folderDraft() !== subfolder();
   createEffect(
     () => [workspace.selected()?.id, destinationId()],
-    () => {
+    ([media, destination], previous) => {
+      if (previous && media === previous[0] && destination === previous[1]) return;
       setFolderDraft(undefined);
       setFolderError("");
     },
@@ -327,13 +330,17 @@ export function ExportView(props: ExportViewProps) {
               >
                 Fast copy
               </option>
-              <option value="precise_reencode" title="Re-encodes for precise cut boundaries.">
+              <option
+                disabled={encodeUnavailable}
+                value="precise_reencode"
+                title="Re-encodes for precise cut boundaries."
+              >
                 Precise encode
               </option>
               <option
                 value="hybrid_smart_cut"
                 title="Precise boundaries for compatible H.264 MKV sources."
-                disabled={hybridSmartCutSupported() === false}
+                disabled={encodeUnavailable || hybridSmartCutSupported() === false}
               >
                 Hybrid smart cut
                 {hybridSmartCutSupported() === false ? " (unavailable)" : ""}
@@ -341,6 +348,9 @@ export function ExportView(props: ExportViewProps) {
             </select>
           </label>
         </div>
+        <Show when={encodeUnavailable}>
+          <p>Precise and hybrid cuts need libx264 and AAC. Check Settings → Media tools.</p>
+        </Show>
         <div class="export-destination-field">
           <label class="grid min-w-0 gap-1">
             {exportScope() === "selected" && projectItems().length > 1

@@ -1,6 +1,7 @@
 import { RegistryProvider } from "@effect/atom-solid";
 import { Clapperboard, FolderOpen, HardDrive, Server, Trash2 } from "@lucide/solid";
 import { createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { MediaTools } from "./features/settings/MediaTools";
 import { App } from "./App";
 import type { Bridge, Profile } from "./desktop";
 import { createConfirmation } from "./components/ConfirmDialog";
@@ -49,6 +50,7 @@ export function Desktop(props: { bridge: Bridge }) {
         server: p.server,
         exports: session.exports,
         locations: session.locations,
+        tools: session.tools,
       },
     };
     setActive(p.server || p.library);
@@ -273,6 +275,12 @@ export function Desktop(props: { bridge: Bridge }) {
               </button>
             </div>
           </form>
+          <Show when={!remote()}>
+            <details class="mb-3" open={!!error()}>
+              <summary class="cursor-pointer font-medium">Media tools</summary>
+              <MediaTools onReady={() => setError("")} />
+            </details>
+          </Show>
           <Show when={!remote() && profile().id}>
             <details>
               <summary>Backup and restore</summary>

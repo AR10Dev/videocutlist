@@ -257,12 +257,7 @@ export function createPreviewController(
   };
   const playSegment = (segment: Segment, loop = false) => {
     const item = dependencies.selected();
-    if (!canStreamPreview()) {
-      setPreviewStatus(
-        "Preview is unavailable in this browser. Use the I and O keyboard shortcuts instead.",
-      );
-      return;
-    }
+    if (!canStreamPreview()) return;
     if (
       !item ||
       !Number.isInteger(segment.startMs) ||
@@ -278,12 +273,7 @@ export function createPreviewController(
   };
   const playDetectionPoint = (pointMs: number) => {
     const item = dependencies.selected();
-    if (!canStreamPreview()) {
-      setPreviewStatus(
-        "Preview is unavailable in this browser. Use the timeline to seek to this point instead.",
-      );
-      return;
-    }
+    if (!canStreamPreview()) return;
     if (!item || !Number.isInteger(pointMs) || pointMs < 0 || pointMs > item.durationMs) {
       setPreviewStatus("That scene point has invalid playback bounds.");
       return;

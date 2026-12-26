@@ -40,6 +40,12 @@ const candidateLabel = (candidate: Candidate, durationMs: number, padding: numbe
 export function DetectionView() {
   const workspace = useWorkspace();
   const confirm = useConfirmation();
+  const missing = workspace.server.desktop?.tools?.missing ?? [];
+  const unavailable = {
+    silence: missing.includes("silencedetect"),
+    black: missing.includes("blackdetect"),
+    scene: missing.includes("select") || missing.includes("showinfo"),
+  };
   const padding = () => workspace.settings.settings().detectionPaddingMs ?? 0;
   const options = workspace.detection.detectionOptions;
   const setOptions = workspace.detection.setDetectionOptions;
@@ -211,11 +217,16 @@ export function DetectionView() {
               return (
                 <button
                   class="btn btn-ghost btn-sm justify-start"
-                  disabled={!canStart()}
-                  title={kindDescription[kind]}
+                  disabled={!canStart() || unavailable[kind]}
+                  title={
+                    unavailable[kind]
+                      ? "Missing filter. Check Settings → Media tools."
+                      : kindDescription[kind]
+                  }
                   onClick={() => start(kind)}
                 >
                   <Icon size={15} aria-hidden="true" /> Find {kindLabel[kind].toLowerCase()}
+                  {unavailable[kind] ? " (unavailable)" : ""}
                 </button>
               );
             }}
