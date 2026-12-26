@@ -598,7 +598,7 @@ func recordingFFmpeg(t *testing.T, root string) (map[string]string, string) {
 	const script = `#!/bin/sh
 for arg do
   case "$arg" in
-    -muxers|-encoders) exec "$VCL_REAL_FFMPEG" "$@" ;;
+    -muxers|-encoders|-filters|-version|-protocols) exec "$VCL_REAL_FFMPEG" "$@" ;;
   esac
 done
 printf 'started\n' >> "$VCL_FFMPEG_RECORD"
